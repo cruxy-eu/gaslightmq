@@ -2,16 +2,21 @@
 
 use dioxus::prelude::*;
 use gaslightmq_control_api::environment::EnvironmentName;
-use gaslightmq_control_api::journal::Change;
 use gaslightmq_control_api::prelude::*;
-use gaslightmq_control_api::rule::RuleName;
-use gaslightmq_control_api::scenario::{ScenarioName, ScenarioTitle, Step, Until};
+use gaslightmq_control_api::scenario::ScenarioTitle;
 
 use crate::app::{Route, Ui};
 use crate::components::{Icon, Shape};
-use crate::scenarios::{CapturedInEnvironment, RuleFate};
+use crate::scenarios::{CapturedInEnvironment, NameCheck, ScenarioNames};
 use crate::style::{BUTTON_GHOST, BUTTON_PRIMARY, INPUT, NOTE, TAG};
-use crate::text::since_start;
+use crate::text::lasting;
+
+/// A rule that a step armed, as a chip whose text a long name cuts short rather than wraps.
+const ARMED: &str =
+    "inline-flex h-5 min-w-0 max-w-full items-center gap-1.25 rounded-md bg-selected px-1.75 text-caption text-body";
+
+/// A rule that a step disarmed, as a chip that stands back.
+const DISARMED: &str = "inline-flex h-5 min-w-0 max-w-full items-center gap-1.25 rounded-md border border-edge px-1.75 text-caption text-muted";
 
 /// The sheet over the view, while someone saves the last capture of an environment.
 ///
@@ -21,6 +26,7 @@ use crate::text::since_start;
 pub fn CaptureSheet() -> Element {
     let ui = use_context::<Ui>();
     let mut sheet = ui.capture_sheet;
+    let mut rules_open = use_signal(|| false);
     let Some(environment) = sheet() else {
         return rsx! {};
     };
@@ -31,89 +37,101 @@ pub fn CaptureSheet() -> Element {
     let rules = process
         .environment(&environment)
         .map_or_default(|running| running.rules.clone());
+    let workspace = &process.definitions().rules;
     let shown = CapturedInEnvironment::new(&captured, &rules);
-    let length = shown.length();
-    let steps: Vec<(Step, Vec<String>, Option<String>)> = shown
-        .steps()
-        .iter()
-        .map(|step| {
-            let arms = shown.arms(step, &process.definitions().rules);
-            let after = match step.until() {
-                Some(Until::After(span)) => Some(span.to_string()),
-                _ => None,
-            };
-            (step.clone(), arms, after)
-        })
-        .collect();
-    let fates: Vec<(RuleName, RuleFate)> = shown.rules();
-    let count = steps.len();
-    // The stop is the last `capture-stopped` of the journal, when the tab holds it.
-    let stopped = live
-        .journals()
-        .of(&environment)
-        .and_then(|journal| {
-            journal
-                .entries()
-                .rev()
-                .find(|entry| entry.change == Change::CaptureStopped)
-        })
-        .map(|entry| since_start(entry.at));
+    let changes = shown.changes();
+    let extent = match changes.len() {
+        1 => format!("1 step · {}", lasting(shown.length())),
+        count => format!("{count} steps · {}", lasting(shown.length())),
+    };
+    let saving = shown.saving();
+    let open = rules_open();
     rsx! {
         div {
-            class: "absolute inset-0 z-20 flex items-start justify-center bg-scrim pt-20 backdrop-blur-xs",
+            class: "absolute inset-0 z-20 flex items-start justify-center bg-scrim px-6 pt-16 pb-10 backdrop-blur-xs",
             onclick: move |_| sheet.set(None),
             div {
-                class: "w-165 overflow-hidden rounded-xl border border-edge-strong bg-popover shadow-2xl shadow-scrim",
+                class: "flex max-h-full w-165 max-w-full flex-col overflow-hidden rounded-xl border border-edge-strong bg-popover shadow-2xl shadow-scrim",
                 onclick: move |event| event.stop_propagation(),
-                div { class: "flex items-center gap-1.5 px-4 pt-3",
+                div { class: "flex shrink-0 items-center gap-1.5 px-4 pt-3",
                     span { class: TAG, Icon { shape: Shape::Record, size: 11 } "Capture" }
                     span { class: "{TAG} font-mono text-muted", "{environment}" }
                     span { class: "flex-1" }
-                    span { class: "text-small text-subtle",
-                        if let Some(stopped) = stopped { "stopped {stopped} · " }
-                        "{count} steps · {length}"
-                    }
+                    span { class: "whitespace-nowrap text-small text-subtle", "{extent}" }
                 }
-                div { class: "px-4 pt-3 pb-0.5",
+                // One scroll area for the body: the steps first, then what the save does with their rules.
+                div { class: "min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-3",
                     div { class: "text-title font-semibold tracking-tight text-strong", "Save what was played as a Sequence scenario" }
                     p { class: "mt-1 {NOTE}",
-                        "One step per change, each ending on the time until the next one. The process keeps this capture until a capture of "
+                        "One step per change of the live set, each lasting until the next change. The process keeps this capture until a capture of "
                         span { class: "font-mono", "{environment}" }
                         " starts again, so it can be saved now, later, or more than once."
                     }
-                }
-                div { class: "max-h-62.5 overflow-auto px-4 pt-1 pb-2.5",
-                    for (step, arms, after) in steps {
-                        div { key: "{step.name()}", class: "mt-1.5 flex items-start gap-2.5 rounded-lg border border-edge bg-inset px-2.5 py-2 text-small",
-                            span { class: "w-13 shrink-0 font-mono text-body", "{step.name()}" }
-                            div { class: "flex min-w-0 flex-1 flex-col gap-1.25",
-                                if let Some(title) = step.title() {
-                                    span { class: "text-strong", "{title}" }
-                                } else {
-                                    span { class: "text-muted", "The live set as the capture found it" }
-                                }
-                                div { class: "flex flex-wrap gap-1.25",
-                                    if arms.is_empty() {
-                                        span { class: "text-caption text-subtle", "arms nothing" }
+                    ol { class: "mt-3 flex flex-col gap-1.5",
+                        for change in changes {
+                            li {
+                                key: "{change.step().name()}",
+                                class: "flex items-start gap-3 rounded-lg border border-edge bg-inset px-3 py-2 text-small",
+                                span { class: "w-14 shrink-0 whitespace-nowrap pt-0.5 font-mono text-body", "{change.step().name()}" }
+                                div { class: "flex min-w-0 flex-1 flex-col gap-1.5",
+                                    if change.is_found_live_set() {
+                                        span { class: "pt-0.5 text-muted",
+                                            if change.step().arm().is_empty() {
+                                                "The live set as the capture found it: nothing armed"
+                                            } else {
+                                                "The live set as the capture found it"
+                                            }
+                                        }
                                     }
-                                    for arm in arms {
-                                        span { key: "{arm}", class: TAG, Icon { shape: Shape::Zap, size: 11 } "{arm}" }
+                                    div { class: "flex min-w-0 flex-wrap gap-1.25",
+                                        for rule in change.armed() {
+                                            span { key: "+{rule.name()}", class: ARMED, title: "{rule.name()}",
+                                                if !change.is_found_live_set() {
+                                                    span { class: "font-mono text-armed", "+" }
+                                                }
+                                                span { class: "truncate", "{shown.label(rule, workspace)}" }
+                                            }
+                                        }
+                                        for rule in change.disarmed() {
+                                            span { key: "-{rule.name()}", class: DISARMED, title: "{rule.name()}",
+                                                span { class: "font-mono", "−" }
+                                                span { class: "truncate", "{shown.label(rule, workspace)}" }
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                            if let Some(after) = after {
-                                span { class: "shrink-0 whitespace-nowrap font-mono text-muted", "after {after}" }
+                                if let Some(lasted) = change.lasted() {
+                                    span { class: "shrink-0 whitespace-nowrap pt-0.5 font-mono text-muted", "{lasting(lasted)}" }
+                                }
                             }
                         }
                     }
-                }
-                if !fates.is_empty() {
-                    div { class: "px-4 pb-2",
-                        div { class: "mb-1 text-caption text-subtle", "Rules the steps arm" }
-                        for (rule, fate) in fates {
-                            div { key: "{rule}", class: "flex gap-2 py-0.5 text-small",
-                                span { class: "font-mono text-body", "{rule}" }
-                                span { class: "text-subtle", "{fate.text()}" }
+                    div { class: "mt-3 rounded-lg border border-edge px-3 py-2",
+                        if saving.is_empty() {
+                            span { class: "text-small text-muted", "{saving.summary()}" }
+                        } else {
+                            button {
+                                class: "flex w-full cursor-pointer items-center gap-2 text-left text-small text-body hover:text-strong",
+                                onclick: move |_| rules_open.set(!open),
+                                span { class: if open { "rotate-90 text-subtle transition" } else { "text-subtle transition" },
+                                    Icon { shape: Shape::Chevron, size: 11 }
+                                }
+                                span { class: "min-w-0 flex-1", "{saving.summary()}" }
+                                span { class: "shrink-0 text-caption text-subtle", if open { "Hide rules" } else { "Show rules" } }
+                            }
+                            if open {
+                                for (fate, names) in saving.groups() {
+                                    div { key: "{fate.text()}", class: "mt-2.5 flex flex-col gap-1",
+                                        span { class: "text-caption text-subtle", "{fate.text()}" }
+                                        div { class: "flex min-w-0 flex-wrap gap-1.25",
+                                            for name in names {
+                                                span { key: "{name}", class: "{ARMED} font-mono", title: "{name}",
+                                                    span { class: "truncate", "{name}" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -130,26 +148,40 @@ fn SaveForm(environment: EnvironmentName) -> Element {
     let ui = use_context::<Ui>();
     let navigator = use_navigator();
     let mut sheet = ui.capture_sheet;
-    let mut name = use_signal(String::new);
+    // The name starts as the first `capture-N` that no scenario of the workspace has, so a save works as it opens.
+    let mut name = use_signal(|| {
+        ui.live.peek().process().map_or_default(|process| {
+            ScenarioNames::new(&process.definitions().scenarios)
+                .free_capture_name()
+                .to_string()
+        })
+    });
     let mut title = use_signal(String::new);
     let mut refused = use_signal(|| None::<String>);
     // The name and the title check themselves as someone types. A title is optional.
-    let typed_name = name().trim().to_owned();
-    let typed_title = title().trim().to_owned();
-    let parsed_title = match typed_title.as_str() {
+    let check = ui
+        .live
+        .read()
+        .process()
+        .map(|process| ScenarioNames::new(&process.definitions().scenarios).check(&name()));
+    let name_problem = check.as_ref().and_then(NameCheck::problem);
+    let parsed_title = match title().trim() {
         "" => Ok(None),
         typed => typed
             .parse::<ScenarioTitle>()
             .map(Some)
             .map_err(|error| error.to_string()),
     };
-    let (ready, problem) = match (typed_name.parse::<ScenarioName>(), parsed_title) {
-        (Ok(scenario), Ok(title)) => (Some((scenario, title)), None),
-        (Err(_), _) if typed_name.is_empty() => (None, None),
-        (Err(error), _) => (None, Some(error.to_string())),
-        (Ok(_), Err(error)) => (None, Some(error)),
+    let title_problem = parsed_title.as_ref().err().cloned();
+    let ready = match (check.as_ref().and_then(NameCheck::free), parsed_title) {
+        (Some(scenario), Ok(title)) => Some((scenario.clone(), title)),
+        _ => None,
     };
-    let problem = problem.or_else(&*refused);
+    // The button says why it saves nothing, as the fields do.
+    let hint = name_problem
+        .clone()
+        .or_else(|| title_problem.clone())
+        .unwrap_or_else(|| "Save the capture as this scenario".to_owned());
     let save = {
         let ready = ready.clone();
         move |_| {
@@ -178,19 +210,21 @@ fn SaveForm(environment: EnvironmentName) -> Element {
         }
     };
     rsx! {
-        div { class: "grid grid-cols-2 gap-2.5 border-t border-edge px-4 py-2.5",
+        div { class: "grid shrink-0 grid-cols-2 gap-2.5 border-t border-edge px-4 py-2.5",
             label { class: "flex flex-col gap-1 text-caption text-subtle",
                 "Name"
                 input {
                     class: "{INPUT} w-full font-mono",
                     value: "{name}",
-                    placeholder: "slow-then-refused",
                     autocomplete: "off",
                     spellcheck: "false",
                     oninput: move |event| {
                         refused.set(None);
                         name.set(event.value());
                     },
+                }
+                if let Some(problem) = name_problem {
+                    span { class: "text-caption text-danger", "{problem}" }
                 }
             }
             label { class: "flex flex-col gap-1 text-caption text-subtle",
@@ -205,16 +239,19 @@ fn SaveForm(environment: EnvironmentName) -> Element {
                         title.set(event.value());
                     },
                 }
+                if let Some(problem) = title_problem {
+                    span { class: "text-caption text-danger", "{problem}" }
+                }
             }
         }
-        if let Some(problem) = problem {
-            p { class: "px-4 pb-2 text-small text-danger", "{problem}" }
+        if let Some(reason) = refused() {
+            p { class: "shrink-0 px-4 pb-2 text-small text-danger", "{reason}" }
         }
-        div { class: "flex items-center gap-2 border-t border-edge px-4 py-2.25 text-caption text-subtle",
+        div { class: "flex shrink-0 items-center gap-2 border-t border-edge px-4 py-2.25 text-caption text-subtle",
             span { class: "font-mono", "save-capture" }
             span { class: "flex-1" }
             button { class: BUTTON_GHOST, onclick: move |_| sheet.set(None), "Later" }
-            button { class: BUTTON_PRIMARY, disabled: ready.is_none(), onclick: save, "Save as scenario" }
+            button { class: BUTTON_PRIMARY, disabled: ready.is_none(), title: "{hint}", onclick: save, "Save as scenario" }
         }
     }
 }
