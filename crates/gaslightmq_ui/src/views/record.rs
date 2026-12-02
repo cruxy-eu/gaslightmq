@@ -643,8 +643,17 @@ fn TrafficIndex() -> Element {
     let mut all = use_signal(Vec::<Field>::new);
     let shown = ui.configuration().index_values_shown.get();
     let live = ui.live.read();
-    let index = live.traffic().index();
+    // While no filter narrows the calls down, the APIs count every call since the start, from the statistics.
+    let stats = live
+        .shown_running()
+        .zip(live.process())
+        .and_then(|(running, process)| process.stats(&running.environment));
+    let since_start = stats.filter(|_| live.filter().is_empty());
+    let index = live.traffic().index(since_start);
     let calls = live.traffic().calls().len();
+    let total = stats.map(|stats| stats.calls);
+    let missed = stats.map_or(0, |stats| stats.missed_events);
+    let apis_since_start = since_start.is_some();
     let facets: Vec<(IndexFacet, Vec<bool>, usize)> = index
         .into_iter()
         .map(|facet| {
@@ -662,7 +671,17 @@ fn TrafficIndex() -> Element {
         })
         .collect();
     rsx! {
-        div { class: PANE_HEADER_INSET, "Index" span { class: "font-normal text-subtle", "of the {calls} calls shown" } }
+        div { class: PANE_HEADER_INSET, "Index" span { class: "font-normal text-subtle", "of the {calls} calls shown" }
+            if let Some(total) = total {
+                span { class: "ml-auto font-normal text-subtle", "{total} since the start" }
+            }
+        }
+        if apis_since_start {
+            p { class: "border-b border-edge px-3.5 py-2 {NOTE}", "The APIs count every call since the start, until a filter narrows the calls down." }
+        }
+        if missed > 0 {
+            p { class: "border-b border-edge px-3.5 py-2 {NOTE}", "{missed} events went uncounted: every number since the start is the least it can be." }
+        }
         if facets.is_empty() {
             p { class: "px-3.5 py-2.5 {NOTE}", "The index fills as calls arrive." }
         }

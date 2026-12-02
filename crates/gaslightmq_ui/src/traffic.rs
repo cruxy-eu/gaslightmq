@@ -61,11 +61,28 @@ impl Traffic {
     /// each with how many of the calls have it, the most first.
     ///
     /// The control plane only sends the calls of the filter, so the counts are of those. A call with a value twice
-    /// counts once for it.
-    pub fn index(&self) -> Vec<IndexFacet> {
+    /// counts once for it. With the statistics of the environment, `since_start`, the APIs count every call since the
+    /// start instead, exactly: the caller passes them while no filter narrows the calls down.
+    pub fn index(&self, since_start: Option<&Stats>) -> Vec<IndexFacet> {
         Self::INDEXED
             .into_iter()
             .map(|field| {
+                if let (Field::Api, Some(stats)) = (field, since_start) {
+                    let mut values: Vec<IndexValue> = stats
+                        .apis
+                        .iter()
+                        .map(|(api, calls)| IndexValue {
+                            value: FieldValue::from(*api),
+                            calls: *calls,
+                        })
+                        .collect();
+                    values.sort_by_key(|value| std::cmp::Reverse(value.calls));
+                    return IndexFacet {
+                        field,
+                        values,
+                        patterns: Vec::new(),
+                    };
+                }
                 let mut counted: Vec<(FieldValue, u64)> = Vec::new();
                 for value in self.calls.iter().flat_map(|call| values(call, field)) {
                     match counted.iter_mut().find(|(held, _)| held == &value) {

@@ -674,7 +674,7 @@ fn the_index_of_the_traffic_counts_each_value_of_the_calls_it_shows_the_most_fir
         );
     }
 
-    let index = traffic.index();
+    let index = traffic.index(None);
 
     // Only the fields that the calls have make a facet, in the order of the index.
     let fields: Vec<Field> = index.iter().map(|facet| facet.field).collect();
