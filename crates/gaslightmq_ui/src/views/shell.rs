@@ -3,18 +3,23 @@
 
 use dioxus::prelude::*;
 use gaslightmq_control_api::environment::{Environment, EnvironmentName, Instances};
+use gaslightmq_control_api::field::FieldValue;
+use gaslightmq_control_api::kernel::ClientId;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::RuleState;
 
 use crate::app::{Route, Ui};
 use crate::browser;
-use crate::components::{Icon, Notices, Shape};
+use crate::components::{ClientDot, Icon, Notices, Shape};
 use crate::live::Link as StreamLink;
 use crate::style::{
     BUTTON_GHOST, BUTTON_PRIMARY, ICON_BUTTON, MENU, MENU_ITEM, MENU_SECTION, SEGMENT, SEGMENT_ON, SEGMENTS,
 };
 use crate::theme::ThemeChoice;
-use crate::views::{CaptureSheet, QuickInject};
+use crate::views::{CaptureSheet, QuickInject, RecordButton};
+
+/// The title of a part of the sidebar.
+const SECTION: &str = "flex items-center gap-1.5 px-2 pt-4 pb-1.25 text-caption font-medium text-subtle";
 
 /// An entry of the navigation, while its view is not shown.
 const NAV: &str =
@@ -90,6 +95,19 @@ fn Sidebar() -> Element {
     let entries = shown
         .and_then(|running| live.journals().of(&running.environment))
         .map(|journal| journal.len().to_string());
+    // The clients connected to the environment, by client ID, each with its connections.
+    let mut clients: Vec<(ClientId, usize)> = Vec::new();
+    for client in shown
+        .iter()
+        .flat_map(|running| &running.sessions)
+        .filter_map(|session| session.identity.as_ref()?.client.clone())
+    {
+        match clients.iter_mut().find(|(held, _)| held == &client) {
+            Some((_, connections)) => *connections += 1,
+            None => clients.push((client, 1)),
+        }
+    }
+    clients.sort();
     // The step of the active scenario, or that one is active.
     let scenario = shown
         .and_then(|running| running.scenario.active.as_ref())
@@ -112,16 +130,28 @@ fn Sidebar() -> Element {
                     Icon { shape: Shape::Search }
                 }
             }
+            if let Some(running) = shown {
+                div { class: "mb-3 px-0.5",
+                    RecordButton { environment: running.environment.clone(), recording: running.recording.clone(), wide: true }
+                }
+            }
             NavLink { to: Route::Record {}, on: matches!(route, Route::Record {}), shape: Shape::Record, label: "Live traffic", count: calls.map(|calls| calls.to_string()) }
             NavLink { to: Route::Recordings {}, on: matches!(route, Route::Recordings {}), shape: Shape::Disk, label: "Recordings", count: recordings }
             NavLink { to: Route::Rules {}, on: matches!(route, Route::Rules {}), shape: Shape::Zap, label: "Rules", count: armed.map(|armed| format!("{armed} armed")) }
             NavLink { to: Route::Pads {}, on: matches!(route, Route::Pads {}), shape: Shape::Grid, label: "Pads", count: None }
             NavLink { to: Route::Scenarios {}, on: matches!(route, Route::Scenarios {}), shape: Shape::Play, label: "Scenarios", count: scenario }
             NavLink { to: Route::Journal {}, on: matches!(route, Route::Journal {}), shape: Shape::Book, label: "Journal", count: entries }
-            div { class: "flex items-center gap-1.5 px-2 pt-4 pb-1.25 text-caption font-medium text-subtle", "Later" }
+            if !clients.is_empty() {
+                div { class: SECTION, "Clients" }
+                for (client, connections) in clients {
+                    ClientLink { key: "{client}", client, connections }
+                }
+            }
+            div { class: SECTION, "Later" }
             Later { shape: Shape::Globe, label: "World" }
             Later { shape: Shape::Users, label: "Clients" }
             div { class: "mt-auto flex flex-col gap-2 px-0.5 pt-3.5 pb-0.5",
+                ActiveScenario {}
                 Unsaved {}
                 Theme {}
                 StreamState {}
@@ -212,6 +242,72 @@ fn NavLink(to: Route, on: bool, shape: Shape, label: &'static str, count: Option
             if let Some(count) = count {
                 span { class: "ml-auto text-caption text-subtle", "{count}" }
             }
+        }
+    }
+}
+
+/// A client connected to the environment shown, in its colour: a click follows only its calls in Live traffic.
+#[component]
+fn ClientLink(client: ClientId, connections: usize) -> Element {
+    let ui = use_context::<Ui>();
+    let navigator = use_navigator();
+    let value = FieldValue::from(client.clone());
+    let on = ui.live.read().filter().holds(&value);
+    let follow = move |_| {
+        let mut live = ui.live;
+        if !live.peek().filter().holds(&value) {
+            live.write().toggle(value.clone());
+            ui.changed();
+        }
+        navigator.push(Route::Record {});
+    };
+    let count = match connections {
+        1 => "1 conn".to_owned(),
+        count => format!("{count} conn"),
+    };
+    rsx! {
+        div { class: if on { NAV_ON } else { NAV }, title: "Follow only the calls of {client}", onclick: follow,
+            span { class: "grid w-3.75 shrink-0 place-items-center", ClientDot { client: client.to_string() } }
+            span { class: "min-w-0 truncate", "{client}" }
+            span { class: "ml-auto text-caption text-subtle", "{count}" }
+        }
+    }
+}
+
+/// The scenario active in the environment shown, with its mode and where it stands: a click opens Scenarios.
+#[component]
+fn ActiveScenario() -> Element {
+    let ui = use_context::<Ui>();
+    let navigator = use_navigator();
+    let live = ui.live.read();
+    let Some((running, process)) = live.shown_running().zip(live.process()) else {
+        return rsx! {};
+    };
+    let Some(active) = running.scenario.active.as_ref() else {
+        return rsx! {};
+    };
+    let scenario = process
+        .definitions()
+        .scenarios
+        .iter()
+        .find(|scenario| scenario.name() == &active.scenario);
+    let label = scenario
+        .and_then(|scenario| scenario.title())
+        .map_or_else(|| active.scenario.to_string(), ToString::to_string);
+    let mode = scenario.map_or("", |scenario| scenario.mode().name());
+    let step = active
+        .step
+        .as_ref()
+        .map_or_else(String::new, |step| format!(" · {step}"));
+    rsx! {
+        div {
+            class: "flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-edge bg-inset px-2.5 py-2 hover:border-edge-strong",
+            onclick: move |_| {
+                navigator.push(Route::Scenarios {});
+            },
+            span { class: "text-tiny text-subtle", "Active scenario" }
+            span { class: "truncate text-small font-medium text-strong", title: "{label}", "{label}" }
+            span { class: "truncate text-tiny text-subtle", "{mode}{step}" }
         }
     }
 }

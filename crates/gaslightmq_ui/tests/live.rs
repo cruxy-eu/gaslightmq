@@ -17,7 +17,7 @@ use gaslightmq_control_api::clock::Instant;
 use gaslightmq_control_api::environment::{
     BrokerListeners, Environment, EnvironmentName, Instances, Listeners, ProxyDefinition, Upstream,
 };
-use gaslightmq_control_api::field::{ClientSoftware, ConnectionNumber, Endpoint, FieldValue, Fields};
+use gaslightmq_control_api::field::{ClientSoftware, ConnectionNumber, Endpoint, Field, FieldValue, Fields};
 use gaslightmq_control_api::incident::IncidentSupport;
 use gaslightmq_control_api::journal::{
     Change, ChangeSurface, RecentJournal, RecentJournalSize, RecordingId, RecordingStopCause,
@@ -27,7 +27,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{PresetName, Rule, RuleState};
 use gaslightmq_control_api::selector::{Condition, Conditions, SelectorName, SelectorRef};
 use gaslightmq_control_api::surface::PresenceId;
-use gaslightmq_ui::{Link, Live, UiConfiguration};
+use gaslightmq_ui::{Link, Live, Traffic, UiConfiguration};
 
 /// The revision that the start of the environment took: the last change of its scenario while none is active.
 const STARTED: Revision = Revision::new(1);
@@ -644,4 +644,52 @@ mod presence {
         assert!(!live.present_as(NEW_TAB));
         assert_eq!(live.presence(), Some(NEW_TAB));
     }
+}
+
+#[test]
+fn the_index_of_the_traffic_counts_each_value_of_the_calls_it_shows_the_most_first() {
+    let order_ingest = ClientId::new("order-ingest").unwrap();
+    let payments = ClientId::new("payments-svc").unwrap();
+    let mut traffic = Traffic::new(NonZeroUsize::new(10).unwrap());
+    // Two Produce calls of order-ingest, and one Fetch of payments-svc.
+    for (id, client, api) in [
+        (1, &order_ingest, ApiKey::PRODUCE),
+        (2, &payments, ApiKey::FETCH),
+        (3, &order_ingest, ApiKey::PRODUCE),
+    ] {
+        let fields = Fields::new()
+            .with(ConnectionNumber::new(7))
+            .with(client.clone())
+            .with(api)
+            .without_truth();
+        traffic.arrived(
+            Call::new(
+                CallId::new(id).unwrap(),
+                fields,
+                Delivered::Nothing,
+                Explanation::new(Vec::<RuleExplanation>::new()).unwrap(),
+                CallTiming::arrived(Instant::ZERO),
+            )
+            .unwrap(),
+        );
+    }
+
+    let index = traffic.index();
+
+    // Only the fields that the calls have make a facet, in the order of the index.
+    let fields: Vec<Field> = index.iter().map(|facet| facet.field).collect();
+    assert_eq!(fields, [Field::Api, Field::ClientId]);
+    assert_eq!(
+        index[1].values,
+        [
+            IndexValue {
+                value: FieldValue::from(order_ingest),
+                calls: 2
+            },
+            IndexValue {
+                value: FieldValue::from(payments),
+                calls: 1
+            },
+        ]
+    );
 }

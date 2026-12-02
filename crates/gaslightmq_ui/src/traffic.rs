@@ -4,7 +4,10 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
 use gaslightmq_control_api::call::{Call, CallId};
-use gaslightmq_control_api::field::ConnectionNumber;
+use gaslightmq_control_api::field::{ConnectionNumber, Field, FieldValue};
+use gaslightmq_control_api::prelude::*;
+
+use crate::text::values;
 
 /// The newest calls of the environment that the UI shows, as many as the window holds.
 ///
@@ -52,6 +55,69 @@ impl Traffic {
     /// How many calls the window shows of the connection.
     pub fn calls_of(&self, connection: ConnectionNumber) -> usize {
         self.calls.iter().filter(|call| call.connection() == connection).count()
+    }
+
+    /// The index of the calls the window shows: for each field of [`Traffic::INDEXED`] that a call has, its values,
+    /// each with how many of the calls have it, the most first.
+    ///
+    /// The control plane only sends the calls of the filter, so the counts are of those. A call with a value twice
+    /// counts once for it.
+    pub fn index(&self) -> Vec<IndexFacet> {
+        Self::INDEXED
+            .into_iter()
+            .map(|field| {
+                let mut counted: Vec<(FieldValue, u64)> = Vec::new();
+                for value in self.calls.iter().flat_map(|call| values(call, field)) {
+                    match counted.iter_mut().find(|(held, _)| held == &value) {
+                        Some((_, calls)) => *calls += 1,
+                        None => counted.push((value, 1)),
+                    }
+                }
+                // The most calls first, and values with as many calls in the order they were first seen.
+                counted.sort_by_key(|(_, calls)| std::cmp::Reverse(*calls));
+                IndexFacet {
+                    field,
+                    values: counted
+                        .into_iter()
+                        .map(|(value, calls)| IndexValue { value, calls })
+                        .collect(),
+                    patterns: Vec::new(),
+                }
+            })
+            .filter(|facet| !facet.values.is_empty())
+            .collect()
+    }
+
+    /// The fields that the index of the traffic groups the calls by, in the order it shows them.
+    pub const INDEXED: [Field; 7] = [
+        Field::Topic,
+        Field::Api,
+        Field::Group,
+        Field::TransactionalId,
+        Field::ClientId,
+        Field::Endpoint,
+        Field::Outcome,
+    ];
+
+    /// The title of the facet of `field` in the index: what its values are.
+    ///
+    /// ```
+    /// use gaslightmq_control_api::field::Field;
+    /// use gaslightmq_ui::Traffic;
+    ///
+    /// assert_eq!(Traffic::facet_title(Field::ClientId), "Client IDs");
+    /// ```
+    pub const fn facet_title(field: Field) -> &'static str {
+        match field {
+            Field::Topic => "Topics",
+            Field::Api => "APIs",
+            Field::Group => "Consumer groups",
+            Field::TransactionalId => "Transactional IDs",
+            Field::ClientId => "Client IDs",
+            Field::Endpoint => "Endpoints",
+            Field::Outcome => "Outcomes",
+            other => other.name(),
+        }
     }
 
     /// Whether the rows stand still.

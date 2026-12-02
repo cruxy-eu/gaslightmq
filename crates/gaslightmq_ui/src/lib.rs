@@ -40,7 +40,8 @@
 //! captured until someone saves it as a scenario. The module [`journal`] holds what the Journal view knows of the
 //! journal of each environment, and decides which entries a filter lets through, which are one change, and what the
 //! history of a rule is. The module [`recordings`] holds the recordings of the process as the tab listed and opened
-//! them, and the query of the one someone opened. The module [`text`] writes times and the values of a call.
+//! them, and the query of the one someone opened. The module [`text`] writes times and the values of a call, and the
+//! module [`clients`] gives each client the colour it shows in.
 //!
 //! # The live stream
 //!
@@ -69,6 +70,7 @@
 //! tab left. When someone else changed the same thing since, the control plane refuses the undo, the tab drops the
 //! step, and says so.
 
+pub mod clients;
 mod configuration;
 mod filter;
 mod following;

@@ -14,7 +14,7 @@ pub use capture::CaptureSheet;
 pub use journal::Journal;
 pub use pads::Pads;
 pub use palette::QuickInject;
-pub use record::Record;
+pub use record::{Record, RecordButton};
 pub use recordings::Recordings;
 pub use rules::Rules;
 pub use scenarios::{CaptureButton, Scenarios};
