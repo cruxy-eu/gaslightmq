@@ -13,11 +13,13 @@ pub enum Jump {
     Rules,
     /// The pads.
     Pads,
+    /// The scenarios.
+    Scenarios,
 }
 
 impl Jump {
     /// Every view, in the order ⌘K offers them.
-    pub const ALL: [Jump; 3] = [Jump::Record, Jump::Rules, Jump::Pads];
+    pub const ALL: [Jump; 4] = [Jump::Record, Jump::Rules, Jump::Pads, Jump::Scenarios];
 
     /// The name of the view.
     pub const fn name(self) -> &'static str {
@@ -25,6 +27,7 @@ impl Jump {
             Jump::Record => "Live traffic",
             Jump::Rules => "Rules",
             Jump::Pads => "Pads",
+            Jump::Scenarios => "Scenarios",
         }
     }
 }

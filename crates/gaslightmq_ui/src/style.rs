@@ -23,6 +23,9 @@ pub const ICON_BUTTON: &str =
 /// A key of the keyboard, as a hint.
 pub const KEY: &str = "inline-flex h-4.25 items-center rounded border border-edge-strong px-1 font-mono text-micro font-medium text-muted";
 
+/// A field that someone types a short text into.
+pub const INPUT: &str = "h-7 w-56 rounded-md border border-edge-strong bg-inset px-2.25 text-compact text-strong caret-accent outline-none placeholder:text-faint focus:border-accent";
+
 /// A group of buttons of which one is on.
 pub const SEGMENTS: &str = "inline-flex shrink-0 flex-wrap gap-0.5 rounded-md border border-edge bg-inset p-0.5";
 

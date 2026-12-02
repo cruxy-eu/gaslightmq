@@ -1268,7 +1268,8 @@ In step 5, `gmq` runs a proxy in front of a real cluster, as [example 09](../../
 Starting the environment of the example by its name, with `gmq start`, comes with that command, and its TLS and SASL with the backend that speaks them.
 The stores of files read the definitions of every example: the selectors, presets, rules, scenarios, layouts and environments.
 The worlds, templates, schemas and data files of the examples wait for step 6.
-The views of the UI for scenarios, the journal and recordings come after step 5.
+The Scenarios view of the UI is in: it lists the scenarios, shows the active one with its steps, activates, steps and deactivates it, and captures what someone plays as a Sequence.
+The views of the UI for the journal and recordings follow.
 
 `test` and `testcontainers` arrive in step 5.
 `testcontainers` needs the binary for its image and the files of a workspace to put into it.

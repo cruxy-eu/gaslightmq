@@ -80,12 +80,13 @@ fn the_list_offers_the_rule_first_then_the_completions_then_the_views() {
             PaletteItem::Jump(Jump::Record),
             PaletteItem::Jump(Jump::Rules),
             PaletteItem::Jump(Jump::Pads),
+            PaletteItem::Jump(Jump::Scenarios),
         ]
     );
     palette.highlight(-1);
     assert_eq!(
         palette.chosen(),
-        Some(PaletteItem::Jump(Jump::Pads)),
+        Some(PaletteItem::Jump(Jump::Scenarios)),
         "the highlight wraps around"
     );
 }

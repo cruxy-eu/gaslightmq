@@ -141,10 +141,12 @@ impl Process {
 
     /// The revision that `subject` has, as far as the live stream told it, or `None` when the process holds no such
     /// thing: an environment that does not run, a rule that it does not hold, or a definition that is gone.
+    /// The scenario of an environment that runs always has one, whether a scenario is active there or not.
     pub fn revision_of(&self, subject: &Subject) -> Option<Revision> {
         match subject {
             Subject::Rule { environment, rule } => Some(rule_status(self.environment(environment)?, rule)?.revision),
             Subject::Definition(definition) => self.revision(definition),
+            Subject::Scenario { environment } => Some(self.environment(environment)?.scenario.revision),
         }
     }
 

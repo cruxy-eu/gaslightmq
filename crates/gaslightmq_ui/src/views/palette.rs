@@ -112,6 +112,7 @@ pub fn QuickInject() -> Element {
                         Jump::Record => Route::Record {},
                         Jump::Rules => Route::Rules {},
                         Jump::Pads => Route::Pads {},
+                        Jump::Scenarios => Route::Scenarios {},
                     });
                 }
             }

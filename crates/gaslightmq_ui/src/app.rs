@@ -10,7 +10,7 @@ use crate::connection::{self, Changed};
 use crate::history::{Change, Outcome, Step, Subject};
 use crate::live::Live;
 use crate::pads::Desk;
-use crate::views::{Pads, Record, Rules, Shell};
+use crate::views::{Pads, Record, Rules, Scenarios, Shell};
 
 /// The stylesheet of every view, which dx builds from `tailwind.css` into the root of the bundle.
 const STYLE: &str = "/ui.css";
@@ -29,6 +29,9 @@ pub enum Route {
         /// The pads of a layout, played live.
         #[route("/pads")]
         Pads {},
+        /// The scenarios of the workspace, the scenario of the environment shown, and a capture.
+        #[route("/scenarios")]
+        Scenarios {},
 }
 
 /// What every view shares: what the UI knows, the client of the control plane, and the notices on the screen.
@@ -196,6 +199,8 @@ impl Ui {
                 Change::UpdateLiveRule(update) => outcome(client.send_from(from, update).await),
                 Change::DeleteLiveRule(delete) => outcome(client.send_from(from, delete).await),
                 Change::UpdateRule(update) => outcome(client.send_from(from, update).await),
+                Change::ActivateScenario(activate) => outcome(client.send_from(from, activate).await),
+                Change::DeactivateScenario(deactivate) => outcome(client.send_from(from, deactivate).await),
             };
             let report = live.write().history_mut().settled(outcome);
             if let Some(report) = report {

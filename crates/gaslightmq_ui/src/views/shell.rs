@@ -81,6 +81,15 @@ fn Sidebar() -> Element {
             .filter(|status| status.state == RuleState::Armed)
             .count()
     });
+    // The step of the active scenario, or that one is active.
+    let scenario = shown
+        .and_then(|running| running.scenario.active.as_ref())
+        .map(|active| {
+            active
+                .step
+                .as_ref()
+                .map_or_else(|| "active".to_owned(), ToString::to_string)
+        });
     rsx! {
         aside { class: "flex min-h-0 w-56.5 shrink-0 flex-col px-2 py-2.5",
             div { class: "mb-2.5 flex h-8 items-center gap-2 pr-1 pl-1.5",
@@ -97,8 +106,8 @@ fn Sidebar() -> Element {
             NavLink { to: Route::Record {}, on: matches!(route, Route::Record {}), shape: Shape::Record, label: "Live traffic", count: calls.map(|calls| calls.to_string()) }
             NavLink { to: Route::Rules {}, on: matches!(route, Route::Rules {}), shape: Shape::Zap, label: "Rules", count: armed.map(|armed| format!("{armed} armed")) }
             NavLink { to: Route::Pads {}, on: matches!(route, Route::Pads {}), shape: Shape::Grid, label: "Pads", count: None }
+            NavLink { to: Route::Scenarios {}, on: matches!(route, Route::Scenarios {}), shape: Shape::Play, label: "Scenarios", count: scenario }
             div { class: "flex items-center gap-1.5 px-2 pt-4 pb-1.25 text-caption font-medium text-subtle", "Later" }
-            Later { shape: Shape::Play, label: "Scenarios" }
             Later { shape: Shape::Globe, label: "World" }
             Later { shape: Shape::Users, label: "Clients" }
             div { class: "mt-auto flex flex-col gap-2 px-0.5 pt-3.5 pb-0.5",
