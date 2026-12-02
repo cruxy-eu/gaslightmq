@@ -15,8 +15,9 @@ use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioPos
 use gaslightmq_control_api::selector::SelectorName;
 use gaslightmq_control_api::trigger::{Count, Seed};
 use gaslightmq_ui::history::{Change as HistoryChange, Outcome, Step as HistoryStep};
+use gaslightmq_ui::names::NameCheck;
 use gaslightmq_ui::scenarios::{
-    CapturedInEnvironment, Captures, NameCheck, RuleFate, ScenarioCommand, ScenarioInEnvironment, ScenarioNames,
+    CapturedInEnvironment, Captures, RuleFate, ScenarioCommand, ScenarioInEnvironment, ScenarioNames,
     ScenarioOperation, StepState,
 };
 use gaslightmq_ui::{Live, UiConfiguration};
@@ -424,11 +425,11 @@ fn a_capture_is_named_after_the_first_free_capture_number_and_a_name_that_cannot
     assert_eq!(names.check(free.as_str()), NameCheck::Free(free.clone()));
 
     let missing = names.check("  ");
-    assert_eq!(missing.problem().as_deref(), Some("The scenario needs a name"));
+    assert_eq!(missing, NameCheck::Missing);
     let taken_name = names.check(taken[0].name().as_str());
     assert_eq!(
         taken_name.problem().as_deref(),
-        Some("A scenario of the workspace has this name already")
+        Some("The workspace has scenario \"capture-1\" already")
     );
     let invalid = names.check("Slow then refused");
     assert!(matches!(invalid, NameCheck::Invalid { .. }));

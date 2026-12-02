@@ -15,10 +15,11 @@ use crate::history::Subject;
 use crate::live::Live;
 use crate::recordings::{Answered, Opened, QueryMode, RecordingInProcess, RecordingQuery, RecordingState};
 use crate::style::{
-    BUTTON, BUTTON_GHOST, CODE, CRUMB, EMPTY, FACET_TITLE, HEADER, INPUT, LINK, MENU_BELOW, MENU_ITEM, MENU_SECTION,
-    NOTE, PANE_HEADER, PANE_HEADER_INSET, SEGMENT, SEGMENT_ON, SEGMENTS, TAG,
+    BUTTON, BUTTON_GHOST, CODE, CRUMB, EMPTY, FACET_TITLE, HEADER, LINK, MENU_BELOW, MENU_ITEM, MENU_SECTION, NOTE,
+    PANE_HEADER, PANE_HEADER_INSET, SEGMENT, SEGMENT_ON, SEGMENTS, TAG,
 };
 use crate::text::{share, since_start, value};
+use crate::views::SaveSelectorSheet;
 use crate::views::record::{CallInspector, Outcome, api_of, details, topics};
 
 /// A recording in the list, while it is not open.
@@ -527,7 +528,7 @@ fn Described(label: &'static str, children: Element) -> Element {
 fn QueryBar() -> Element {
     let ui = use_context::<Ui>();
     let mut picking = use_signal(|| false);
-    let mut naming = use_signal(String::new);
+    let mut saving = use_signal(|| false);
     let live = ui.live.read();
     let query = ui.recording_query.read();
     let (Some(query), Some(process)) = (query.as_ref(), live.process()) else {
@@ -542,9 +543,8 @@ fn QueryBar() -> Element {
     let saved_conditions: Vec<Condition> = picked
         .as_ref()
         .map_or_default(|selector| selector.conditions().iter().cloned().collect());
-    let conditions: Vec<Condition> = query
-        .conditions()
-        .map_or_default(|conditions| conditions.iter().cloned().collect());
+    let filtered = query.conditions().cloned().unwrap_or_default();
+    let conditions: Vec<Condition> = filtered.iter().cloned().collect();
     let draft = query.draft().cloned();
     let selector_name = query.selector().map_or_default(ToString::to_string);
     let request = serde_json::to_string(&OperationRequest::new(RequestSurface::Ui, query.request()))
@@ -609,32 +609,6 @@ fn QueryBar() -> Element {
             );
         }
     };
-    let named = naming().trim().parse::<SelectorName>();
-    let name_problem = match (&named, naming().trim().is_empty()) {
-        (Err(error), false) => Some(error.to_string()),
-        _ => None,
-    };
-    let save_filter = {
-        let ui = ui.clone();
-        let conditions = conditions.clone();
-        let named = named.clone().ok();
-        move |_| {
-            let Some(name) = named.clone() else {
-                return;
-            };
-            let selector = Selector::new(name.clone(), conditions.iter().cloned().collect());
-            let ui_then = ui.clone();
-            ui.send_then(CreateDefinition { definition: selector }, move |_: Revised| {
-                ui_then.notify(format!("Saved the filter as the selector {name}"), false);
-                naming.set(String::new());
-                let mut query = ui_then.recording_query;
-                if let Some(query) = query.write().as_mut() {
-                    query.pick(name);
-                }
-            });
-        }
-    };
-    let can_save_filter = named.is_ok() && !conditions.is_empty();
     let has_selectors = !selectors.is_empty();
     rsx! {
         div { class: "mt-3.5 flex min-h-11 flex-wrap items-center gap-1.5 border-y border-edge bg-band px-5 py-2",
@@ -700,20 +674,29 @@ fn QueryBar() -> Element {
                 QueryMode::Filter => rsx! {
                     ConditionChips { conditions: conditions.clone(), empty: "Click values in the index to build a filter" }
                     span { class: "flex-1" }
-                    input {
-                        class: "{INPUT} w-44 font-mono",
-                        value: "{naming}",
-                        placeholder: "selector name",
-                        autocomplete: "off",
-                        spellcheck: "false",
-                        oninput: move |event| naming.set(event.value()),
+                    button {
+                        class: BUTTON,
+                        disabled: conditions.is_empty(),
+                        title: if conditions.is_empty() { "Click values in the index first: a selector of every call selects nothing in particular" } else { "Save the conditions of the filter as a selector of the workspace" },
+                        onclick: move |_| saving.set(true),
+                        Icon { shape: Shape::Hash, size: 12 }
+                        "Save as selector"
                     }
-                    button { class: BUTTON, disabled: !can_save_filter, onclick: save_filter, Icon { shape: Shape::Hash, size: 12 } "Save as selector" }
                 },
             }
         }
-        if let Some(problem) = name_problem {
-            p { class: "px-5 pt-1.5 text-caption text-danger", "{problem}" }
+        if saving() {
+            SaveSelectorSheet {
+                conditions: filtered,
+                onsaved: move |name: SelectorName| {
+                    saving.set(false);
+                    let mut query = ui.recording_query;
+                    if let Some(query) = query.write().as_mut() {
+                        query.pick(name);
+                    }
+                },
+                onclose: move |()| saving.set(false),
+            }
         }
         pre { class: "mx-5 mt-3 {CODE}", span { class: "text-faint", "→ " } "{request}" }
     }
