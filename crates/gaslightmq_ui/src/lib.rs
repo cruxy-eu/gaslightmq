@@ -37,7 +37,10 @@
 //! The module [`rules`] holds what the Rules view decides: which rules a tab lists, what someone can do with a rule,
 //! and which operation carries it out. The module [`scenarios`] holds the same for the Scenarios view: where each step
 //! of a scenario stands, what someone can do with the scenario of an environment, and what a capture of the tab
-//! captured until someone saves it as a scenario. The module [`text`] writes times and the values of a call.
+//! captured until someone saves it as a scenario. The module [`journal`] holds what the Journal view knows of the
+//! journal of each environment, and decides which entries a filter lets through, which are one change, and what the
+//! history of a rule is. The module [`recordings`] holds the recordings of the process as the tab listed and opened
+//! them, and the query of the one someone opened. The module [`text`] writes times and the values of a call.
 //!
 //! # The live stream
 //!
@@ -70,10 +73,12 @@ mod configuration;
 mod filter;
 mod following;
 pub mod history;
+pub mod journal;
 mod live;
 pub mod pads;
 pub mod palette;
 mod process;
+pub mod recordings;
 pub mod rules;
 pub mod scenarios;
 pub mod text;

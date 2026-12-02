@@ -26,6 +26,16 @@ pub enum Shape {
     Chevron,
     Forward,
     Search,
+    Disk,
+    Book,
+    Undo,
+    Edit,
+    Terminal,
+    Link,
+    Clock,
+    Document,
+    Hash,
+    Command,
 }
 
 impl Shape {
@@ -51,6 +61,26 @@ impl Shape {
             Shape::Chevron => r#"<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>"#,
             Shape::Forward => r#"<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>"#,
             Shape::Search => r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#,
+            Shape::Disk => {
+                r#"<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>"#
+            }
+            Shape::Book => {
+                r#"<path d="M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2z"/><path d="M3 11.5a2 2 0 0 1 2-2h7.5M6 5.5h4"/>"#
+            }
+            Shape::Undo => r#"<path d="M5.5 4 2.5 7l3 3"/><path d="M2.5 7h7a3.5 3.5 0 0 1 0 7H7"/>"#,
+            Shape::Edit => r#"<path d="M10.5 2.5l3 3-8 8h-3v-3z"/>"#,
+            Shape::Terminal => {
+                r#"<rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="m4.5 6.5 2 1.5-2 1.5M8 10h3"/>"#
+            }
+            Shape::Link => {
+                r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#
+            }
+            Shape::Clock => r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>"#,
+            Shape::Document => r#"<path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3M6 8h4M6 10.5h4"/>"#,
+            Shape::Hash => r#"<path d="M3 6h10.5M2.5 10H13M6.5 2.5 5.5 13.5M10.5 2.5l-1 11"/>"#,
+            Shape::Command => {
+                r#"<path d="M6 6V4.5a1.5 1.5 0 1 0-1.5 1.5H11.5a1.5 1.5 0 1 0-1.5-1.5V11.5a1.5 1.5 0 1 0 1.5-1.5H4.5A1.5 1.5 0 1 0 6 11.5z"/>"#
+            }
         }
     }
 }

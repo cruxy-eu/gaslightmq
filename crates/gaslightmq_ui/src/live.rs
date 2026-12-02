@@ -10,7 +10,9 @@ use crate::configuration::UiConfiguration;
 use crate::filter::TrafficFilter;
 use crate::following::Following;
 use crate::history::{History, Subject};
+use crate::journal::Journals;
 use crate::process::Process;
+use crate::recordings::Recordings;
 use crate::scenarios::Captures;
 use crate::traffic::Traffic;
 
@@ -72,6 +74,8 @@ pub struct Live {
     inspected: Option<Call>,
     history: History,
     captures: Captures,
+    journals: Journals,
+    recordings: Recordings,
 }
 
 impl Live {
@@ -89,6 +93,8 @@ impl Live {
             inspected: None,
             history: History::new(configuration.undo_depth),
             captures: Captures::default(),
+            journals: Journals::new(configuration.journal_kept),
+            recordings: Recordings::default(),
         }
     }
 
@@ -209,6 +215,26 @@ impl Live {
         &mut self.captures
     }
 
+    /// The journals of the environments, as far as this tab read them.
+    pub fn journals(&self) -> &Journals {
+        &self.journals
+    }
+
+    /// The journals of the environments, to read one and take in the answer.
+    pub fn journals_mut(&mut self) -> &mut Journals {
+        &mut self.journals
+    }
+
+    /// The recordings of the process, as far as this tab listed and opened them.
+    pub fn recordings(&self) -> &Recordings {
+        &self.recordings
+    }
+
+    /// The recordings of the process, to list and open them and take in the answers.
+    pub fn recordings_mut(&mut self) -> &mut Recordings {
+        &mut self.recordings
+    }
+
     /// What a change of `subject` expects: the run of the snapshot, and the revision that the tab shows.
     /// `None` before the first snapshot, and while the process holds no such subject.
     ///
@@ -221,11 +247,13 @@ impl Live {
         })
     }
 
-    /// Applies one message of the live stream. The [history](Self::history) and the [captures](Self::captures) follow
-    /// it too.
+    /// Applies one message of the live stream. The [history](Self::history), the [captures](Self::captures), the
+    /// [journals](Self::journals) and the [recordings](Self::recordings) follow it too.
     pub fn apply(&mut self, message: StreamMessage) {
         self.history.apply(&message);
         self.captures.apply(&message);
+        self.journals.apply(&message);
+        self.recordings.apply(&message);
         match message {
             StreamMessage::Snapshot(state) => {
                 let process = Process::new(state, self.configuration.stats_kept);

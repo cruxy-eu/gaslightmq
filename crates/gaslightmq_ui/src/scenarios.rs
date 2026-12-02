@@ -1,15 +1,18 @@
 //! What the Scenarios view shows of a scenario, what someone can do with it, how that reaches the control plane, and
-//! what a capture of this tab captured.
+//! what a capture of this tab captured, and what saving it does.
 
 use std::collections::BTreeMap;
 
+use gaslightmq_control_api::clock::TimeSpan;
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::journal::Change;
 use gaslightmq_control_api::prelude::*;
-use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioPosition, Step, Until};
+use gaslightmq_control_api::rule::{Rule, RuleName};
+use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioPosition, ScenarioRule, Step, Until};
 use gaslightmq_control_api::selector::SelectorRef;
 
 use crate::history::Subject;
+use crate::process::rule_label;
 
 /// A scenario of the workspace as one environment stands: whether it is the active one there, where its run
 /// stands, and what someone can do with it.
@@ -363,6 +366,122 @@ impl Captures {
                 self.kept.remove(environment);
             }
             _ => {}
+        }
+    }
+}
+
+/// What a capture captured, beside the environment that captured it: how long its steps run, and what a save does
+/// with each rule that a step arms.
+///
+/// ```
+/// use gaslightmq_control_api::clock::TimeSpan;
+/// use gaslightmq_control_api::prelude::*;
+/// use gaslightmq_control_api::scenario::{Step, Until};
+/// use gaslightmq_ui::scenarios::CapturedInEnvironment;
+///
+/// let captured = CapturedSteps {
+///     steps: vec![
+///         Step::new("step-1".parse().expect("a step name")).ending_on(Until::After(TimeSpan::from_secs(2))),
+///         Step::new("step-2".parse().expect("a step name")).ending_on(Until::After(TimeSpan::from_secs(3))),
+///     ],
+///     rules: Vec::new(),
+/// };
+/// assert_eq!(CapturedInEnvironment::new(&captured, &[]).length(), TimeSpan::from_secs(5));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapturedInEnvironment<'a> {
+    captured: &'a CapturedSteps,
+    rules: &'a [RuleStatus],
+}
+
+impl<'a> CapturedInEnvironment<'a> {
+    /// What a capture captured, in an environment whose rules are `rules`.
+    pub const fn new(captured: &'a CapturedSteps, rules: &'a [RuleStatus]) -> Self {
+        Self { captured, rules }
+    }
+
+    /// The steps, in the order they ran.
+    pub fn steps(&self) -> &'a [Step] {
+        &self.captured.steps
+    }
+
+    /// What `step` arms, each by the title of the rule where it has one and by its name otherwise: the rule as the
+    /// capture armed it, as the environment holds it now, or as `workspace` defines it.
+    pub fn arms(&self, step: &Step, workspace: &[Rule]) -> Vec<String> {
+        step.arm()
+            .iter()
+            .map(|rule| match rule {
+                ScenarioRule::Owned(owned) => rule_label(owned),
+                ScenarioRule::Named(name) => self
+                    .captured
+                    .rules
+                    .iter()
+                    .chain(self.rules.iter().map(|status| &status.rule))
+                    .chain(workspace)
+                    .find(|held| held.name() == name)
+                    .map_or_else(|| name.to_string(), rule_label),
+            })
+            .collect()
+    }
+
+    /// How long the steps run together: each ends on the time until the next change.
+    pub fn length(&self) -> TimeSpan {
+        let millis = self
+            .captured
+            .steps
+            .iter()
+            .filter_map(|step| match step.until() {
+                Some(Until::After(span)) => Some(span.as_millis()),
+                _ => None,
+            })
+            .sum();
+        TimeSpan::from_millis(millis)
+    }
+
+    /// Every rule that a step arms, in the order they first arm, with what a save does with it.
+    ///
+    /// A save keeps every live rule of the capture that the environment still holds as it was armed, creates the
+    /// others in the workspace, and leaves a rule of the workspace as it is.
+    pub fn rules(&self) -> Vec<(RuleName, RuleFate)> {
+        let mut rules: Vec<(RuleName, RuleFate)> = Vec::new();
+        for name in self.captured.steps.iter().flat_map(Step::arm).map(ScenarioRule::name) {
+            if rules.iter().any(|(held, _)| held == name) {
+                continue;
+            }
+            let captured_live = self.captured.rules.iter().any(|rule| rule.name() == name);
+            let still_live = self
+                .rules
+                .iter()
+                .any(|status| status.live && status.rule.name() == name);
+            let fate = match (captured_live, still_live) {
+                (true, true) => RuleFate::Kept,
+                (true, false) => RuleFate::Created,
+                (false, _) => RuleFate::OfTheWorkspace,
+            };
+            rules.push((name.clone(), fate));
+        }
+        rules
+    }
+}
+
+/// What saving a capture does with a rule that one of its steps arms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuleFate {
+    /// The live rule is kept: it leaves the live set of the environment for the workspace.
+    Kept,
+    /// The live rule is gone from the environment, and the save creates it in the workspace as it was armed.
+    Created,
+    /// The rule is a rule of the workspace already.
+    OfTheWorkspace,
+}
+
+impl RuleFate {
+    /// What the save does, in a few words.
+    pub const fn text(self) -> &'static str {
+        match self {
+            RuleFate::Kept => "kept: it leaves the live set for the workspace",
+            RuleFate::Created => "created in the workspace",
+            RuleFate::OfTheWorkspace => "a rule of the workspace already",
         }
     }
 }

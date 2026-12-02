@@ -16,6 +16,7 @@ use gaslightmq_control_api::clock::TimeSpan;
 /// assert_eq!(configuration.calls_kept.get(), 500);
 /// assert_eq!(configuration.reconnect_after, TimeSpan::from_secs(1));
 /// assert_eq!(configuration.undo_depth.get(), 100);
+/// assert_eq!(configuration.journal_kept.get(), 1000);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -53,6 +54,20 @@ pub struct UiConfiguration {
     /// How many steps the [undo history](crate::history::History) of a tab holds.
     /// The oldest step goes when a new one would be one too many.
     pub undo_depth: NonZeroUsize,
+    /// Ours. Default: 1000 entries.
+    ///
+    /// How many entries of the journal of each environment the tab keeps, the newest. An older entry leaves the tab,
+    /// as it leaves the memory of the engine, whose `recent_journal` keeps 1000 until someone sets it.
+    pub journal_kept: NonZeroUsize,
+    /// Ours. Default: 10 subjects.
+    ///
+    /// How many rules and definitions the Journal view offers to filter by, those with the most entries.
+    pub journal_subjects_shown: NonZeroUsize,
+    /// Ours. Default: 6 values.
+    ///
+    /// How many values of a facet of the index of a recording the Recordings view shows before someone asks for the
+    /// rest, those with the most calls first.
+    pub index_values_shown: NonZeroUsize,
 }
 
 impl Default for UiConfiguration {
@@ -65,6 +80,9 @@ impl Default for UiConfiguration {
             notice_for: TimeSpan::from_secs(5),
             parse_after: TimeSpan::from_millis(150),
             undo_depth: NonZeroUsize::new(100).expect("100 is no zero"),
+            journal_kept: NonZeroUsize::new(1000).expect("1000 is no zero"),
+            journal_subjects_shown: NonZeroUsize::new(10).expect("10 is no zero"),
+            index_values_shown: NonZeroUsize::new(6).expect("6 is no zero"),
         }
     }
 }

@@ -6,17 +6,19 @@ use dioxus::prelude::*;
 use gaslightmq_control_api::call::{Answer, Call, Delivered, ExplanationStatus, RuleExplanation};
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::field::{ConnectionNumber, Endpoint, Field, FieldGroup, FieldSource, FieldValue, Part};
+use gaslightmq_control_api::journal::RecordingId;
 use gaslightmq_control_api::kernel::{ApiKey, TopicName};
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::Condition;
 
-use crate::app::Ui;
+use crate::app::{Route, Ui};
 use crate::components::{ApiPill, ApiTone, ConditionChip, Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone};
 use crate::live::{Link, Live};
 use crate::process::{rule_label, rule_status};
+use crate::recordings::RecordingQuery;
 use crate::style::{
-    BUTTON, BUTTON_PRIMARY, CRUMB, EMPTY, FILTER_VALUE, FILTER_VALUE_ON, HEADER, ICON_BUTTON, KEY, NOTE, PANE_HEADER,
-    PANE_HEADER_INSET,
+    BUTTON, BUTTON_PRIMARY, CRUMB, EMPTY, FILTER_VALUE, FILTER_VALUE_ON, HEADER, ICON_BUTTON, KEY, LINK, NOTE,
+    PANE_HEADER, PANE_HEADER_INSET,
 };
 use crate::text::{length, since_start, value, values};
 
@@ -104,7 +106,10 @@ pub fn Record() -> Element {
             if live.inspected().is_some() {
                 InspectorPanel { width: "w-105", Inspector {} }
             } else {
-                InspectorPanel { width: "w-67.5", ApiCounts { environment } }
+                InspectorPanel { width: "w-67.5",
+                    RecordingNote { environment: environment.clone() }
+                    ApiCounts { environment }
+                }
             }
         }
     }
@@ -269,7 +274,7 @@ fn CallRow(call: Call, selected: bool) -> Element {
 
 /// What the client received: the lies that applied, or the answer of the backend.
 #[component]
-fn Outcome(call: Call) -> Element {
+pub fn Outcome(call: Call) -> Element {
     let verdict = call.verdict();
     let lies: Vec<(Tone, String)> = verdict
         .lies()
@@ -319,7 +324,7 @@ fn short_endpoint(endpoint: &FieldValue) -> String {
 }
 
 /// The API of a call.
-fn api_of(call: &Call) -> Option<ApiKey> {
+pub fn api_of(call: &Call) -> Option<ApiKey> {
     match value(call, Field::Api)? {
         FieldValue::Api(api) => Some(api),
         _ => None,
@@ -327,7 +332,7 @@ fn api_of(call: &Call) -> Option<ApiKey> {
 }
 
 /// The topics of a call in the order of the request, each with its partitions: `("orders.eu", "0,3")`.
-fn topics(call: &Call) -> Vec<(TopicName, String)> {
+pub fn topics(call: &Call) -> Vec<(TopicName, String)> {
     let mut topics: Vec<(TopicName, Vec<String>)> = Vec::new();
     for part in call.parts() {
         let part: &Part = part.part();
@@ -456,6 +461,70 @@ fn Session(row: SessionRow) -> Element {
     }
 }
 
+/// The recording that the environment writes, with a link to query it, or a link that starts one.
+///
+/// The stream shows calls as they come, whether or not a recording runs. A recording is what the engine keeps, and
+/// the Recordings view queries it whole.
+#[component]
+fn RecordingNote(environment: EnvironmentName) -> Element {
+    let ui = use_context::<Ui>();
+    let navigator = use_navigator();
+    let live = ui.live.read();
+    let recording = live
+        .process()
+        .and_then(|process| process.environment(&environment))
+        .and_then(|running| running.recording.clone());
+    let selector = live.process().and_then(|process| {
+        process
+            .definitions()
+            .selectors
+            .first()
+            .map(|selector| selector.name().clone())
+    });
+    let Some(recording) = recording else {
+        let sender = ui.clone();
+        let starts = environment.clone();
+        let start = move |_| {
+            let ui_then = sender.clone();
+            sender.send_then(
+                StartRecording {
+                    environment: starts.clone(),
+                    mode: None,
+                },
+                move |recording: RecordingId| ui_then.notify(format!("Started {recording}"), false),
+            );
+        };
+        return rsx! {
+            div { class: "border-b border-edge px-3.5 py-2.5 {NOTE}",
+                "No recording runs in "
+                span { class: "font-mono", "{environment}" }
+                ". The stream still shows calls as they come, but only a recording keeps them. "
+                span { class: LINK, onclick: start, "Start recording" }
+                " · or open a finished one in "
+                span { class: LINK, onclick: move |_| { navigator.push(Route::Recordings {}); }, "Recordings" }
+                "."
+            }
+        };
+    };
+    let open = {
+        let recording = recording.clone();
+        move |_| {
+            let mut query = ui.recording_query;
+            query.set(Some(RecordingQuery::new(recording.clone(), selector.clone())));
+            navigator.push(Route::Recordings {});
+        }
+    };
+    rsx! {
+        div { class: "border-b border-edge px-3.5 py-2.5 {NOTE}",
+            span { class: "mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-danger" }
+            "Recording into "
+            span { class: "font-mono text-body", "{recording}" }
+            ". "
+            span { class: LINK, onclick: open, "Query it in Recordings →" }
+        }
+    }
+}
+
 /// The calls of each API since the environment started, which filter the traffic when someone clicks one.
 #[component]
 fn ApiCounts(environment: EnvironmentName) -> Element {
@@ -517,7 +586,7 @@ fn ApiCount(api: ApiKey, calls: u64, most: u64) -> Element {
     }
 }
 
-/// Why the call someone looks at came out the way it did, and every field it has.
+/// Why the call someone looks at in the traffic came out the way it did, and every field it has.
 #[component]
 fn Inspector() -> Element {
     let ui = use_context::<Ui>();
@@ -526,6 +595,19 @@ fn Inspector() -> Element {
         return rsx! {};
     };
     let running = live.shown_running().cloned();
+    let close = move |()| {
+        let mut live = ui.live;
+        live.write().inspect(None);
+    };
+    rsx! {
+        CallInspector { call, running, onclose: close }
+    }
+}
+
+/// Why a call came out the way it did, and every field it has. `running` is the environment of the call while it
+/// runs, whose rules name the rules of the explanation.
+#[component]
+pub fn CallInspector(call: Call, running: Option<RunningEnvironment>, onclose: EventHandler) -> Element {
     let verdict = call.verdict();
     let lied = !verdict.is_pass();
     let verdict_text = if lied {
@@ -562,17 +644,13 @@ fn Inspector() -> Element {
             (group_title(group), fields)
         })
         .collect();
-    let close = move |_| {
-        let mut live = ui.live;
-        live.write().inspect(None);
-    };
     rsx! {
         div { class: "border-b border-edge px-4 pt-3.5 pb-3",
             div { class: "flex items-center gap-2",
                 if let Some(api) = api { ApiPill { api, version } }
                 span { class: "font-mono text-caption text-subtle", "call {call.id()}" }
                 span { class: "flex-1" }
-                button { class: ICON_BUTTON, title: "Close", onclick: close, Icon { shape: Shape::Close } }
+                button { class: ICON_BUTTON, title: "Close", onclick: move |_| onclose.call(()), Icon { shape: Shape::Close } }
             }
             div { class: "mt-2 font-mono text-tiny text-subtle", "{time} · {call.connection()} · waited {waited}" }
         }

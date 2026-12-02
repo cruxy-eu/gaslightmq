@@ -1,4 +1,4 @@
-//! How the UI writes times, lengths of time and the values of a call.
+//! How the UI writes times, lengths of time, shares and the values of a call.
 
 use gaslightmq_control_api::call::Call;
 use gaslightmq_control_api::clock::{Duration, Instant};
@@ -41,6 +41,22 @@ pub fn length(duration: Duration) -> String {
         let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
         format!("{seconds} s")
     }
+}
+
+/// A count as a share of `total`, to a tenth of a percent, rounded down: `12.5%`. Nothing of nothing is `0%`.
+///
+/// ```
+/// use gaslightmq_ui::text::share;
+///
+/// assert_eq!(share(1, 8), "12.5%");
+/// assert_eq!(share(0, 0), "0%");
+/// ```
+pub fn share(count: u64, total: u64) -> String {
+    if total == 0 {
+        return "0%".to_owned();
+    }
+    let tenths = count.saturating_mul(1000) / total;
+    format!("{}.{}%", tenths / 10, tenths % 10)
 }
 
 /// Every value the call has of `field`, in the order the call has them, each once.

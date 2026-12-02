@@ -50,6 +50,9 @@ pub const CRUMB: &str = "flex items-center gap-1.75 whitespace-nowrap font-mediu
 /// What a view says while it has nothing to show.
 pub const EMPTY: &str = "flex flex-col items-center gap-3.5 px-6 py-12 text-center text-muted";
 
+/// Words that take someone elsewhere when they click them.
+pub const LINK: &str = "cursor-pointer text-accent-text hover:underline";
+
 /// A short note.
 pub const NOTE: &str = "text-caption leading-normal text-subtle";
 
@@ -98,11 +101,20 @@ pub const PROPERTY_VALUES: &str = "flex min-h-7.5 min-w-0 flex-1 flex-wrap items
 /// The values of a property, one under the other.
 pub const PROPERTY_COLUMN: &str = "flex min-h-7.5 min-w-0 flex-1 flex-col items-start gap-1.5";
 
+/// The title of a facet, above its values.
+pub const FACET_TITLE: &str = "flex items-center gap-2 pt-3.5 pb-1.5 text-tiny font-medium text-subtle";
+
+/// What the control plane sends or answers, as text in a monospace.
+pub const CODE: &str = "overflow-auto whitespace-pre-wrap break-all rounded-lg border border-edge bg-canvas px-2.5 py-2 font-mono text-micro leading-relaxed text-muted";
+
 /// A line between two parts of an inspector.
 pub const DIVIDER: &str = "my-3.5 h-px bg-edge";
 
 /// A menu over the view.
 pub const MENU: &str = "absolute bottom-full left-0 z-60 mb-1.5 min-w-65 rounded-lg border border-edge-strong bg-popover p-1 shadow-xl shadow-scrim";
+
+/// A menu under the button that opens it, at its right edge.
+pub const MENU_BELOW: &str = "absolute top-full right-0 z-60 mt-1.5 min-w-65 rounded-lg border border-edge-strong bg-popover p-1 shadow-xl shadow-scrim";
 
 /// A line of a menu.
 pub const MENU_ITEM: &str = "flex min-h-7.5 cursor-pointer items-center gap-2.25 rounded-md px-2.25 py-1 text-compact text-body hover:bg-selected hover:text-strong";
