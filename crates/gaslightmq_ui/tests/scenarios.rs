@@ -16,7 +16,8 @@ use gaslightmq_control_api::selector::SelectorName;
 use gaslightmq_control_api::trigger::{Count, Seed};
 use gaslightmq_ui::history::{Change as HistoryChange, Outcome, Step as HistoryStep};
 use gaslightmq_ui::scenarios::{
-    CapturedInEnvironment, Captures, RuleFate, ScenarioCommand, ScenarioInEnvironment, ScenarioOperation, StepState,
+    CapturedInEnvironment, Captures, NameCheck, RuleFate, ScenarioCommand, ScenarioInEnvironment, ScenarioNames,
+    ScenarioOperation, StepState,
 };
 use gaslightmq_ui::{Live, UiConfiguration};
 
@@ -309,4 +310,132 @@ fn a_save_keeps_a_live_rule_that_the_environment_holds_creates_one_that_went_and
         ]
     );
     assert_eq!(shown.length(), "5500ms".parse().unwrap());
+}
+
+#[test]
+fn each_step_of_a_capture_shows_what_it_changed_against_the_step_before_and_the_first_shows_the_live_set_it_found() {
+    let background_jitter: RuleName = "background-jitter".parse().unwrap();
+    let slow_produce: RuleName = "slow-produce".parse().unwrap();
+    let blackhole: RuleName = "blackhole".parse().unwrap();
+    // Each step arms the whole live set after one change, the most recently armed first.
+    let captured = CapturedSteps {
+        steps: vec![
+            Step::new("step-1".parse().unwrap())
+                .arming([background_jitter.clone()])
+                .ending_on(Until::After("2s".parse().unwrap())),
+            Step::new("step-2".parse().unwrap())
+                .arming([slow_produce.clone(), background_jitter.clone()])
+                .ending_on(Until::After("3s".parse().unwrap())),
+            Step::new("step-3".parse().unwrap())
+                .arming([blackhole.clone(), background_jitter.clone()])
+                .ending_on(Until::After("601ms".parse().unwrap())),
+        ],
+        rules: Vec::new(),
+    };
+
+    let shown = CapturedInEnvironment::new(&captured, &[]);
+    let [found, second, third] = shown.changes().try_into().unwrap();
+
+    // The first step is no change: it arms the live set as the capture found it.
+    assert!(found.is_found_live_set());
+    assert_eq!(
+        found.armed().map(ScenarioRule::name).collect::<Vec<_>>(),
+        [&background_jitter]
+    );
+    assert_eq!(found.disarmed().count(), 0);
+    // The second armed slow-produce on top of what ran.
+    assert!(!second.is_found_live_set());
+    assert_eq!(
+        second.armed().map(ScenarioRule::name).collect::<Vec<_>>(),
+        [&slow_produce]
+    );
+    assert_eq!(second.disarmed().count(), 0);
+    // The third swapped slow-produce for blackhole, and background-jitter ran through every step.
+    assert_eq!(third.armed().map(ScenarioRule::name).collect::<Vec<_>>(), [&blackhole]);
+    assert_eq!(
+        third.disarmed().map(ScenarioRule::name).collect::<Vec<_>>(),
+        [&slow_produce]
+    );
+}
+
+#[test]
+fn the_rules_of_a_save_read_as_one_line_and_each_group_says_once_what_the_save_does_with_its_rules() {
+    let kept_rules: Vec<Rule> = ["slow-produce", "blackhole", "drop-fetches"]
+        .into_iter()
+        .map(|name| {
+            Rule::new(
+                name.parse().unwrap(),
+                "order-producers".parse::<SelectorName>().unwrap(),
+                "delay-1s".parse::<PresetName>().unwrap(),
+            )
+        })
+        .collect();
+    let of_the_workspace: RuleName = "lose-heartbeats".parse().unwrap();
+    let kept_names: Vec<RuleName> = kept_rules.iter().map(|rule| rule.name().clone()).collect();
+    let captured = CapturedSteps {
+        steps: vec![
+            Step::new("step-1".parse().unwrap())
+                .arming(kept_names.iter().cloned().chain([of_the_workspace.clone()]))
+                .ending_on(Until::After("8239ms".parse().unwrap())),
+        ],
+        rules: kept_rules.clone(),
+    };
+    // The environment still holds every live rule of the capture.
+    let rules: Vec<RuleStatus> = kept_rules
+        .iter()
+        .map(|rule| RuleStatus {
+            rule: rule.clone(),
+            live: true,
+            state: RuleState::Armed,
+            revision: Revision::new(1),
+        })
+        .collect();
+
+    let saving = CapturedInEnvironment::new(&captured, &rules).saving();
+
+    assert_eq!(
+        saving.summary(),
+        "Saving keeps 3 live rules in the workspace; 1 is there already"
+    );
+    assert_eq!(
+        saving.groups(),
+        [
+            (RuleFate::Kept, kept_names.as_slice()),
+            (RuleFate::OfTheWorkspace, std::slice::from_ref(&of_the_workspace)),
+        ]
+    );
+}
+
+#[test]
+fn a_capture_is_named_after_the_first_free_capture_number_and_a_name_that_cannot_be_saved_says_why() {
+    let taken = ["capture-1", "capture-2"].map(|name| {
+        Scenario::new(
+            name.parse().unwrap(),
+            Mode::Chain,
+            Seed::new(42),
+            Vec::<ScenarioRule>::new(),
+        )
+        .unwrap()
+    });
+    let names = ScenarioNames::new(&taken);
+
+    let free = names.free_capture_name();
+    assert_eq!(free, "capture-3");
+    assert_eq!(names.check(free.as_str()), NameCheck::Free(free.clone()));
+
+    let missing = names.check("  ");
+    assert_eq!(missing.problem().as_deref(), Some("The scenario needs a name"));
+    let taken_name = names.check(taken[0].name().as_str());
+    assert_eq!(
+        taken_name.problem().as_deref(),
+        Some("A scenario of the workspace has this name already")
+    );
+    let invalid = names.check("Slow then refused");
+    assert!(matches!(invalid, NameCheck::Invalid { .. }));
+    assert!(
+        invalid
+            .problem()
+            .is_some_and(|reason| reason.contains("Slow then refused"))
+    );
+    assert_eq!(invalid.free(), None);
 }

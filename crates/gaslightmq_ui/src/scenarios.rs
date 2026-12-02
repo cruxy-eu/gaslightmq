@@ -405,23 +405,33 @@ impl<'a> CapturedInEnvironment<'a> {
         &self.captured.steps
     }
 
-    /// What `step` arms, each by the title of the rule where it has one and by its name otherwise: the rule as the
-    /// capture armed it, as the environment holds it now, or as `workspace` defines it.
-    pub fn arms(&self, step: &Step, workspace: &[Rule]) -> Vec<String> {
-        step.arm()
+    /// What each step changed in the live set, in the order the steps ran.
+    pub fn changes(&self) -> Vec<StepChange<'a>> {
+        let steps = &self.captured.steps;
+        steps
             .iter()
-            .map(|rule| match rule {
-                ScenarioRule::Owned(owned) => rule_label(owned),
-                ScenarioRule::Named(name) => self
-                    .captured
-                    .rules
-                    .iter()
-                    .chain(self.rules.iter().map(|status| &status.rule))
-                    .chain(workspace)
-                    .find(|held| held.name() == name)
-                    .map_or_else(|| name.to_string(), rule_label),
+            .enumerate()
+            .map(|(place, step)| StepChange {
+                step,
+                before: place.checked_sub(1).and_then(|before| steps.get(before)),
             })
             .collect()
+    }
+
+    /// The rule by its title where it has one and by its name otherwise: the rule as the capture armed it, as the
+    /// environment holds it now, or as `workspace` defines it.
+    pub fn label(&self, rule: &ScenarioRule, workspace: &[Rule]) -> String {
+        match rule {
+            ScenarioRule::Owned(owned) => rule_label(owned),
+            ScenarioRule::Named(name) => self
+                .captured
+                .rules
+                .iter()
+                .chain(self.rules.iter().map(|status| &status.rule))
+                .chain(workspace)
+                .find(|held| held.name() == name)
+                .map_or_else(|| name.to_string(), rule_label),
+        }
     }
 
     /// How long the steps run together: each ends on the time until the next change.
@@ -462,6 +472,96 @@ impl<'a> CapturedInEnvironment<'a> {
         }
         rules
     }
+
+    /// What a save does with the rules that the steps arm, by what it does with them.
+    pub fn saving(&self) -> SavedRules {
+        let mut saved = SavedRules::default();
+        for (name, fate) in self.rules() {
+            match fate {
+                RuleFate::Kept => saved.kept.push(name),
+                RuleFate::Created => saved.created.push(name),
+                RuleFate::OfTheWorkspace => saved.of_the_workspace.push(name),
+            }
+        }
+        saved
+    }
+}
+
+/// What one step of a capture changed in the live set, against the step before it.
+///
+/// Every step of a capture arms the whole live set after one change, so two steps in a row differ by that change:
+/// the rules the step armed, and the rules it disarmed. The first step changed nothing: it is the live set as the
+/// capture found it, and arms all of it.
+///
+/// ```
+/// use gaslightmq_control_api::prelude::*;
+/// use gaslightmq_control_api::rule::RuleName;
+/// use gaslightmq_control_api::scenario::Step;
+/// use gaslightmq_ui::scenarios::CapturedInEnvironment;
+///
+/// let slow_produce: RuleName = "slow-produce".parse().expect("a rule name");
+/// let blackhole: RuleName = "blackhole".parse().expect("a rule name");
+/// let captured = CapturedSteps {
+///     steps: vec![
+///         Step::new("step-1".parse().expect("a step name")).arming([blackhole.clone()]),
+///         Step::new("step-2".parse().expect("a step name")).arming([slow_produce.clone()]),
+///     ],
+///     rules: Vec::new(),
+/// };
+/// let shown = CapturedInEnvironment::new(&captured, &[]);
+/// let changes = shown.changes();
+///
+/// assert!(changes[0].is_found_live_set());
+/// let swapped = &changes[1];
+/// let armed: Vec<&RuleName> = swapped.armed().map(|rule| rule.name()).collect();
+/// let disarmed: Vec<&RuleName> = swapped.disarmed().map(|rule| rule.name()).collect();
+/// assert_eq!(armed, [&slow_produce]);
+/// assert_eq!(disarmed, [&blackhole]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepChange<'a> {
+    step: &'a Step,
+    /// The step before this one, which the first step has none of.
+    before: Option<&'a Step>,
+}
+
+impl<'a> StepChange<'a> {
+    /// The step, as the capture made it.
+    pub const fn step(&self) -> &'a Step {
+        self.step
+    }
+
+    /// Whether the step is the first one: the live set as the capture found it, and no change of it.
+    pub const fn is_found_live_set(&self) -> bool {
+        self.before.is_none()
+    }
+
+    /// The rules that the step arms and the step before it did not, in the order the step lists them.
+    /// The first step arms its whole live set.
+    pub fn armed(&self) -> impl Iterator<Item = &'a ScenarioRule> {
+        let before = self.before.map_or(&[][..], Step::arm);
+        self.step
+            .arm()
+            .iter()
+            .filter(move |rule| !before.iter().any(|held| held.name() == rule.name()))
+    }
+
+    /// The rules that the step before armed and this step does not, in the order the step before listed them.
+    pub fn disarmed(&self) -> impl Iterator<Item = &'a ScenarioRule> {
+        let now = self.step.arm();
+        self.before
+            .map_or(&[][..], Step::arm)
+            .iter()
+            .filter(move |rule| !now.iter().any(|held| held.name() == rule.name()))
+    }
+
+    /// How long the step ran until the next change, or until the stop.
+    pub fn lasted(&self) -> Option<TimeSpan> {
+        match self.step.until() {
+            Some(Until::After(span)) => Some(*span),
+            _ => None,
+        }
+    }
 }
 
 /// What saving a capture does with a rule that one of its steps arms.
@@ -476,12 +576,185 @@ pub enum RuleFate {
 }
 
 impl RuleFate {
-    /// What the save does, in a few words.
+    /// What the save does with the rules of this fate, said once for all of them.
     pub const fn text(self) -> &'static str {
         match self {
-            RuleFate::Kept => "kept: it leaves the live set for the workspace",
-            RuleFate::Created => "created in the workspace",
-            RuleFate::OfTheWorkspace => "a rule of the workspace already",
+            RuleFate::Kept => "Kept: they leave the live set for the workspace",
+            RuleFate::Created => "Created in the workspace: the environment no longer holds them as they were armed",
+            RuleFate::OfTheWorkspace => "In the workspace already: the save leaves them as they are",
+        }
+    }
+}
+
+/// The rules that the steps of a capture arm, grouped by what a save does with them, each in the order the steps
+/// first arm it.
+///
+/// ```
+/// use gaslightmq_control_api::prelude::*;
+/// use gaslightmq_control_api::rule::RuleName;
+/// use gaslightmq_control_api::scenario::Step;
+/// use gaslightmq_ui::scenarios::CapturedInEnvironment;
+///
+/// let workspace_rules: Vec<RuleName> =
+///     vec!["lose-heartbeats".parse().expect("a rule name"), "blackhole".parse().expect("a rule name")];
+/// let captured = CapturedSteps {
+///     steps: vec![Step::new("step-1".parse().expect("a step name")).arming(workspace_rules)],
+///     rules: Vec::new(),
+/// };
+///
+/// let saving = CapturedInEnvironment::new(&captured, &[]).saving();
+/// assert_eq!(saving.summary(), "Saving adds no rule: the 2 rules the steps arm are in the workspace already");
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedRules {
+    kept: Vec<RuleName>,
+    created: Vec<RuleName>,
+    of_the_workspace: Vec<RuleName>,
+}
+
+impl SavedRules {
+    /// Every group that holds a rule, with what the save does with its rules.
+    pub fn groups(&self) -> Vec<(RuleFate, &[RuleName])> {
+        [
+            (RuleFate::Kept, self.kept.as_slice()),
+            (RuleFate::Created, self.created.as_slice()),
+            (RuleFate::OfTheWorkspace, self.of_the_workspace.as_slice()),
+        ]
+        .into_iter()
+        .filter(|(_, rules)| !rules.is_empty())
+        .collect()
+    }
+
+    /// Whether the steps arm no rule at all.
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty() && self.created.is_empty() && self.of_the_workspace.is_empty()
+    }
+
+    /// What the save does with the rules, in one line.
+    pub fn summary(&self) -> String {
+        let mut adds = Vec::new();
+        match self.kept.len() {
+            0 => {}
+            1 => adds.push("keeps 1 live rule in the workspace".to_owned()),
+            kept => adds.push(format!("keeps {kept} live rules in the workspace")),
+        }
+        match self.created.len() {
+            0 => {}
+            1 => adds.push("creates 1 rule that left the live set".to_owned()),
+            created => adds.push(format!("creates {created} rules that left the live set")),
+        }
+        let already = self.of_the_workspace.len();
+        match (adds.is_empty(), already) {
+            (true, 0) => "The steps arm no rule".to_owned(),
+            (true, 1) => "Saving adds no rule: the rule the steps arm is in the workspace already".to_owned(),
+            (true, _) => format!("Saving adds no rule: the {already} rules the steps arm are in the workspace already"),
+            (false, 0) => format!("Saving {}", adds.join(" and ")),
+            (false, 1) => format!("Saving {}; 1 is there already", adds.join(" and ")),
+            (false, _) => format!("Saving {}; {already} are there already", adds.join(" and ")),
+        }
+    }
+}
+
+/// The names that the scenarios of the workspace take, against which someone names a new one.
+///
+/// ```
+/// use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioRule};
+/// use gaslightmq_control_api::trigger::Seed;
+/// use gaslightmq_ui::scenarios::{NameCheck, ScenarioNames};
+///
+/// let first_capture = Scenario::new(
+///     "capture-1".parse().expect("a scenario name"),
+///     Mode::Chain,
+///     Seed::new(42),
+///     Vec::<ScenarioRule>::new(),
+/// )
+/// .expect("a Chain without rules");
+/// let scenarios = [first_capture];
+/// let names = ScenarioNames::new(&scenarios);
+///
+/// assert_eq!(names.free_capture_name(), "capture-2");
+/// assert_eq!(names.check("capture-1"), NameCheck::Taken);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScenarioNames<'a> {
+    scenarios: &'a [Scenario],
+}
+
+impl<'a> ScenarioNames<'a> {
+    /// What every capture name starts with, before its number.
+    const CAPTURE: &'static str = "capture";
+
+    /// The names of `scenarios`, the scenarios of the workspace.
+    pub const fn new(scenarios: &'a [Scenario]) -> Self {
+        Self { scenarios }
+    }
+
+    /// The first name `capture-1`, `capture-2`, … that no scenario of the workspace has.
+    pub fn free_capture_name(&self) -> ScenarioName {
+        // The workspace holds fewer scenarios than there are numbers, so a number is free.
+        let mut number: usize = 1;
+        loop {
+            if let Ok(name) = format!("{}-{number}", Self::CAPTURE).parse::<ScenarioName>()
+                && !self.is_taken(&name)
+            {
+                return name;
+            }
+            number += 1;
+        }
+    }
+
+    /// Whether `typed` names a new scenario, and why not when it does not.
+    pub fn check(&self, typed: &str) -> NameCheck {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return NameCheck::Missing;
+        }
+        match typed.parse::<ScenarioName>() {
+            Err(error) => NameCheck::Invalid {
+                reason: error.to_string(),
+            },
+            Ok(name) if self.is_taken(&name) => NameCheck::Taken,
+            Ok(name) => NameCheck::Free(name),
+        }
+    }
+
+    fn is_taken(&self, name: &ScenarioName) -> bool {
+        self.scenarios.iter().any(|scenario| scenario.name() == name)
+    }
+}
+
+/// Whether a name that someone typed can name a new scenario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameCheck {
+    /// No scenario has the name, and it is one.
+    Free(ScenarioName),
+    /// Nothing is typed.
+    Missing,
+    /// The text is no scenario name.
+    Invalid {
+        /// Why it is none.
+        reason: String,
+    },
+    /// A scenario of the workspace has the name already.
+    Taken,
+}
+
+impl NameCheck {
+    /// The name, when it can name a new scenario.
+    pub fn free(&self) -> Option<&ScenarioName> {
+        match self {
+            NameCheck::Free(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Why the name cannot name a new scenario, when it cannot.
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            NameCheck::Free(_) => None,
+            NameCheck::Missing => Some("The scenario needs a name".to_owned()),
+            NameCheck::Invalid { reason } => Some(reason.clone()),
+            NameCheck::Taken => Some("A scenario of the workspace has this name already".to_owned()),
         }
     }
 }

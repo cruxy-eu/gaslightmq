@@ -8,7 +8,7 @@
 pub const BUTTON: &str = "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-edge-strong bg-raised px-2.25 text-small font-medium text-body hover:bg-raised-hover hover:text-strong disabled:cursor-default disabled:opacity-40";
 
 /// The button that does what the view is for.
-pub const BUTTON_PRIMARY: &str = "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-edge-strong bg-primary px-2.25 text-small font-medium text-on-primary hover:bg-primary-hover";
+pub const BUTTON_PRIMARY: &str = "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-edge-strong bg-primary px-2.25 text-small font-medium text-on-primary hover:bg-primary-hover disabled:cursor-default disabled:opacity-40 disabled:hover:bg-primary";
 
 /// A button without a border, until the pointer is on it.
 pub const BUTTON_GHOST: &str = "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2.25 text-small font-medium text-muted hover:bg-hover hover:text-strong";
