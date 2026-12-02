@@ -18,7 +18,7 @@ use crate::process::{rule_label, rule_status};
 use crate::recordings::RecordingQuery;
 use crate::style::{
     BUTTON, BUTTON_PRIMARY, CRUMB, EMPTY, FILTER_VALUE, FILTER_VALUE_ON, HEADER, ICON_BUTTON, KEY, LINK, NOTE,
-    PANE_HEADER, PANE_HEADER_INSET,
+    PANE_HEADER, PANE_HEADER_INSET, TIME_CELL, TIME_HEADING,
 };
 use crate::text::{length, since_start, value, values};
 
@@ -82,9 +82,9 @@ pub fn Record() -> Element {
             div { class: "min-h-0 w-52.5 shrink-0 overflow-auto border-r border-edge", SessionTree { environment: environment.clone() } }
             div { class: "relative min-h-0 min-w-0 flex-1 overflow-auto",
                 div { class: "sticky top-0 z-2 flex h-8 items-center gap-2 border-b border-edge bg-panel px-3 text-caption text-subtle",
-                    span { class: "w-21 shrink-0", "Time" }
+                    span { class: TIME_HEADING, "Time" }
                     span { class: "w-33 shrink-0", "Client · connection" }
-                    span { class: "w-8.5 shrink-0", title: "Endpoint", "To" }
+                    span { class: "w-9 shrink-0", title: "Endpoint", "To" }
                     span { class: "w-29.5 shrink-0", "API" }
                     span { class: "min-w-25 flex-1", "Topics · details" }
                     span { class: "w-14 shrink-0 text-right", "Latency" }
@@ -213,12 +213,15 @@ fn CallRow(call: Call, selected: bool) -> Element {
         let short = short_endpoint(&endpoint);
         (endpoint, short)
     });
+    let endpoint_text = endpoint.as_ref().map_or_default(|(endpoint, _)| endpoint.to_string());
     let api = api_of(&call);
     let version = value(&call, Field::ApiVersion).map(|version| version.to_string());
     let topics = topics(&call);
     let group = value(&call, Field::Group);
     let transaction = value(&call, Field::TransactionalId);
     let latency = call.timing().client_waited().map(length);
+    // The whole of what a narrow column cuts short, for the pointer to read.
+    let details = details(&topics, group.as_ref(), transaction.as_ref());
     let connection = FieldValue::from(call.connection());
     let inspect = move |_| {
         let mut live = ui.live;
@@ -227,7 +230,7 @@ fn CallRow(call: Call, selected: bool) -> Element {
     };
     rsx! {
         div { class: if selected { ROW_SELECTED } else { ROW }, onclick: inspect,
-            span { class: "w-21 shrink-0 font-mono text-tiny text-subtle", "{time}" }
+            span { class: TIME_CELL, "{time}" }
             div { class: "flex w-33 min-w-0 shrink-0 items-center gap-1.75 text-body",
                 span { class: "truncate",
                     if let Some(client) = client {
@@ -238,7 +241,7 @@ fn CallRow(call: Call, selected: bool) -> Element {
                 }
                 span { class: "shrink-0 font-mono text-tiny text-subtle", Value { value: connection.clone(), "{connection}" } }
             }
-            span { class: "w-8.5 shrink-0 font-mono text-tiny text-subtle",
+            span { class: "w-9 shrink-0 truncate whitespace-nowrap font-mono text-tiny text-subtle", title: "{endpoint_text}",
                 if let Some((endpoint, short)) = endpoint {
                     Value { value: endpoint, "{short}" }
                 }
@@ -248,7 +251,7 @@ fn CallRow(call: Call, selected: bool) -> Element {
                     Value { value: FieldValue::from(api), ApiPill { api, version } }
                 }
             }
-            div { class: "flex min-w-25 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted",
+            div { class: "flex min-w-25 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted", title: "{details}",
                 for (topic, partitions) in topics {
                     span { key: "{topic}", class: "text-body", Value { value: FieldValue::from(topic.clone()), "{topic}" } }
                     if !partitions.is_empty() {
@@ -282,8 +285,17 @@ pub fn Outcome(call: Call) -> Element {
         .map(|lie| (Tone::of(lie.lie()), lie.to_string()))
         .collect();
     let answer = delivered(call.delivered());
+    // The whole outcome, for the pointer to read where the column cuts it short.
+    let whole = if lies.is_empty() {
+        answer.clone()
+    } else {
+        lies.iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     rsx! {
-        div { class: "flex w-37.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-caption",
+        div { class: "flex w-37.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-caption", title: "{whole}",
             if lies.is_empty() {
                 span { class: if answer == "ok" { "font-mono text-tiny text-faint" } else { "truncate font-mono text-tiny text-danger" }, "{answer}" }
             }
@@ -321,6 +333,21 @@ fn short_endpoint(endpoint: &FieldValue) -> String {
         FieldValue::Endpoint(Endpoint::Broker(broker)) => format!("b{broker}"),
         other => other.to_string(),
     }
+}
+
+/// The topics of a call with their partitions, its group and its transaction, as one line: what the column of
+/// details shows, whole, for where the column cuts it short.
+pub fn details(topics: &[(TopicName, String)], group: Option<&FieldValue>, transaction: Option<&FieldValue>) -> String {
+    topics
+        .iter()
+        .map(|(topic, partitions)| match partitions.as_str() {
+            "" => topic.to_string(),
+            partitions => format!("{topic} [{partitions}]"),
+        })
+        .chain(group.map(|group| format!("group {group}")))
+        .chain(transaction.map(ToString::to_string))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// The API of a call.
@@ -427,10 +454,11 @@ fn SessionTree(environment: EnvironmentName) -> Element {
             "Endpoints"
             span { class: "ml-auto font-normal text-subtle", "{kind}" }
         }
+        // An address that does not fit beside its endpoint goes on the line under it, whole.
         for (endpoint, address) in endpoints {
-            div { key: "{endpoint}", class: "flex h-6.25 items-center gap-1.5 px-3.5 font-mono text-tiny text-muted",
-                span { class: "w-17.5 shrink-0", "{endpoint}" }
-                span { class: "truncate text-subtle", "{address}" }
+            div { key: "{endpoint}", class: "flex min-h-6.25 flex-wrap items-baseline gap-x-1.5 px-3.5 py-0.75 font-mono text-tiny text-muted",
+                span { class: "whitespace-nowrap", "{endpoint}" }
+                span { class: "ml-auto min-w-0 break-all text-subtle", "{address}" }
             }
         }
     }
@@ -451,8 +479,8 @@ fn Session(row: SessionRow) -> Element {
     let connection = FieldValue::from(row.connection);
     rsx! {
         div { class: "flex h-6.25 items-center gap-1.5 pr-3 pl-7.5 text-small text-muted hover:bg-hover",
-            span { class: "w-8.5 shrink-0 font-mono text-tiny", Value { value: connection, "{row.connection}" } }
-            span { class: "flex-1 truncate font-mono text-tiny text-subtle", "→ {row.endpoint}" }
+            span { class: "min-w-8.5 shrink-0 whitespace-nowrap font-mono text-tiny", Value { value: connection, "{row.connection}" } }
+            span { class: "min-w-0 flex-1 truncate font-mono text-tiny text-subtle", title: "{row.endpoint}", "→ {row.endpoint}" }
             span { class: "font-mono text-tiny text-subtle", "{row.calls}" }
         }
         if let Some(software) = row.software {

@@ -107,6 +107,12 @@ pub const FACET_TITLE: &str = "flex items-center gap-2 pt-3.5 pb-1.5 text-tiny f
 /// What the control plane sends or answers, as text in a monospace.
 pub const CODE: &str = "overflow-auto whitespace-pre-wrap break-all rounded-lg border border-edge bg-canvas px-2.5 py-2 font-mono text-micro leading-relaxed text-muted";
 
+/// The heading of a column of times in a table, as wide as its times.
+pub const TIME_HEADING: &str = "w-24 shrink-0";
+
+/// A time in a column of a table, such as `00:01:41.751`: on one line, never under the column beside it.
+pub const TIME_CELL: &str = "w-24 shrink-0 whitespace-nowrap font-mono text-tiny tabular-nums text-subtle";
+
 /// A line between two parts of an inspector.
 pub const DIVIDER: &str = "my-3.5 h-px bg-edge";
 

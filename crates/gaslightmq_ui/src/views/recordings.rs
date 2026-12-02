@@ -19,7 +19,7 @@ use crate::style::{
     NOTE, PANE_HEADER, PANE_HEADER_INSET, SEGMENT, SEGMENT_ON, SEGMENTS, TAG,
 };
 use crate::text::{share, since_start, value};
-use crate::views::record::{CallInspector, Outcome, api_of, topics};
+use crate::views::record::{CallInspector, Outcome, api_of, details, topics};
 
 /// A recording in the list, while it is not open.
 const ROW: &str = "flex cursor-pointer flex-col gap-1 border-b border-edge/50 px-3.5 py-2.5 hover:bg-hover";
@@ -864,10 +864,12 @@ fn MatchedCall(call: Call, on: bool, inspected: Signal<Option<CallId>>) -> Eleme
     let topics = topics(&call);
     let group = value(&call, Field::Group);
     let connection = call.connection();
+    // The whole of what a narrow column cuts short, for the pointer to read.
+    let details = details(&topics, group.as_ref(), None);
     let mut inspected = inspected;
     rsx! {
         div { class: if on { CALL_ON } else { CALL }, onclick: move |_| inspected.set(if on { None } else { Some(id) }),
-            span { class: "w-12 shrink-0 font-mono text-tiny text-subtle", "{id}" }
+            span { class: "w-12 shrink-0 whitespace-nowrap font-mono text-tiny tabular-nums text-subtle", "{id}" }
             div { class: "flex w-31 min-w-0 shrink-0 items-center gap-1.5 text-body",
                 span { class: "truncate",
                     if let Some(client) = client { "{client}" } else { span { class: "text-subtle", "anonymous" } }
@@ -877,7 +879,7 @@ fn MatchedCall(call: Call, on: bool, inspected: Signal<Option<CallId>>) -> Eleme
             div { class: "w-37.5 shrink-0",
                 if let Some(api) = api { ApiPill { api, version } }
             }
-            div { class: "flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted",
+            div { class: "flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted", title: "{details}",
                 for (topic, partitions) in topics {
                     span { key: "{topic}", class: "text-body", "{topic}" }
                     if !partitions.is_empty() {
