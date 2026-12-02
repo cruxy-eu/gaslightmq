@@ -10,10 +10,7 @@ use crate::app::Ui;
 use crate::components::{Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone};
 use crate::history::Step as HistoryStep;
 use crate::process::{Process, rule_label, rule_status};
-use crate::scenarios::{
-    ScenarioCommand, ScenarioOperation, StepState, commands, conflict_text, extent, mode_label, operation,
-    scenario_label, step_states, until_text,
-};
+use crate::scenarios::{ScenarioCommand, ScenarioInEnvironment, ScenarioOperation, StepInRun, StepState};
 use crate::style::{
     BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CRUMB, EMPTY, HEADER, INPUT, NOTE, PANE_HEADER, PANE_HEADER_INSET, TAG,
 };
@@ -113,7 +110,8 @@ pub fn Scenarios() -> Element {
                     ScenarioRow {
                         key: "{scenario.name()}",
                         on: shown == Some(Picked::Scenario(scenario.name().clone())),
-                        active: active.as_ref() == Some(scenario.name()),
+                        environment: environment.clone(),
+                        status: status.clone(),
                         onpick: move |name| picked.set(Some(Picked::Scenario(name))),
                         scenario,
                     }
@@ -142,10 +140,15 @@ pub fn Scenarios() -> Element {
 
 /// One scenario in the list: whether it is active, its mode, how much it holds, and its seed.
 #[component]
-fn ScenarioRow(scenario: Scenario, on: bool, active: bool, onpick: EventHandler<ScenarioName>) -> Element {
-    let label = scenario_label(&scenario);
-    let mode = mode_label(scenario.mode());
-    let extent = extent(&scenario);
+fn ScenarioRow(
+    scenario: Scenario,
+    environment: EnvironmentName,
+    status: ScenarioStatus,
+    on: bool,
+    onpick: EventHandler<ScenarioName>,
+) -> Element {
+    let shown = ScenarioInEnvironment::new(&environment, &status, &scenario);
+    let (label, mode, extent, active) = (shown.label(), shown.mode(), shown.extent(), shown.is_active());
     let seed = scenario.seed();
     let name = scenario.name().clone();
     rsx! {
@@ -202,30 +205,30 @@ fn ScenarioDetail(environment: EnvironmentName, status: ScenarioStatus, scenario
     let Some(running) = process.environment(&environment) else {
         return rsx! {};
     };
-    let label = scenario_label(&scenario);
+    let shown = ScenarioInEnvironment::new(&environment, &status, &scenario);
+    let label = shown.label();
     let name = scenario.name().clone();
     let mode = scenario.mode().clone();
-    let offered = commands(&name, &status);
-    let this_one = status.active.as_ref().filter(|active| active.scenario == name);
-    let another = status
-        .active
-        .as_ref()
-        .filter(|active| active.scenario != name)
-        .map(|active| active.scenario.clone());
-    let finished = matches!(mode, Mode::Sequence(_)) && this_one.is_some_and(|active| active.step.is_none());
-    let states = step_states(&scenario, &status);
+    let operations: Vec<(ScenarioCommand, ScenarioOperation)> = shown
+        .commands()
+        .into_iter()
+        .map(|command| (command, shown.operation(command)))
+        .collect();
+    let active = shown.is_active();
+    let another = shown.other_active().cloned();
+    let finished = shown.ran_last_step();
+    let conflict = shown.conflict();
+    let mode_name = shown.mode();
     let rules: Vec<RuleLine> = scenario
         .rules()
         .iter()
         .map(|rule| RuleLine::of(process, running, rule))
         .collect();
-    let steps: Vec<(usize, Step, StepState)> = scenario
+    let steps: Vec<(usize, Step, StepState)> = shown
         .steps()
-        .iter()
-        .cloned()
-        .zip(states)
+        .into_iter()
         .enumerate()
-        .map(|(index, (step, state))| (index + 1, step, state))
+        .map(|(index, StepInRun { step, state })| (index + 1, step.clone(), state))
         .collect();
     let rules_note = match &mode {
         Mode::Live => "activating arms them in this order, so the last one counts as armed most recently",
@@ -234,25 +237,24 @@ fn ScenarioDetail(environment: EnvironmentName, status: ScenarioStatus, scenario
     };
     rsx! {
         div { class: "flex items-center gap-2",
-            span { class: TAG, "{mode_label(&mode)}" }
+            span { class: TAG, "{mode_name}" }
             span { class: "font-mono text-caption text-subtle", "{name}" }
             span { class: "flex-1" }
-            for command in offered {
+            for (command, operation) in operations {
                 CommandButton {
                     key: "{command.name()}",
-                    environment: environment.clone(),
                     status: status.clone(),
-                    scenario: name.clone(),
                     label: label.clone(),
                     command,
+                    operation,
                 }
             }
         }
         h2 { class: "mt-3 text-title font-semibold tracking-tight text-strong", "{label}" }
         div { class: "mt-1.5 flex flex-wrap gap-4.5 text-small text-muted",
             span { "seed " b { class: "font-mono font-medium text-strong", "{scenario.seed()}" } }
-            span { "a conflict goes to " b { class: "font-medium text-strong", "{conflict_text(&mode)}" } }
-            if this_one.is_some() {
+            span { "a conflict goes to " b { class: "font-medium text-strong", "{conflict}" } }
+            if active {
                 span { class: "font-medium text-armed", "active in {environment}" }
             }
         }
@@ -266,7 +268,7 @@ fn ScenarioDetail(environment: EnvironmentName, status: ScenarioStatus, scenario
                 "The scenario ran its last step. It stays active, and its own rules stay armed, until someone deactivates it."
             }
         }
-        if this_one.is_some() {
+        if active {
             p { class: "mt-3 {NOTE}",
                 "The scenario runs as it was activated. A change of its definition reaches the run when someone activates it again."
             }
@@ -298,11 +300,10 @@ fn ScenarioDetail(environment: EnvironmentName, status: ScenarioStatus, scenario
 /// A button that carries out one command on the scenario.
 #[component]
 fn CommandButton(
-    environment: EnvironmentName,
     status: ScenarioStatus,
-    scenario: ScenarioName,
     label: String,
     command: ScenarioCommand,
+    operation: ScenarioOperation,
 ) -> Element {
     let ui = use_context::<Ui>();
     let (class, shape) = match command {
@@ -316,7 +317,7 @@ fn CommandButton(
         ScenarioCommand::Deactivate => "Disarm every rule that the scenario armed. Rules armed by hand stay.",
     };
     let carry_out = move |_| {
-        send(&ui, &status, label.clone(), operation(&environment, &scenario, command));
+        send(&ui, &status, label.clone(), operation.clone());
     };
     rsx! {
         button { class, title, onclick: carry_out,
@@ -393,7 +394,7 @@ fn StepRow(environment: EnvironmentName, place: usize, step: Step, state: StepSt
                 .map_or_else(|| name.to_string(), rule_label),
         })
         .collect();
-    let until = until_text(step.until());
+    let until = StepInRun { step: &step, state }.until();
     let (row, dot) = match state {
         StepState::Running => (
             "flex gap-3 rounded-lg border border-armed/40 bg-armed/7 px-3 py-2.5",
