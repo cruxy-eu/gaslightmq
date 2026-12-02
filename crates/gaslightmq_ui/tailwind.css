@@ -70,15 +70,16 @@
   --color-api-transaction: oklch(0.722 0.177 305.5);
   --color-api-admin: oklch(0.714 0.145 355.8);
 
-  /* The clients: a small palette, so each client keeps one colour wherever it shows. */
-  --color-client-1: oklch(0.703 0.127 158.9);
-  --color-client-2: oklch(0.712 0.151 249.9);
-  --color-client-3: oklch(0.85 0.146 90.5);
-  --color-client-4: oklch(0.714 0.145 355.8);
-  --color-client-5: oklch(0.709 0.159 293.5);
-  --color-client-6: oklch(0.76 0.142 59.5);
-  --color-client-7: oklch(0.785 0.133 181.9);
-  --color-client-8: oklch(0.68 0.16 278.8);
+  /* The clients: a small palette, so each client keeps one colour wherever it shows. The hues lie about 40° apart,
+     and clear of the red of danger and the green of armed. */
+  --color-client-1: oklch(0.76 0.15 55);
+  --color-client-2: oklch(0.86 0.15 95);
+  --color-client-3: oklch(0.82 0.17 135);
+  --color-client-4: oklch(0.8 0.12 195);
+  --color-client-5: oklch(0.7 0.15 235);
+  --color-client-6: oklch(0.68 0.17 275);
+  --color-client-7: oklch(0.72 0.16 315);
+  --color-client-8: oklch(0.72 0.15 350);
 
   /* The mark of the product. */
   --color-brand-from: oklch(0.623 0.207 278.8);
@@ -149,14 +150,14 @@
   --color-api-transaction: oklch(0.56 0.2 305.5);
   --color-api-admin: oklch(0.58 0.17 355.8);
 
-  --color-client-1: oklch(0.58 0.13 158.9);
-  --color-client-2: oklch(0.56 0.16 249.9);
-  --color-client-3: oklch(0.66 0.15 90.5);
-  --color-client-4: oklch(0.58 0.17 355.8);
-  --color-client-5: oklch(0.56 0.18 293.5);
-  --color-client-6: oklch(0.64 0.15 59.5);
-  --color-client-7: oklch(0.6 0.12 181.9);
-  --color-client-8: oklch(0.55 0.18 278.8);
+  --color-client-1: oklch(0.62 0.16 55);
+  --color-client-2: oklch(0.68 0.15 95);
+  --color-client-3: oklch(0.6 0.16 135);
+  --color-client-4: oklch(0.6 0.11 195);
+  --color-client-5: oklch(0.55 0.16 235);
+  --color-client-6: oklch(0.52 0.19 275);
+  --color-client-7: oklch(0.55 0.19 315);
+  --color-client-8: oklch(0.58 0.17 350);
 
   --color-brand-from: oklch(0.55 0.207 278.8);
   --color-brand-via: oklch(0.6 0.2 305.5);
