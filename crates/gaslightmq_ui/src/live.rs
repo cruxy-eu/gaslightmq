@@ -11,6 +11,7 @@ use crate::filter::TrafficFilter;
 use crate::following::Following;
 use crate::history::{History, Subject};
 use crate::process::Process;
+use crate::scenarios::Captures;
 use crate::traffic::Traffic;
 
 /// Where the live stream stands.
@@ -70,6 +71,7 @@ pub struct Live {
     traffic: Traffic,
     inspected: Option<Call>,
     history: History,
+    captures: Captures,
 }
 
 impl Live {
@@ -86,6 +88,7 @@ impl Live {
             traffic: Traffic::new(configuration.calls_kept),
             inspected: None,
             history: History::new(configuration.undo_depth),
+            captures: Captures::default(),
         }
     }
 
@@ -196,6 +199,16 @@ impl Live {
         &mut self.history
     }
 
+    /// What the captures of this tab captured, while the process keeps it.
+    pub fn captures(&self) -> &Captures {
+        &self.captures
+    }
+
+    /// What the captures of this tab captured, to keep what a stop answered.
+    pub fn captures_mut(&mut self) -> &mut Captures {
+        &mut self.captures
+    }
+
     /// What a change of `subject` expects: the run of the snapshot, and the revision that the tab shows.
     /// `None` before the first snapshot, and while the process holds no such subject.
     ///
@@ -208,9 +221,11 @@ impl Live {
         })
     }
 
-    /// Applies one message of the live stream. The [history](Self::history) follows it too.
+    /// Applies one message of the live stream. The [history](Self::history) and the [captures](Self::captures) follow
+    /// it too.
     pub fn apply(&mut self, message: StreamMessage) {
         self.history.apply(&message);
+        self.captures.apply(&message);
         match message {
             StreamMessage::Snapshot(state) => {
                 let process = Process::new(state, self.configuration.stats_kept);

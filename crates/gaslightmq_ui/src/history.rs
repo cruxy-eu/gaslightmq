@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Rule, RuleName};
+use gaslightmq_control_api::scenario::ScenarioName;
 use gaslightmq_control_api::surface::{Encoder, Hold};
 
 /// Whatever a change of the tab changed, which has a revision of its own.
@@ -23,6 +24,8 @@ pub enum Subject {
     },
     /// A definition of the workspace, as its file holds it.
     Definition(DefinitionRef),
+    /// The scenario of an environment: which one is active, and where it stands.
+    Scenario { environment: EnvironmentName },
 }
 
 impl Subject {
@@ -34,10 +37,17 @@ impl Subject {
         }
     }
 
+    /// The scenario of `environment`.
+    pub fn scenario(environment: &EnvironmentName) -> Self {
+        Subject::Scenario {
+            environment: environment.clone(),
+        }
+    }
+
     /// The environment that the subject belongs to, or `None` for a definition of the workspace.
     pub fn environment(&self) -> Option<&EnvironmentName> {
         match self {
-            Subject::Rule { environment, .. } => Some(environment),
+            Subject::Rule { environment, .. } | Subject::Scenario { environment } => Some(environment),
             Subject::Definition(_) => None,
         }
     }
@@ -52,13 +62,14 @@ impl Subject {
     }
 }
 
-/// Writes the rule by its name, and a definition by its kind and its name: `slow-order-producers`,
-/// `rule "slow-order-producers"`.
+/// Writes the rule by its name, a definition by its kind and its name, and the scenario of an environment by the
+/// environment: `slow-order-producers`, `rule "slow-order-producers"`, `the scenario of orders-sim`.
 impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Subject::Rule { rule, .. } => write!(f, "{rule}"),
             Subject::Definition(definition) => write!(f, "{definition}"),
+            Subject::Scenario { environment } => write!(f, "the scenario of {environment}"),
         }
     }
 }
@@ -82,6 +93,10 @@ pub enum Change {
     DeleteLiveRule(DeleteLiveRule),
     /// Replace a rule of the workspace.
     UpdateRule(UpdateDefinition<Rule>),
+    /// Activate a scenario.
+    ActivateScenario(ActivateScenario),
+    /// Deactivate the active scenario.
+    DeactivateScenario(DeactivateScenario),
 }
 
 impl Change {
@@ -96,6 +111,8 @@ impl Change {
                 Subject::rule(environment, rule.name())
             }
             Change::UpdateRule(update) => Subject::Definition(DefinitionRef::Rule(update.definition.name().clone())),
+            Change::ActivateScenario(ActivateScenario { environment, .. })
+            | Change::DeactivateScenario(DeactivateScenario { environment, .. }) => Subject::scenario(environment),
         }
     }
 
@@ -108,6 +125,10 @@ impl Change {
             Change::UpdateLiveRule(update) => Change::UpdateLiveRule(UpdateLiveRule { expects, ..update }),
             Change::DeleteLiveRule(delete) => Change::DeleteLiveRule(DeleteLiveRule { expects, ..delete }),
             Change::UpdateRule(update) => Change::UpdateRule(UpdateDefinition { expects, ..update }),
+            Change::ActivateScenario(activate) => Change::ActivateScenario(ActivateScenario { expects, ..activate }),
+            Change::DeactivateScenario(deactivate) => {
+                Change::DeactivateScenario(DeactivateScenario { expects, ..deactivate })
+            }
             create @ Change::CreateLiveRule(_) => create,
         }
     }
@@ -132,6 +153,14 @@ impl Change {
                 expects: None,
                 ..update
             }),
+            Change::ActivateScenario(activate) => Change::ActivateScenario(ActivateScenario {
+                expects: None,
+                ..activate
+            }),
+            Change::DeactivateScenario(deactivate) => Change::DeactivateScenario(DeactivateScenario {
+                expects: None,
+                ..deactivate
+            }),
             create @ Change::CreateLiveRule(_) => create,
         }
     }
@@ -151,6 +180,12 @@ impl Change {
             (Change::UpdateLiveRule(_) | Change::UpdateRule(_), RequestCause::Redo) => {
                 format!("Changed {subject} again")
             }
+            (Change::ActivateScenario(activate), _) => format!(
+                "Activated {} in {} again, from its first step",
+                activate.scenario, activate.environment
+            ),
+            (Change::DeactivateScenario(_), RequestCause::Undo) => format!("Deactivated {subject}"),
+            (Change::DeactivateScenario(_), RequestCause::Redo) => format!("Deactivated {subject} again"),
         }
     }
 }
@@ -173,6 +208,8 @@ impl Change {
 /// | [Presses](Self::pressed) a pad that disarms a rule | Arm it. | Disarm it. |
 /// | [Holds](History::held) a pad that makes a rule, and lets go | Delete it. | Make it again, disarmed. |
 /// | [Turns](Self::turned) an encoder, once or one turn after another | Update the live rule to the one before the first turn. | Update it to the one after the last turn. |
+/// | [Activates](Self::activated) a scenario | Deactivate it. | Activate it, from its first step. |
+/// | [Deactivates](Self::deactivated) a scenario | Activate it, from its first step. | Deactivate it. |
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     back: Change,
@@ -280,6 +317,36 @@ impl Step {
             definition: was,
         };
         Self::new(Change::UpdateRule(back), Change::UpdateRule(update), answer.revision)
+    }
+
+    /// The tab activated a scenario, and the control plane answered.
+    pub fn activated(activate: ActivateScenario, answer: Revised) -> Self {
+        let deactivate = DeactivateScenario {
+            environment: activate.environment.clone(),
+            expects: None,
+        };
+        Self::new(
+            Change::DeactivateScenario(deactivate),
+            Change::ActivateScenario(activate),
+            answer.revision,
+        )
+    }
+
+    /// The tab deactivated the scenario `was`, and the control plane answered.
+    ///
+    /// The deactivation expected the revision of the scenario of the environment that the tab showed, so a success
+    /// says that `was` is the scenario that it deactivated. Its undo starts `was` again, at its first step.
+    pub fn deactivated(deactivate: DeactivateScenario, was: ScenarioName, answer: Revised) -> Self {
+        let activate = ActivateScenario {
+            environment: deactivate.environment.clone(),
+            scenario: was,
+            expects: None,
+        };
+        Self::new(
+            Change::ActivateScenario(activate),
+            Change::DeactivateScenario(deactivate),
+            answer.revision,
+        )
     }
 
     /// A press in latch of a pad of `environment` did what `effect` says.
@@ -439,6 +506,30 @@ impl From<UpdateDefinitionError> for Outcome {
         match error {
             UpdateDefinitionError::Changed { .. } => Outcome::Changed,
             UpdateDefinitionError::OtherRun { .. } => Outcome::OtherRun,
+            refused => Outcome::Refused {
+                reason: refused.to_string(),
+            },
+        }
+    }
+}
+
+impl From<ActivateScenarioError> for Outcome {
+    fn from(error: ActivateScenarioError) -> Self {
+        match error {
+            ActivateScenarioError::Changed { .. } => Outcome::Changed,
+            ActivateScenarioError::OtherRun { .. } => Outcome::OtherRun,
+            refused => Outcome::Refused {
+                reason: refused.to_string(),
+            },
+        }
+    }
+}
+
+impl From<DeactivateScenarioError> for Outcome {
+    fn from(error: DeactivateScenarioError) -> Self {
+        match error {
+            DeactivateScenarioError::Changed { .. } => Outcome::Changed,
+            DeactivateScenarioError::OtherRun { .. } => Outcome::OtherRun,
             refused => Outcome::Refused {
                 reason: refused.to_string(),
             },

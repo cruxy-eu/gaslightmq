@@ -35,7 +35,9 @@
 //! The module [`history`] holds the undo history of the tab: what takes back each change that the tab made, and what
 //! makes it again, read from what the control plane answered.
 //! The module [`rules`] holds what the Rules view decides: which rules a tab lists, what someone can do with a rule,
-//! and which operation carries it out. The module [`text`] writes times and the values of a call.
+//! and which operation carries it out. The module [`scenarios`] holds the same for the Scenarios view: where each step
+//! of a scenario stands, what someone can do with the scenario of an environment, and what a capture of the tab
+//! captured until someone saves it as a scenario. The module [`text`] writes times and the values of a call.
 //!
 //! # The live stream
 //!
@@ -73,6 +75,7 @@ pub mod pads;
 pub mod palette;
 mod process;
 pub mod rules;
+pub mod scenarios;
 pub mod text;
 mod theme;
 mod traffic;

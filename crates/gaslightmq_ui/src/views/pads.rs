@@ -27,6 +27,7 @@ const FOCUS_CARD: &str =
 const STEP: &str = "grid size-4 cursor-pointer place-items-center rounded text-small leading-none text-muted enabled:hover:bg-hover enabled:hover:text-strong disabled:cursor-default";
 use crate::pads::{Desk, Move, encoder_value};
 use crate::process::Process;
+use crate::views::CaptureButton;
 
 /// The letters of the rows, as the keyboard and the row headers name them.
 const ROW_KEYS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -151,6 +152,7 @@ pub fn Pads() -> Element {
                     ModeButton { key: "{each}", mode: each, on: each == mode }
                 }
             }
+            CaptureButton { environment: running.environment.clone(), capturing: running.capturing }
         }
         div { class: "flex min-h-0 flex-1 justify-center overflow-auto px-6 pt-5 pb-6.5 outline-none", tabindex: "0", onkeydown: keys,
             div { class: "flex w-min flex-col gap-2",
