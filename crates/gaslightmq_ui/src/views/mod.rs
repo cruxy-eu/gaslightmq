@@ -8,6 +8,7 @@ mod record;
 mod recordings;
 mod rules;
 mod scenarios;
+mod selector_sheet;
 mod shell;
 
 pub use capture::CaptureSheet;
@@ -18,4 +19,5 @@ pub use record::{Record, RecordButton};
 pub use recordings::Recordings;
 pub use rules::Rules;
 pub use scenarios::{CaptureButton, Scenarios};
+pub use selector_sheet::SaveSelectorSheet;
 pub use shell::Shell;

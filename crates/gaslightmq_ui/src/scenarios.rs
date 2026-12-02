@@ -12,6 +12,7 @@ use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioPos
 use gaslightmq_control_api::selector::SelectorRef;
 
 use crate::history::Subject;
+use crate::names::NameCheck;
 use crate::process::rule_label;
 
 /// A scenario of the workspace as one environment stands: whether it is the active one there, where its run
@@ -660,7 +661,8 @@ impl SavedRules {
 /// ```
 /// use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioRule};
 /// use gaslightmq_control_api::trigger::Seed;
-/// use gaslightmq_ui::scenarios::{NameCheck, ScenarioNames};
+/// use gaslightmq_ui::names::NameCheck;
+/// use gaslightmq_ui::scenarios::ScenarioNames;
 ///
 /// let first_capture = Scenario::new(
 ///     "capture-1".parse().expect("a scenario name"),
@@ -673,7 +675,7 @@ impl SavedRules {
 /// let names = ScenarioNames::new(&scenarios);
 ///
 /// assert_eq!(names.free_capture_name(), "capture-2");
-/// assert_eq!(names.check("capture-1"), NameCheck::Taken);
+/// assert!(matches!(names.check("capture-1"), NameCheck::Taken(_)));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScenarioNames<'a> {
@@ -704,57 +706,11 @@ impl<'a> ScenarioNames<'a> {
     }
 
     /// Whether `typed` names a new scenario, and why not when it does not.
-    pub fn check(&self, typed: &str) -> NameCheck {
-        let typed = typed.trim();
-        if typed.is_empty() {
-            return NameCheck::Missing;
-        }
-        match typed.parse::<ScenarioName>() {
-            Err(error) => NameCheck::Invalid {
-                reason: error.to_string(),
-            },
-            Ok(name) if self.is_taken(&name) => NameCheck::Taken,
-            Ok(name) => NameCheck::Free(name),
-        }
+    pub fn check(&self, typed: &str) -> NameCheck<ScenarioName> {
+        NameCheck::of(typed, |name| self.is_taken(name))
     }
 
     fn is_taken(&self, name: &ScenarioName) -> bool {
         self.scenarios.iter().any(|scenario| scenario.name() == name)
-    }
-}
-
-/// Whether a name that someone typed can name a new scenario.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NameCheck {
-    /// No scenario has the name, and it is one.
-    Free(ScenarioName),
-    /// Nothing is typed.
-    Missing,
-    /// The text is no scenario name.
-    Invalid {
-        /// Why it is none.
-        reason: String,
-    },
-    /// A scenario of the workspace has the name already.
-    Taken,
-}
-
-impl NameCheck {
-    /// The name, when it can name a new scenario.
-    pub fn free(&self) -> Option<&ScenarioName> {
-        match self {
-            NameCheck::Free(name) => Some(name),
-            _ => None,
-        }
-    }
-
-    /// Why the name cannot name a new scenario, when it cannot.
-    pub fn problem(&self) -> Option<String> {
-        match self {
-            NameCheck::Free(_) => None,
-            NameCheck::Missing => Some("The scenario needs a name".to_owned()),
-            NameCheck::Invalid { reason } => Some(reason.clone()),
-            NameCheck::Taken => Some("A scenario of the workspace has this name already".to_owned()),
-        }
     }
 }

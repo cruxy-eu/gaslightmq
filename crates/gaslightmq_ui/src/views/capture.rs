@@ -7,7 +7,8 @@ use gaslightmq_control_api::scenario::ScenarioTitle;
 
 use crate::app::{Route, Ui};
 use crate::components::{Icon, Shape};
-use crate::scenarios::{CapturedInEnvironment, NameCheck, ScenarioNames};
+use crate::names::NameCheck;
+use crate::scenarios::{CapturedInEnvironment, ScenarioNames};
 use crate::style::{BUTTON_GHOST, BUTTON_PRIMARY, INPUT, NOTE, TAG};
 use crate::text::lasting;
 

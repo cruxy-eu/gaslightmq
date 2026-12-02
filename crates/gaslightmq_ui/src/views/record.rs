@@ -24,6 +24,7 @@ use crate::style::{
 };
 use crate::text::{length, since_start, value, values};
 use crate::traffic::Traffic;
+use crate::views::SaveSelectorSheet;
 
 /// A row of the traffic.
 const ROW: &str =
@@ -228,8 +229,11 @@ fn not_running(ui: &Ui, live: &Live) -> Element {
 fn FilterBar(shown: usize) -> Element {
     let ui = use_context::<Ui>();
     let mut quick_inject = ui.quick_inject;
+    let mut saving = use_signal(|| false);
     let live = ui.live.read();
-    let conditions: Vec<Condition> = live.filter().conditions().iter().cloned().collect();
+    let filtered = live.filter().conditions().clone();
+    let conditions: Vec<Condition> = filtered.iter().cloned().collect();
+    let conditions_empty = conditions.is_empty();
     rsx! {
         div { class: "flex min-h-10.5 shrink-0 flex-wrap items-center gap-1.5 border-b border-edge py-2 pr-3 pl-4",
             if conditions.is_empty() {
@@ -252,9 +256,24 @@ fn FilterBar(shown: usize) -> Element {
             }
             span { class: "flex-1" }
             span { class: "mr-1.5 whitespace-nowrap font-mono text-tiny text-subtle", "{shown} shown" }
+            button {
+                class: BUTTON,
+                disabled: conditions_empty,
+                title: if conditions_empty { "Click a client, a connection, an API or a topic first: a selector of every call selects nothing in particular" } else { "Save the conditions of the filter as a selector of the workspace" },
+                onclick: move |_| saving.set(true),
+                Icon { shape: Shape::Hash }
+                "Save as selector"
+            }
             button { class: BUTTON_PRIMARY, title: "Inject a lie with ⌘K", onclick: move |_| quick_inject.set(true),
                 Icon { shape: Shape::Zap }
                 "Inject…"
+            }
+        }
+        if saving() {
+            SaveSelectorSheet {
+                conditions: filtered,
+                onsaved: move |_| saving.set(false),
+                onclose: move |()| saving.set(false),
             }
         }
     }
@@ -671,7 +690,7 @@ fn TrafficIndex() -> Element {
         })
         .collect();
     rsx! {
-        div { class: PANE_HEADER_INSET, "Index" span { class: "font-normal text-subtle", "of the {calls} calls shown" }
+        div { class: PANE_HEADER_INSET, "Index" span { class: "font-normal text-subtle", "of the {calls} shown" }
             if let Some(total) = total {
                 span { class: "ml-auto font-normal text-subtle", "{total} since the start" }
             }
