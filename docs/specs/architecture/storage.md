@@ -85,6 +85,8 @@ control:
   token: { file: secrets/control-token }
   ping_interval: 15s            # how often the server asks a client of the live stream whether it is there
   presence_grace: 10s           # how long a presence stays once its live stream ended
+world:
+  preview_records: 100          # the records that one preview of a partition holds at most
 recordings:
   directory: recordings
   queue_entries: 10000          # the entries that may wait for the recorder
@@ -131,8 +133,61 @@ The standard output holds what the command did, one thing per line, and no log l
 | `--control-listen` | `GMQ_CONTROL_LISTEN` | `127.0.0.1:7092` | Where the control plane and the UI listen: `control.listen` of `gaslight.yaml`. |
 | `--no-control` | `GMQ_NO_CONTROL` | Off. | The process runs without a control plane, and without the UI. |
 
-The environment of the flags is no definition of the workspace, and no file holds it.
-The workspace holds no environment of its name, or the proxy does not start.
+`gmq proxy` takes no world: a fake cluster is `gmq broker`.
+
+`gmq broker` describes an environment without a file too: a proxy in front of a broker.
+
+| Flag | Variable | Default | Sets |
+|---|---|---|---|
+| `--world` | `GMQ_WORLD` | Required. | The name of the [world](../domains/world.md#seeding) of the workspace that the broker starts from. |
+| `--name` | `GMQ_NAME` | The name of the world. | The name of the environment, which the control plane and the UI know it by. |
+| `--listen`, `--brokers`, `--advertise`, `--advertised-listeners` | As for `gmq proxy`. | As for `gmq proxy`. | The listeners of the proxy, with one for each broker node of the World. |
+| `--schema-registry-listen` | `GMQ_SCHEMA_REGISTRY_LISTEN` | None: no registry. | Where the [built-in schema registry](backends.md#schema-registry) listens: `0.0.0.0:8081`. |
+| `--storage` | `GMQ_STORAGE` | None: no bound. | The bytes of produced records that the World keeps at most: `broker.storage` of an environment. |
+| `--clock` | `GMQ_CLOCK` | `1` | The speed of the clock of the broker at the start, in times real time. `0` starts it paused. |
+| `--workspace` | `GMQ_WORKSPACE` | The directory that the command runs in. | The directory of the [workspace](#workspace), which holds the world. |
+| `--read-only`, `--write-back`, `--control-listen`, `--no-control` | As for `gmq proxy`. | As for `gmq proxy`. | The same. |
+
+A broker needs the file of its world, so `gmq broker` always has a workspace, as every command but `gmq proxy` has.
+It starts with no rule armed, and answers truthfully until someone arms one.
+
+`gmq start` starts environments of the workspace by their names.
+
+| Flag | Variable | Default | Sets |
+|---|---|---|---|
+| `--env` | `GMQ_ENV` | `environments` of `gaslight.yaml`. | An environment to start. The flag can come several times, and the variable holds the names with commas between them. |
+| `--scenario` | `GMQ_SCENARIO` | None: nothing is armed. | The scenario to [activate](#a-restart-is-a-clean-slate) once the environment runs. |
+| `--record` | `GMQ_RECORD` | Off. | A recording starts with the environment. |
+| `--advertise`, `--advertised-listeners` | As for `gmq proxy`. | What the environment says. | The same, in place of what the file of the environment says. |
+| `--clock` | `GMQ_CLOCK` | `1` | As for `gmq broker`, for an environment with a broker. |
+| `--workspace`, `--read-only`, `--write-back`, `--control-listen`, `--no-control` | As for `gmq broker`. | As for `gmq broker`. | The same. |
+
+- **A flag of one environment needs one environment.**
+  `--scenario`, `--record`, `--advertise`, `--advertised-listeners` and `--clock` each set something of one environment,
+  so `gmq start` refuses them when it starts several.
+- **A start with no environment to start is an error.**
+  It names the flag and the setting that could have said one.
+- **A start is all or nothing.**
+  When one environment does not start, the command stops the ones that did, says why, and exits with a failure.
+
+`gmq run <scenario>` is `gmq start` for one environment, with the scenario as its one argument.
+It takes the flags of `gmq start` except `--scenario`, and `--env` names one environment, or `gaslight.yaml` names exactly one.
+
+- **It prints each step as it starts**, after the lines of a start.
+- **It ends with the scenario.**
+  A Sequence whose last step ended ends the command, with success: the process stops its environment and exits.
+  A scenario of another mode has no end, and runs until someone stops the process.
+- **It fails when the scenario does not run.**
+  A scenario that the workspace does not have, or whose incidents the backend of the environment does not support, starts nothing.
+  The command names the reason and exits with a failure.
+- **It does not judge the client.** See [deployment shapes](README.md#deployment-shapes).
+
+`gmq init [directory]` creates the [layout of a workspace](#workspace) in a directory, the one that the command runs in when it names none:
+`gaslight.yaml`, the directories of the definitions, and a `.gitignore` for the three ignored directories.
+It refuses a directory that holds a `gaslight.yaml` already, and it writes no definition.
+
+An environment of the flags is no definition of the workspace, and no file holds it.
+The workspace holds no environment of its name, or the command does not start.
 Everything else of the proxy, the control plane and the host starts at its default.
 With `--workspace`, the recordings are files below `recordings` of the workspace, which is `recordings.directory`
 until `gaslight.yaml` is read; without it, they live in memory.

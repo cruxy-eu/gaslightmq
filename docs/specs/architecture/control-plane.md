@@ -25,9 +25,10 @@ It is then set up by flags and files alone.
 | `layouts` | List, get, create, update, delete. |
 | `workspace` | [Reload](#reloading) the definitions from the files of the workspace. [Save](#saving) the edits that wait for a save. |
 | `sessions` | List the open sessions with their identity. Close one. |
+| `clients` | List the [clients](#clients) that an environment has seen, each with its connections and what it called. |
 | `recordings` | Start, stop, list, open. Query calls with a selector, saved or [draft](#drafts). Get the index. |
-| `world` | Only for an environment with a broker. Get state, apply an incident, save as a world definition, set the clock. [Preview the records](#drafts) at an offset. |
-| `backend` | Get the backend kind, its endpoints and its capabilities. |
+| `world` | Only for an environment with a broker. Get the state of its [World](#the-world), [apply an incident](#an-incident-by-hand), save it as a world definition, set its clock. [Preview the records](#drafts) at an offset. List the worlds of the workspace, and seed one from a recording. |
+| `backend` | Get the backend kind, its endpoints, its brokers with their state, and its capabilities. |
 | `environments` | List and get the environments of the workspace. Start and stop one. Say whether every environment that the process was started with runs: [`check-health`](#health). |
 | `journal` | [Query what changed](#the-journal) in an environment: arms, disarms, parameter changes, definitions, steps and incidents. |
 | `capture` | [Start, stop and save as a scenario](#capture). |
@@ -503,6 +504,7 @@ it arms, disarms, creates or updates the rule as the press or the turn left it.
   A process that started again armed nothing, and no undo of an earlier run arms a fault in it.
 - **Some operations have no inverse.**
   Fire, a step, keep, a reload, a save, the start and the stop of an environment, of a recording and of a capture, and closing a session.
+  An incident by hand, a change of the clock of a broker, and a world that someone saved or seeded.
   What they did has happened.
 
 The [journal](../domains/observation.md#the-journal-only-grows) records an undo as a new change with its cause, next to the change it took back.
@@ -542,6 +544,8 @@ The engine keeps its recent entries in memory, and the control plane hands them 
 | `incident-applied`, `incident-emulated` | `incident`: the incident, with its `consequences`. |
 | `recording-stopped` | `why`: `fell-behind` or `could-not-write`. The recording of the environment stopped, and nobody stopped it. It has the surface of the start of the recording, and no revision. |
 | `capture-started`, `capture-stopped` | None. Someone started or stopped the [capture](#capture) of the environment. Neither has a revision. |
+| `clock-speed-set` | `speed`: how many times real time the [clock of the broker](#the-clock) runs from here on, and `0` for a clock that stands still. It has no revision. |
+| `clock-stepped` | `by`: the duration that someone stepped the clock by. The `at` of the entry is the time after the step. It has no revision. |
 
 - **A query answers with the entries that the engine keeps, the oldest first.**
   With `after`, it answers with the entries that came after the entry of that ID.
@@ -563,6 +567,185 @@ The engine keeps its recent entries in memory, and the control plane hands them 
   of the step that ended, `step-advanced` and a `rule-armed` for every rule of the next one.
   A step that its condition ended has the surface `step`, and a step by hand the surface of its request.
 
+## An incident by hand
+
+`apply-incident` hands one incident to the broker of an environment.
+Nobody needs a rule for it: a person breaks a broker node in the UI, and a test moves a leader between two calls of its client.
+
+```json
+{ "from": { "surface": "ui" }, "operation": "apply-incident", "environment": "orders-sim",
+  "incident": { "incident": "broker-goes-down", "broker": 2, "failover": true } }
+```
+
+```json
+{ "incident": "broker-goes-down", "broker": 2, "failover": true,
+  "consequences": [{ "incident": "leader-moves", "partition": "orders.eu/3", "to": 3 }] }
+```
+
+- **The incident is written as the action of a rule writes it**, with everything that it is about.
+  A rule may leave out what its call says, such as the partition, and an incident by hand has no call.
+  An incident that leaves something out fails with `incomplete`, and the reason names the key.
+- **The answer is what the broker applied**: the incident with its [consequences](../domains/lies-and-incidents.md#consequences).
+- **A broker that rejects the incident changed nothing.**
+  The operation fails with `impossible` and the reason: the cluster has no broker 9, or the broker is down already.
+  It fails with `unsupported` and the incidents that the broker cannot apply yet, as an activation does.
+- **Incidents need a broker.**
+  In front of a real cluster the backend rejects every incident, so the operation fails with `unsupported` there too, and the UI does not offer it.
+- **It is no change of what someone set.**
+  The journal records it as `incident-applied`, with the surface of the request and no revision.
+  The request takes no `expects`, and nothing undoes it.
+  Whoever wants the broker back applies "broker comes back".
+- **The stream tells it.**
+  Every client gets `world-changed` for the environment, next to the entry of the journal.
+
+## The World
+
+An environment with a broker has a [World](../domains/world.md), and these operations read it and move its clock.
+Each names an environment that runs.
+In front of a real cluster each fails with `no-broker`: a real cluster holds its own truth.
+An [incident by hand](#an-incident-by-hand) belongs to the World too.
+
+| Operation | Takes | Answers with |
+|---|---|---|
+| `get-world` | An environment. | The state of its World. |
+| `set-clock` | An environment, and a `speed` or a `step`. | The clock afterwards. |
+| `preview-records` | An environment, a topic, a partition, an offset and a count. | The [records](#drafts) from that offset on. |
+| `save-world` | An environment, and the name and the title of the new world. | The world that the workspace has now. |
+| `seed-world` | A recording, the name and the title of the new world, and whether it takes the records. | The world that the workspace has now. |
+| `list-worlds` | Nothing. | The worlds of the workspace. |
+
+### The state of a World
+
+```json
+{ "from": { "surface": "ui" }, "operation": "get-world", "environment": "orders-sim" }
+```
+
+```json
+{ "world": "orders-sim", "cluster": "o-uDuOhlRU-R3-IFFekkwQ",
+  "clock": { "now": "2026-01-01T00:03:20.000Z", "at": 200000000000, "speed": 1 },
+  "topics": [{ "topic": "orders.eu", "id": "208470bc-41d6-4a79-8ea1-340327529937",
+    "records": { "source": "virtual", "existing": 100000000, "arriving": "50/s", "format": "avro" },
+    "partitions": [{ "partition": 0, "leader": 1, "epoch": 0, "replicas": [1, 2, 3], "in_sync": [1, 2, 3],
+      "log_start": 0, "end": 16666700 }] }],
+  "groups": [{ "group": "analytics-etl", "protocol": "classic", "epoch": 4, "members": 2, "coordinator": 2,
+    "committed": [{ "partition": "orders.eu/0", "offset": 16666000 }] }] }
+```
+
+| Part | Says |
+|---|---|
+| `world`, `cluster` | The name of the world definition that the World started from, and the ID of its cluster. |
+| `clock` | [The clock](#the-clock) of the environment. |
+| `topics` | Every topic, with its ID, where its `records` come from, and its partitions. The `source` is `virtual`, `file`, `recording` or `produced`. |
+| `partitions` | For each partition: its leader, which the key leaves out while it has none, its leader epoch, its replicas, the ones in sync, and where its log starts and ends. |
+| `groups` | Every group: its protocol, `classic` or `consumer`, which the key leaves out while the group never had a member, its generation or group epoch, how many members it has, its coordinator, and its committed offsets. |
+
+- **The brokers are not here.**
+  They belong to the [backend](#resources) of every environment, real or simulated, and `get-backend` answers with them:
+  each broker with its ID, its state, the address of its listener, and its address in the real cluster when it has one.
+  A broker of a real cluster is always live there: nothing of GaslightMQ changes its state.
+- **The view is the control plane's own.**
+  `control_api` holds these types, and shares none with the crate of the World, which [the browser never builds](crates.md#what-compiles-to-webassembly).
+- **Reading changes nothing**, and it waits for no call of a client.
+- **`world-changed` says when to ask again.**
+  The stream sends it for an environment when something changed there that is no offset:
+  an incident, a topic, the partitions of a topic, a leader, the state of a broker, the members of a group, or the clock.
+  It names the environment and holds no state, as [every change](#where-the-changes-come-from) does.
+  Offsets move with every Produce and with every tick of an arriving topic, and no message says so:
+  a client that shows them asks `get-world` again with every `stats`, for as long as it shows them.
+
+### The clock
+
+```json
+{ "from": { "surface": "ui" }, "operation": "set-clock", "environment": "orders-sim", "speed": 10 }
+```
+
+```json
+{ "now": "2026-01-01T00:03:20.000Z", "at": 200000000000, "speed": 10 }
+```
+
+| Part | Says |
+|---|---|
+| `now` | The instant of the clock in UTC: the `start` of the world and the time that the clock has run. |
+| `at` | The time that the clock has run, in nanoseconds, as the `at` of a [journal entry](#the-journal) and the timing of a call say it. |
+| `speed` | How many times real time the clock runs. `0` is a clock that stands still. |
+
+- **A request sets the speed, or steps the clock, and never both.**
+  `"speed": 0` pauses the clock, and `"speed": 1` lets it run as real time does.
+  `"step": "30s"` moves it forward by that duration at once, whether it runs or stands still.
+  A speed is a whole number, and a step is longer than nothing.
+- **A step skips nothing**, as [the clock of a broker](backends.md#simulated) says.
+  The operation answers once the clock stands at its new time.
+- **The journal records both**, as `clock-speed-set` and `clock-stepped`, with the surface of the request and no revision.
+  Nothing undoes a change of the clock: time that passed has passed.
+  Whoever paused the clock lets it run again.
+- **Every client hears of it**, as a `world-changed` of the environment.
+
+### Saving and seeding a world
+
+`save-world` writes [the World of an environment](../domains/world.md#saving-a-world) as a new world definition,
+and `seed-world` writes one [from a recording](../domains/world.md#seeded-from-a-recording).
+
+```json
+{ "from": { "surface": "ui" }, "operation": "seed-world", "recording": "staging-proxy.2026-11-21T14-02-11.527Z",
+  "name": "staging-copy", "title": "Staging, as recorded on 21 November", "records": true }
+```
+
+```json
+{ "world": "staging-copy", "title": "Staging, as recorded on 21 November", "revision": 31, "records": true }
+```
+
+- **Both create a definition, and neither overwrites one.**
+  A name that a world of the workspace has fails with `name-taken`.
+  A workspace that is [read-only](storage.md#read-only-workspaces) refuses with `read-only`, and a file that is there already with [`changed-outside`](storage.md#the-check-before-a-write).
+- **The new world is a definition like every other.**
+  It has a [revision](#revisions), the journal of every environment that runs records `definition-created`, and the stream tells it.
+- **A world travels by its name.**
+  The control plane carries no world definition: no operation creates, updates or reads one.
+  A person writes a world as a file, and a [reload](#reloading) takes it in.
+  `list-worlds`, the snapshot and `definition-changed` hold the name, the title and the revision of a world, and nothing of its content.
+- **A world that is created is not deleted here.**
+  No operation deletes a world, so nothing undoes a save or a seed.
+  Whoever wants it gone deletes its file and reloads.
+- **`records` of a seed asks for the records.**
+  The answer says whether the world got them: a recording that is [metadata-only](storage.md#privacy) holds none, and the seed then writes the structure alone.
+  A recording that the storage does not have fails with `no-recording`.
+- **A seed needs no environment.**
+  It reads a recording of the process, whichever environment wrote it and whether that one still runs.
+
+## Clients
+
+`list-clients` answers with the clients that an environment has seen.
+A client is a [client context](../domains/session.md#client-context): one `client.id` on one host, over all its connections.
+
+```json
+{ "from": { "surface": "ui" }, "operation": "list-clients", "environment": "orders-sim" }
+```
+
+```json
+[{ "client": "order-ingest", "host": "10.0.4.27",
+   "software": { "name": "apache-kafka-java", "version": "3.8.0" },
+   "group": "order-ingest-v2", "member": "consumer-1-0f3a", "connections": [7, 9, 12],
+   "calls": { "Produce": 1204, "Metadata": 14, "ApiVersions": 3 },
+   "topics": ["orders.eu", "orders.us"] }]
+```
+
+| Part | Says |
+|---|---|
+| `client`, `host` | The `client.id` and the host of the client. A client that sends no `client.id` leaves the key out. |
+| `software` | The client software that one of its sessions named. |
+| `group`, `member`, `instance`, `transactional_id` | What its sessions [learned](../domains/session.md#client-context), each left out until one did. |
+| `connections` | The connection numbers of its open [sessions](#resources). The session of each says its endpoint. |
+| `calls` | How many calls it made of each API, since the environment saw it first. |
+| `topics` | The topics that its calls named, in the order of their names. |
+
+- **A client is there as long as its context is.**
+  It leaves the list a while after its last session closed, when the engine lets go of the context.
+- **The topics of a client are bounded.**
+  The environment keeps as many topics for a client as its configuration says, and lets go of the one seen longest ago.
+- **Nothing about a client is a change.**
+  The list has no revision, the journal records none of it, and no message of the stream carries it.
+  A client that shows the list asks again when a session opens, is identified or closes, and with every `stats`.
+
 ## Drafts
 
 A control surface holds none of the engine's logic.
@@ -581,6 +764,30 @@ They change nothing: no file, no rule and no live state.
 
 The engine answers from the whole recording and the whole workspace.
 A browser only holds a window of both, so it cannot give these answers itself.
+
+A preview reads the log of a partition as a consumer would, without being one:
+no call happens, no session opens, and no recording and no journal holds it.
+
+```json
+{ "from": { "surface": "ui" }, "operation": "preview-records", "environment": "orders-sim",
+  "topic": "orders", "partition": 0, "offset": 30000000, "count": 1 }
+```
+
+```json
+{ "log_start": 0, "end": 33333334,
+  "records": [{ "offset": 30000000, "timestamp": "2025-09-07T06:13:21.000Z", "virtual": true, "key": "order-90000000",
+    "value": { "id": "order-90000000", "customer": "globex", "amount": 233, "placed_at": 1757225601000 } }] }
+```
+
+- **A value is decoded when its topic says how.**
+  A topic with a [format](../domains/world.md#schemas) gives the value as JSON.
+  A value of a topic without one, and a value that does not decode, is given as text when it is UTF-8, and as `{ "bytes": "…" }` in Base64 when it is not.
+  A key is given the same way, and so is the value of a header.
+- **`virtual` says whether the broker made the record up** or holds it.
+- **An offset outside the log gives no record.**
+  The answer still holds where the log starts and ends, so the surface offers an offset that is there.
+- **An answer holds as many records as it was asked for**, and at most as many as `world.preview_records` of the process says, `100` until someone sets it.
+- **A topic or a partition that the World does not have** fails with `unknown-partition`.
 
 ### Querying a recording
 
@@ -635,7 +842,7 @@ The WebSocket streams:
 | Message | Carries |
 |---|---|
 | **Present** | The ID of the [presence](#presence) of this client. It is the first message, and comes once. |
-| **Snapshot** | The full state, sent when a client connects: the [run ID](identity.md#run), every definition of the workspace, the workspace as a whole (when it [writes back](storage.md#saving), whether it is [read-only](storage.md#read-only-workspaces), and what waits for a save), and every environment that runs with its backend, its rules, its sessions, its scenario, the recording that it writes and whether it captures. Whatever has a revision comes with it. It holds no [journal](#the-journal). |
+| **Snapshot** | The full state, sent when a client connects: the [run ID](identity.md#run), every definition of the workspace, with a world [by its name](#saving-and-seeding-a-world), the workspace as a whole (when it [writes back](storage.md#saving), whether it is [read-only](storage.md#read-only-workspaces), and what waits for a save), and every environment that runs with its backend, its rules, its sessions, its scenario, the recording that it writes and whether it captures. Whatever has a revision comes with it. It holds no [journal](#the-journal). |
 | **Call** | One call event: request summary, verdict and explanation. |
 | **Stats** | Matches, firings and remaining budget per rule, and calls per API, at a fixed interval. |
 | **Rule changed, removed** | A rule of an environment changed state, or a live rule was made or changed its definition, with its revision. A live rule left its environment: someone deleted or kept it. |
@@ -775,6 +982,7 @@ A change whose subject is gone again by then sends nothing, because a later mess
 | A live rule left its environment. | `rule-removed`. Keeping a live rule sends `rule-removed`, `definition-changed` and `rule-changed`, in that order. |
 | A session opened, was identified, named its software, or closed. | The message of the session. |
 | The journal of an environment got an entry. | `journal-entry` with the entry, as the journal holds it. It comes beside the messages of the change that it records, before or after them. |
+| The cluster behind an environment changed, or its clock. | `world-changed` with the environment. Several changes in a row can come as one message. |
 | A recording of an environment started, or ended. | `recording-started` with the ID of the recording, or `recording-stopped` with its ID and, when it stopped by itself, `why`. The end of a recording that the stop of its environment ends comes before `environment-stopped`. |
 
 A rule of the workspace that someone creates sends `definition-changed` alone: every environment holds it, disarmed.
@@ -807,6 +1015,9 @@ one activates nowhere.
 
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.
+
+The operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand), [`list-clients`](#clients) and the brokers of `get-backend` arrive with the broker.
+Until then `control_api` does not have them.
 
 No request needs a token yet, and the server allows no request from a page of another origin.
 The `token` of the [process configuration](storage.md#process-configuration) arrives with the binary.
