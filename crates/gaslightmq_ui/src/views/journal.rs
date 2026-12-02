@@ -247,7 +247,7 @@ fn Facets(environment: EnvironmentName) -> Element {
     let ui = use_context::<Ui>();
     let live = ui.live.read();
     let filter = ui.journal_filter.read().clone();
-    let subjects_shown = ui.configuration().journal_subjects_shown.get();
+    let subjects_shown = ui.configuration().journal_subjects_shown;
     let Some(journal) = live.journals().of(&environment) else {
         return rsx! {};
     };
@@ -438,8 +438,8 @@ fn EntryList(environment: EnvironmentName, picked: Signal<Option<JournalEntryId>
         }
         if !filtered {
             div { class: "px-5 py-4 text-center {NOTE}",
-                for (before, after) in gaps {
-                    p { key: "{before}", "The engine let go of the entries between {before} and {after} before this tab read them." }
+                for gap in gaps {
+                    p { key: "{gap.after}", "The engine let go of the entries between {gap.after} and {gap.before} before this tab read them." }
                 }
                 if from_the_start {
                     p { "The journal of " span { class: "font-mono", "{environment}" } " begins with it: the start and the stop of an environment are no entries." }

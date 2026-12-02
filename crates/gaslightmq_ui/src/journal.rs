@@ -195,13 +195,16 @@ impl EnvironmentJournal {
     }
 
     /// The stretches of entries that the tab does not hold between two it does: the engine let go of them before
-    /// the tab read them. Each is the entry before the stretch and the entry after it.
-    pub fn gaps(&self) -> Vec<(JournalEntryId, JournalEntryId)> {
+    /// the tab read them.
+    pub fn gaps(&self) -> Vec<Gap> {
         self.entries
             .iter()
             .zip(self.entries.iter().skip(1))
             .filter(|(before, after)| before.id.next() != after.id)
-            .map(|(before, after)| (before.id, after.id))
+            .map(|(before, after)| Gap {
+                after: before.id,
+                before: after.id,
+            })
             .collect()
     }
 
@@ -229,6 +232,16 @@ impl EnvironmentJournal {
             self.entries.pop_front();
         }
     }
+}
+
+/// A stretch of entries that the tab does not hold between two that it does: the engine let go of them before the
+/// tab read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Gap {
+    /// The last entry the tab holds before the stretch.
+    pub after: JournalEntryId,
+    /// The first entry the tab holds after the stretch.
+    pub before: JournalEntryId,
 }
 
 /// Where the reading of a journal stands.
@@ -662,9 +675,10 @@ impl<'a> JournalPage<'a> {
     }
 
     /// How many entries of each value of every facet the filter would let through, under the conditions of the other
-    /// facets: what is left if someone narrows down further. `subjects` says how many subjects to count, those with
-    /// the most entries.
-    pub fn facets(&self, subjects: usize) -> JournalFacets {
+    /// facets: what is left if someone narrows down further. The subjects are those with the most entries, as many
+    /// as `subjects_shown` says: the [`journal_subjects_shown`](crate::UiConfiguration::journal_subjects_shown) of
+    /// the configuration.
+    pub fn facets(&self, subjects_shown: NonZeroUsize) -> JournalFacets {
         let mut facets = JournalFacets::default();
         let mut by_subject: BTreeMap<EntrySubject, usize> = BTreeMap::new();
         for entry in self.journal.entries() {
@@ -687,7 +701,7 @@ impl<'a> JournalPage<'a> {
         }
         let mut by_subject: Vec<(EntrySubject, usize)> = by_subject.into_iter().collect();
         by_subject.sort_by(|(_, one), (_, other)| other.cmp(one));
-        by_subject.truncate(subjects);
+        by_subject.truncate(subjects_shown.get());
         facets.subjects = by_subject;
         facets
     }

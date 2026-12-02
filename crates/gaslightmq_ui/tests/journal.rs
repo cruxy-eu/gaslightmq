@@ -14,7 +14,7 @@ use gaslightmq_control_api::journal::{
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_ui::UiConfiguration;
 use gaslightmq_ui::journal::{
-    ChangeKind, EntrySubject, InChange, JournalFilter, JournalPage, Journals, Reading, RecordedStretch,
+    ChangeKind, EntrySubject, Gap, InChange, JournalFilter, JournalPage, Journals, Reading, RecordedStretch,
 };
 
 /// The run of the process, as its snapshot writes it.
@@ -30,14 +30,15 @@ fn an_entry_that_the_query_and_the_live_stream_both_bring_is_one_entry() {
     let mut journals = Journals::new(UiConfiguration::default().journal_kept);
     let armed = JournalEntry {
         id: JournalEntryId::FIRST,
-        at: Instant::ZERO + Duration::from_millis(4200),
+        at: Instant::ZERO,
         revision: Some(first_change),
         from: ChangeSource::new(ChangeSurface::Pad),
         change: Change::RuleArmed { rule: rule.clone() },
     };
     let undone = JournalEntry {
         id: armed.id.next(),
-        at: armed.at + Duration::from_millis(5500),
+        // A moment later: the smallest step of the clock keeps the order.
+        at: armed.at + Duration::from_nanos(1),
         revision: Some(second_change),
         from: ChangeSource::new(ChangeSurface::Ui).with_cause(ChangeCause::Undo),
         change: Change::RuleDisarmed { rule },
@@ -124,34 +125,42 @@ fn the_tab_keeps_the_newest_entries_and_tells_where_the_engine_let_go_of_some() 
     let orders_sim: EnvironmentName = "orders-sim".parse().unwrap();
     let kept = NonZeroUsize::new(2).unwrap();
     let mut journals = Journals::new(kept);
-    let capture = |id: u64, change: Change| JournalEntry {
-        id: JournalEntryId::new(id).unwrap(),
+    let capture = |id: JournalEntryId, change: Change| JournalEntry {
+        id,
         at: Instant::ZERO,
         revision: None,
         from: ChangeSource::new(ChangeSurface::Pad),
         change,
     };
-    // Entry 2 left the memory of the engine before the tab read the journal.
+    let first = JournalEntryId::FIRST;
+    // The second entry left the memory of the engine before the tab read the journal.
+    let third = first.next().next();
+    let fourth = third.next();
     journals.read(
         &orders_sim,
         vec![
-            capture(1, Change::CaptureStarted),
-            capture(3, Change::CaptureStopped),
-            capture(4, Change::CaptureStarted),
+            capture(first, Change::CaptureStarted),
+            capture(third, Change::CaptureStopped),
+            capture(fourth, Change::CaptureStarted),
         ],
     );
 
     let journal = journals.of(&orders_sim).unwrap();
     assert_eq!(journal.len(), kept.get());
     assert!(!journal.from_the_start());
-    let ids: Vec<u64> = journal.entries().map(|entry| entry.id.value()).collect();
-    assert_eq!(ids, [3, 4]);
+    let ids: Vec<JournalEntryId> = journal.entries().map(|entry| entry.id).collect();
+    assert_eq!(ids, [third, fourth]);
 
-    journals.read(&orders_sim, vec![capture(6, Change::CaptureStopped)]);
+    // The fifth went the same way before the sixth came.
+    let sixth = fourth.next().next();
+    journals.read(&orders_sim, vec![capture(sixth, Change::CaptureStopped)]);
     let journal = journals.of(&orders_sim).unwrap();
     assert_eq!(
         journal.gaps(),
-        [(JournalEntryId::new(4).unwrap(), JournalEntryId::new(6).unwrap())]
+        [Gap {
+            after: fourth,
+            before: sixth
+        }]
     );
 }
 
@@ -254,7 +263,7 @@ fn a_facet_counts_the_entries_that_the_other_facets_let_through() {
     let mut filter = JournalFilter::default();
     filter.toggle_surface(ChangeSurface::Pad);
     let page = JournalPage::new(journal, &filter);
-    let subjects_shown = UiConfiguration::default().journal_subjects_shown.get();
+    let subjects_shown = UiConfiguration::default().journal_subjects_shown;
 
     let facets = page.facets(subjects_shown);
     // The surfaces count every entry: their own condition does not narrow them.
@@ -329,23 +338,32 @@ fn the_history_of_a_rule_runs_from_where_it_was_made_to_where_it_went() {
 fn a_recording_holds_the_entries_after_the_last_one_before_it_until_it_ended() {
     let orders_sim: EnvironmentName = "orders-sim".parse().unwrap();
     let mut journals = Journals::new(UiConfiguration::default().journal_kept);
-    let at = |seconds: u64| Instant::ZERO + Duration::from_secs(seconds);
-    let entry = |id: u64, seconds: u64| JournalEntry {
-        id: JournalEntryId::new(id).unwrap(),
-        at: at(seconds),
+    // The smallest step of the clock keeps every instant in its order.
+    let moment = Duration::from_nanos(1);
+    let before = JournalEntry {
+        id: JournalEntryId::FIRST,
+        at: Instant::ZERO,
         revision: None,
         from: ChangeSource::new(ChangeSurface::Ui),
         change: Change::CaptureStarted,
     };
-    let before = entry(1, 10);
-    let during = entry(2, 20);
-    let after = entry(3, 40);
+    let during = JournalEntry {
+        id: before.id.next(),
+        at: before.at + moment,
+        ..before.clone()
+    };
+    let ended = during.at + moment;
+    let after = JournalEntry {
+        id: during.id.next(),
+        at: ended + moment,
+        ..before.clone()
+    };
     journals.read(&orders_sim, vec![before.clone(), during.clone(), after.clone()]);
     let mut filter = JournalFilter::default();
     filter.hold_to(Some(RecordedStretch {
         recording: "orders-sim.2026-12-02T12-15-40.003Z".parse().unwrap(),
         after: Some(before.id),
-        until: Some(at(30)),
+        until: Some(ended),
     }));
 
     let journal = journals.of(&orders_sim).unwrap();

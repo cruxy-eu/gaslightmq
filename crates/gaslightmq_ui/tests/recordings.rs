@@ -44,8 +44,10 @@ fn a_recording_that_starts_or_stops_lists_the_recordings_again_and_a_stopped_one
 fn a_recording_holds_the_journal_entries_of_its_environment_from_its_start_to_its_end() {
     let orders_sim: EnvironmentName = "orders-sim".parse().unwrap();
     let id: RecordingId = "orders-sim.2026-12-02T12-15-40.003Z".parse().unwrap();
-    let started = Instant::ZERO + Duration::from_secs(10);
-    let ended = started + Duration::from_secs(60);
+    // The smallest step of the clock keeps every instant in its order.
+    let moment = Duration::from_nanos(1);
+    let started = Instant::ZERO + moment;
+    let ended = started + moment + moment;
     let before = JournalEntry {
         id: JournalEntryId::FIRST,
         at: started,
@@ -55,12 +57,12 @@ fn a_recording_holds_the_journal_entries_of_its_environment_from_its_start_to_it
     };
     let during = JournalEntry {
         id: before.id.next(),
-        at: started + Duration::from_secs(1),
+        at: started + moment,
         ..before.clone()
     };
     let later = JournalEntry {
         id: during.id.next(),
-        at: ended + Duration::from_secs(1),
+        at: ended + moment,
         ..before.clone()
     };
     let stopped = RecordingStatus {
