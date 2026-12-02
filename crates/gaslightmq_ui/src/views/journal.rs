@@ -15,7 +15,7 @@ use crate::recordings::RecordingQuery;
 use crate::style::{
     BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CHIP, CHIP_FIELD, CHIP_OPERATOR, CHIP_REMOVE, CHIP_VALUE, CODE, CRUMB,
     DIVIDER, EMPTY, FACET_TITLE, HEADER, KEY, NOTE, PANE_HEADER, PANE_HEADER_INSET, PROPERTY, PROPERTY_COLUMN,
-    PROPERTY_LABEL, TAG,
+    PROPERTY_LABEL, TAG, TIME_CELL, TIME_HEADING,
 };
 use crate::text::since_start;
 use crate::views::CaptureButton;
@@ -422,11 +422,11 @@ fn EntryList(environment: EnvironmentName, picked: Signal<Option<JournalEntryId>
     rsx! {
         div { class: "sticky top-0 z-2 flex h-8 items-center gap-2.5 border-b border-edge bg-panel pr-3.5 pl-5 text-caption text-subtle",
             span { class: "w-10 shrink-0", "Entry" }
-            span { class: "w-21.5 shrink-0", "Time" }
+            span { class: TIME_HEADING, "Time" }
             span { class: "w-29 shrink-0", "Surface" }
             span { class: "min-w-0 flex-1", "Change" }
             span { class: "w-15.5 shrink-0", "Cause" }
-            span { class: "w-8.5 shrink-0 text-right", "Rev" }
+            span { class: "w-10 shrink-0 text-right", "Rev" }
         }
         if rows.is_empty() {
             div { class: "px-5 py-4 text-center {NOTE}",
@@ -493,8 +493,8 @@ fn EntryRow(
             if let Some(line) = line {
                 i { class: line }
             }
-            span { class: "w-10 shrink-0 font-mono text-tiny text-subtle", "{id}" }
-            span { class: "w-21.5 shrink-0 font-mono text-tiny text-subtle", "{time}" }
+            span { class: "w-10 shrink-0 whitespace-nowrap font-mono text-tiny text-subtle", "{id}" }
+            span { class: TIME_CELL, "{time}" }
             span { class: "w-29 shrink-0", SurfaceTag { surface: entry.from.surface } }
             div { class: "flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted",
                 EntryText { text }
@@ -504,7 +504,7 @@ fn EntryRow(
                     CauseTag { cause }
                 }
             }
-            span { class: "w-8.5 shrink-0 text-right font-mono text-tiny text-subtle",
+            span { class: "w-10 shrink-0 whitespace-nowrap text-right font-mono text-tiny text-subtle",
                 if let Some(revision) = revision { "{revision}" }
             }
         }
