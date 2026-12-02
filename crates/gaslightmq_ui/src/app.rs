@@ -1,6 +1,7 @@
 //! The application: what every view shares, and the views by their path.
 
 use dioxus::prelude::*;
+use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::{Expects, Operation, RequestCause, RequestSource, RequestSurface, Revised};
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, SendError};
 
@@ -8,9 +9,11 @@ use crate::browser;
 use crate::configuration::UiConfiguration;
 use crate::connection::{self, Changed};
 use crate::history::{Change, Outcome, Step, Subject};
+use crate::journal::JournalFilter;
 use crate::live::Live;
 use crate::pads::Desk;
-use crate::views::{Pads, Record, Rules, Scenarios, Shell};
+use crate::recordings::RecordingQuery;
+use crate::views::{Journal, Pads, Record, Recordings, Rules, Scenarios, Shell};
 
 /// The stylesheet of every view, which dx builds from `tailwind.css` into the root of the bundle.
 const STYLE: &str = "/ui.css";
@@ -23,6 +26,9 @@ pub enum Route {
         /// The live traffic of the environment shown.
         #[route("/")]
         Record {},
+        /// Every recording of the process, and the query of the one someone opened.
+        #[route("/recordings")]
+        Recordings {},
         /// Every rule of the environment shown, with its inspector.
         #[route("/rules")]
         Rules {},
@@ -32,6 +38,9 @@ pub enum Route {
         /// The scenarios of the workspace, the scenario of the environment shown, and a capture.
         #[route("/scenarios")]
         Scenarios {},
+        /// What changed in the environment shown, when, and from which surface.
+        #[route("/journal")]
+        Journal {},
 }
 
 /// What every view shares: what the UI knows, the client of the control plane, and the notices on the screen.
@@ -47,6 +56,12 @@ pub struct Ui {
     pub desk: Signal<Option<Desk>>,
     /// Whether ⌘K is open.
     pub quick_inject: Signal<bool>,
+    /// The filter of the Journal view, which stays between views.
+    pub journal_filter: Signal<JournalFilter>,
+    /// The recording that the Recordings view opened, and its query, which stay between views.
+    pub recording_query: Signal<Option<RecordingQuery>>,
+    /// The environment whose last capture the sheet offers to save, while the sheet is open.
+    pub capture_sheet: Signal<Option<EnvironmentName>>,
     /// Tells the live stream that the UI shows something else.
     changes: Coroutine<Changed>,
     configuration: UiConfiguration,
@@ -149,6 +164,24 @@ impl Ui {
             };
             ui.notify(failed, true);
             settled(None);
+        });
+    }
+
+    /// Sends `operation`, which changes nothing, to the control plane as a view of the UI does, and hands `then` its
+    /// answer, or what went wrong in words. It shows no notice: the view says what went wrong where the answer goes.
+    pub fn ask<O>(&self, operation: O, then: impl FnOnce(Result<O::Answer, String>) + 'static)
+    where
+        O: Operation + 'static,
+    {
+        let client = self.client.clone();
+        let from = self.source(RequestSurface::Ui);
+        spawn(async move {
+            let answer = match client.send_from(from, operation).await {
+                Ok(Ok(answer)) => Ok(answer),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            then(answer);
         });
     }
 
@@ -262,6 +295,9 @@ pub fn App() -> Element {
     let notices = use_signal(Vec::new);
     let desk = use_signal(|| None);
     let quick_inject = use_signal(|| false);
+    let journal_filter = use_signal(JournalFilter::default);
+    let recording_query = use_signal(|| None);
+    let capture_sheet = use_signal(|| None);
     let changes = use_coroutine({
         let client = client.clone();
         let configuration = configuration.clone();
@@ -273,6 +309,9 @@ pub fn App() -> Element {
         notices,
         desk,
         quick_inject,
+        journal_filter,
+        recording_query,
+        capture_sheet,
         changes,
         configuration,
     });

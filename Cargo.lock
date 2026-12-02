@@ -2480,6 +2480,7 @@ dependencies = [
  "gaslightmq_control_client",
  "gaslightmq_surface",
  "gloo-timers",
+ "serde_json",
  "web-sys",
 ]
 

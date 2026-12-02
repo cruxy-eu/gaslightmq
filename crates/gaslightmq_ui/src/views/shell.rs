@@ -14,7 +14,7 @@ use crate::style::{
     BUTTON_GHOST, BUTTON_PRIMARY, ICON_BUTTON, MENU, MENU_ITEM, MENU_SECTION, SEGMENT, SEGMENT_ON, SEGMENTS,
 };
 use crate::theme::ThemeChoice;
-use crate::views::QuickInject;
+use crate::views::{CaptureSheet, QuickInject};
 
 /// An entry of the navigation, while its view is not shown.
 const NAV: &str =
@@ -58,7 +58,9 @@ pub fn Shell() -> Element {
                 Outlet::<Route> {}
             }
             QuickInject {}
+            CaptureSheet {}
             Notices {}
+            Readers {}
         }
     }
 }
@@ -81,6 +83,13 @@ fn Sidebar() -> Element {
             .filter(|status| status.state == RuleState::Armed)
             .count()
     });
+    let recordings = live
+        .recordings()
+        .is_listed()
+        .then(|| live.recordings().ids().len().to_string());
+    let entries = shown
+        .and_then(|running| live.journals().of(&running.environment))
+        .map(|journal| journal.len().to_string());
     // The step of the active scenario, or that one is active.
     let scenario = shown
         .and_then(|running| running.scenario.active.as_ref())
@@ -104,9 +113,11 @@ fn Sidebar() -> Element {
                 }
             }
             NavLink { to: Route::Record {}, on: matches!(route, Route::Record {}), shape: Shape::Record, label: "Live traffic", count: calls.map(|calls| calls.to_string()) }
+            NavLink { to: Route::Recordings {}, on: matches!(route, Route::Recordings {}), shape: Shape::Disk, label: "Recordings", count: recordings }
             NavLink { to: Route::Rules {}, on: matches!(route, Route::Rules {}), shape: Shape::Zap, label: "Rules", count: armed.map(|armed| format!("{armed} armed")) }
             NavLink { to: Route::Pads {}, on: matches!(route, Route::Pads {}), shape: Shape::Grid, label: "Pads", count: None }
             NavLink { to: Route::Scenarios {}, on: matches!(route, Route::Scenarios {}), shape: Shape::Play, label: "Scenarios", count: scenario }
+            NavLink { to: Route::Journal {}, on: matches!(route, Route::Journal {}), shape: Shape::Book, label: "Journal", count: entries }
             div { class: "flex items-center gap-1.5 px-2 pt-4 pb-1.25 text-caption font-medium text-subtle", "Later" }
             Later { shape: Shape::Globe, label: "World" }
             Later { shape: Shape::Users, label: "Clients" }
@@ -117,6 +128,77 @@ fn Sidebar() -> Element {
                 Switcher {}
             }
         }
+    }
+}
+
+/// Reads what the views show beside the live stream, whenever the tab needs it: the journal of the environment
+/// shown, the list of the recordings, and what each recording is. It draws nothing.
+///
+/// Each is read once until its answer comes, and again when the live stream says that the tab is behind: a new
+/// snapshot, or a recording that started or stopped.
+#[component]
+fn Readers() -> Element {
+    let ui = use_context::<Ui>();
+    use_effect(move || {
+        let live = ui.live.read();
+        if *live.link() != StreamLink::Open || live.process().is_none() {
+            return;
+        }
+        let journal = live
+            .shown_running()
+            .map(|running| running.environment.clone())
+            .filter(|environment| live.journals().wants_reading(environment));
+        let list = live.recordings().wants_listing();
+        let open = live.recordings().wants_opening();
+        drop(live);
+        if let Some(environment) = journal {
+            read_journal(&ui, &environment);
+        }
+        if list {
+            list_recordings(&ui);
+        }
+        if open {
+            open_recordings(&ui);
+        }
+    });
+    rsx! {}
+}
+
+/// Reads the journal of `environment`, after the last entry that the tab holds.
+fn read_journal(ui: &Ui, environment: &EnvironmentName) {
+    let mut live = ui.live;
+    let Some(query) = live.write().journals_mut().to_read(environment) else {
+        return;
+    };
+    let environment = environment.clone();
+    ui.ask(query, move |answer| match answer {
+        Ok(entries) => live.write().journals_mut().read(&environment, entries),
+        Err(reason) => live.write().journals_mut().not_read(&environment, reason),
+    });
+}
+
+/// Lists the recordings of the process.
+fn list_recordings(ui: &Ui) {
+    let mut live = ui.live;
+    let Some(list) = live.write().recordings_mut().to_list() else {
+        return;
+    };
+    ui.ask(list, move |answer| match answer {
+        Ok(ids) => live.write().recordings_mut().listed(ids),
+        Err(reason) => live.write().recordings_mut().not_listed(reason),
+    });
+}
+
+/// Opens every listed recording that the tab has not opened.
+fn open_recordings(ui: &Ui) {
+    let mut live = ui.live;
+    let opens = live.write().recordings_mut().to_open();
+    for open in opens {
+        let recording = open.recording.clone();
+        ui.ask(open, move |answer| match answer {
+            Ok(status) => live.write().recordings_mut().opened(status),
+            Err(reason) => live.write().recordings_mut().not_opened(recording, reason),
+        });
     }
 }
 

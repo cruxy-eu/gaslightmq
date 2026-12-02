@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Rule, RuleName, RuleState};
-use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioRule, ScenarioTitle, Step};
+use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioRule, Step};
 
 use crate::app::Ui;
 use crate::components::{Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone};
@@ -12,7 +12,7 @@ use crate::history::Step as HistoryStep;
 use crate::process::{Process, rule_label, rule_status};
 use crate::scenarios::{ScenarioCommand, ScenarioInEnvironment, ScenarioOperation, StepInRun, StepState};
 use crate::style::{
-    BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CRUMB, EMPTY, HEADER, INPUT, NOTE, PANE_HEADER, PANE_HEADER_INSET, TAG,
+    BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CRUMB, EMPTY, HEADER, NOTE, PANE_HEADER, PANE_HEADER_INSET, TAG,
 };
 use crate::views::rules::action_label;
 
@@ -28,18 +28,12 @@ const SECTION: &str = "mt-5.5 mb-2 flex items-baseline gap-2 text-compact font-m
 /// The note beside the title of a part.
 const SECTION_NOTE: &str = "text-small font-normal text-subtle";
 
-/// What the list shows in the detail: a scenario of the workspace, or what a capture of this tab captured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Picked {
-    Scenario(ScenarioName),
-    Captured,
-}
-
 /// The scenarios of the workspace, the one someone picked, and the rules armed in the environment shown.
 #[component]
 pub fn Scenarios() -> Element {
     let ui = use_context::<Ui>();
-    let mut picked = use_signal(|| None::<Picked>);
+    let mut picked = use_signal(|| None::<ScenarioName>);
+    let mut sheet = ui.capture_sheet;
     let live = ui.live.read();
     let header = rsx! {
         div { class: CRUMB, span { class: "text-muted", Icon { shape: Shape::Play, size: 15 } } "Scenarios" }
@@ -68,20 +62,15 @@ pub fn Scenarios() -> Element {
     let captured = live.captures().of(&environment).is_some();
     let active = status.active.as_ref().map(|active| active.scenario.clone());
     let shown = match picked() {
-        Some(Picked::Captured) if captured => Some(Picked::Captured),
-        Some(Picked::Scenario(name)) if scenarios.iter().any(|scenario| scenario.name() == &name) => {
-            Some(Picked::Scenario(name))
-        }
+        Some(name) if scenarios.iter().any(|scenario| scenario.name() == &name) => Some(name),
         _ => active
             .clone()
             .filter(|name| scenarios.iter().any(|scenario| scenario.name() == name))
-            .or_else(|| scenarios.first().map(|scenario| scenario.name().clone()))
-            .map(Picked::Scenario),
+            .or_else(|| scenarios.first().map(|scenario| scenario.name().clone())),
     };
-    let detail = match &shown {
-        Some(Picked::Scenario(name)) => scenarios.iter().find(|scenario| scenario.name() == name).cloned(),
-        _ => None,
-    };
+    let detail = shown
+        .as_ref()
+        .and_then(|name| scenarios.iter().find(|scenario| scenario.name() == name).cloned());
     let count = scenarios.len();
     rsx! {
         div { class: HEADER,
@@ -94,8 +83,12 @@ pub fn Scenarios() -> Element {
                 div { class: PANE_HEADER, "Scenarios" span { class: "text-subtle", "{count}" } }
                 if captured {
                     div {
-                        class: if shown == Some(Picked::Captured) { ROW_ON } else { ROW },
-                        onclick: move |_| picked.set(Some(Picked::Captured)),
+                        class: ROW,
+                        title: "Open the sheet that saves it as a Sequence scenario",
+                        onclick: {
+                            let environment = environment.clone();
+                            move |_| sheet.set(Some(environment.clone()))
+                        },
                         b { class: "flex items-center gap-2 font-medium text-strong",
                             i { class: "size-2 shrink-0 rounded-full bg-pending" }
                             "Captured, not saved yet"
@@ -109,26 +102,17 @@ pub fn Scenarios() -> Element {
                 for scenario in scenarios {
                     ScenarioRow {
                         key: "{scenario.name()}",
-                        on: shown == Some(Picked::Scenario(scenario.name().clone())),
+                        on: shown.as_ref() == Some(scenario.name()),
                         environment: environment.clone(),
                         status: status.clone(),
-                        onpick: move |name| picked.set(Some(Picked::Scenario(name))),
+                        onpick: move |name| picked.set(Some(name)),
                         scenario,
                     }
                 }
             }
             div { class: "min-h-0 min-w-0 flex-1 overflow-auto px-6 pt-4.5 pb-8",
-                match (&shown, detail) {
-                    (Some(Picked::Captured), _) => rsx! {
-                        CapturedDetail {
-                            environment: environment.clone(),
-                            onsaved: move |name| picked.set(Some(Picked::Scenario(name))),
-                        }
-                    },
-                    (_, Some(scenario)) => rsx! {
-                        ScenarioDetail { environment: environment.clone(), status: status.clone(), scenario }
-                    },
-                    _ => rsx! {},
+                if let Some(scenario) = detail {
+                    ScenarioDetail { environment: environment.clone(), status: status.clone(), scenario }
                 }
             }
             InspectorPanel { width: "w-80",
@@ -511,7 +495,8 @@ fn names(scenario: &Scenario, rule: &RuleName) -> bool {
         .any(|named| named.name() == rule)
 }
 
-/// Starts the capture of the environment, or stops it. A stop keeps what it captured, to save as a scenario.
+/// Starts the capture of the environment, or stops it. A stop keeps what it captured, and opens the sheet that saves
+/// it as a scenario.
 #[component]
 pub fn CaptureButton(environment: EnvironmentName, capturing: bool) -> Element {
     let ui = use_context::<Ui>();
@@ -524,15 +509,10 @@ pub fn CaptureButton(environment: EnvironmentName, capturing: bool) -> Element {
                     environment: environment.clone(),
                 },
                 move |captured: CapturedSteps| {
-                    let steps = captured.steps.len();
                     let mut live = ui_then.live;
-                    live.write().captures_mut().stopped(environment, captured);
-                    let text = if steps == 1 {
-                        "Captured 1 step. Save it as a scenario in Scenarios.".to_owned()
-                    } else {
-                        format!("Captured {steps} steps. Save them as a scenario in Scenarios.")
-                    };
-                    ui_then.notify(text, false);
+                    live.write().captures_mut().stopped(environment.clone(), captured);
+                    let mut sheet = ui_then.capture_sheet;
+                    sheet.set(Some(environment));
                 },
             );
         } else {
@@ -546,135 +526,6 @@ pub fn CaptureButton(environment: EnvironmentName, capturing: bool) -> Element {
             onclick: toggle,
             i { class: if capturing { "size-1.75 shrink-0 animate-pulse rounded-full bg-danger" } else { "size-1.75 shrink-0 rounded-full bg-subtle" } }
             if capturing { "Stop capture" } else { "Capture" }
-        }
-    }
-}
-
-/// What the last capture of this tab captured in the environment, and the form that saves it as a scenario.
-#[component]
-fn CapturedDetail(environment: EnvironmentName, onsaved: EventHandler<ScenarioName>) -> Element {
-    let ui = use_context::<Ui>();
-    let mut name = use_signal(String::new);
-    let mut title = use_signal(String::new);
-    let live = ui.live.read();
-    let Some(captured) = live.captures().of(&environment).cloned() else {
-        return rsx! {};
-    };
-    // The name and the title check themselves as someone types. A title is optional.
-    let typed_name = name().trim().to_owned();
-    let typed_title = title().trim().to_owned();
-    let parsed_title = match typed_title.as_str() {
-        "" => Ok(None),
-        typed => typed
-            .parse::<ScenarioTitle>()
-            .map(Some)
-            .map_err(|error| error.to_string()),
-    };
-    let (ready, problem) = match (typed_name.parse::<ScenarioName>(), parsed_title) {
-        (Ok(scenario), Ok(title)) => (Some((scenario, title)), None),
-        (Err(_), _) if typed_name.is_empty() => (None, None),
-        (Err(error), _) => (None, Some(error.to_string())),
-        (Ok(_), Err(error)) => (None, Some(error)),
-    };
-    let save = {
-        let ui = ui.clone();
-        let environment = environment.clone();
-        let ready = ready.clone();
-        move |_| {
-            let Some((scenario, title)) = ready.clone() else {
-                return;
-            };
-            let ui_then = ui.clone();
-            let saved = scenario.clone();
-            ui.send_then(
-                SaveCapture {
-                    environment: environment.clone(),
-                    scenario,
-                    title,
-                },
-                move |_: Revised| {
-                    ui_then.notify(
-                        format!("Saved the capture as scenario {saved}, with the live rules that it arms"),
-                        false,
-                    );
-                    onsaved.call(saved);
-                },
-            );
-        }
-    };
-    let steps: Vec<(usize, Step)> = captured
-        .steps
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(index, step)| (index + 1, step))
-        .collect();
-    let rules: Vec<(RuleName, String)> = captured
-        .rules
-        .iter()
-        .map(|rule| (rule.name().clone(), rule_label(rule)))
-        .collect();
-    rsx! {
-        div { class: "flex items-center gap-2",
-            span { class: TAG, "Sequence" }
-            span { class: "text-caption text-subtle", "captured in {environment}, not saved yet" }
-        }
-        h2 { class: "mt-3 text-title font-semibold tracking-tight text-strong", "What the capture captured" }
-        p { class: "mt-1.5 {NOTE}",
-            "One step for each change of the rules armed by hand, each ending on the time until the next change. The process keeps it until a capture of {environment} starts again, so it can be saved more than once."
-        }
-        div { class: "mt-4 flex flex-wrap items-end gap-2.5",
-            label { class: "flex flex-col gap-1 text-small text-muted",
-                "Name"
-                input {
-                    class: INPUT,
-                    value: "{name}",
-                    placeholder: "slow-then-refused",
-                    autocomplete: "off",
-                    spellcheck: "false",
-                    oninput: move |event| name.set(event.value()),
-                }
-            }
-            label { class: "flex flex-col gap-1 text-small text-muted",
-                "Title"
-                input {
-                    class: INPUT,
-                    value: "{title}",
-                    placeholder: "Slow, then refused",
-                    autocomplete: "off",
-                    oninput: move |event| title.set(event.value()),
-                }
-            }
-            button { class: BUTTON_PRIMARY, disabled: ready.is_none(), onclick: save,
-                Icon { shape: Shape::Check, size: 12 }
-                "Save as scenario"
-            }
-        }
-        if let Some(problem) = problem {
-            p { class: "mt-1.5 text-caption text-danger", "{problem}" }
-        }
-        p { class: "mt-2 {NOTE}",
-            "Saving keeps every live rule that a step arms in the workspace, as it was armed."
-        }
-        if !rules.is_empty() {
-            h3 { class: SECTION,
-                "Live rules"
-                span { class: SECTION_NOTE, "as they were armed" }
-            }
-            for (rule, label) in rules {
-                div { key: "{rule}", class: "flex h-8 items-center gap-2 border-b border-edge/50 px-1",
-                    span { class: "text-muted", Icon { shape: Shape::Zap, size: 12 } }
-                    b { class: "min-w-0 truncate font-medium text-strong", "{label}" }
-                    span { class: "font-mono text-caption text-subtle", "{rule}" }
-                }
-            }
-        }
-        h3 { class: SECTION,
-            "Steps"
-            span { class: SECTION_NOTE, "the most recently armed rule first in each step" }
-        }
-        for (place, step) in steps {
-            StepRow { key: "{step.name()}", environment: environment.clone(), place, step, state: StepState::Ahead }
         }
     }
 }

@@ -1,6 +1,6 @@
 //! What the Scenarios view shows of a scenario and offers for it: where each step of a Sequence stands as the
 //! scenario of the environment says, which commands someone has, which operation each sends with what it expects, and
-//! how a capture that this tab stopped stays until the process lets go of it.
+//! how a capture that this tab stopped stays until the process lets go of it, and what saving it does with its rules.
 
 use std::collections::BTreeMap;
 
@@ -10,11 +10,14 @@ use gaslightmq_control_api::field::Endpoint;
 use gaslightmq_control_api::incident::IncidentSupport;
 use gaslightmq_control_api::journal::{Change, ChangeSource, ChangeSurface, JournalEntry, JournalEntryId};
 use gaslightmq_control_api::prelude::*;
-use gaslightmq_control_api::rule::RuleName;
+use gaslightmq_control_api::rule::{PresetName, Rule, RuleName, RuleState};
 use gaslightmq_control_api::scenario::{Mode, Scenario, ScenarioName, ScenarioPosition, ScenarioRule, Step, Until};
+use gaslightmq_control_api::selector::SelectorName;
 use gaslightmq_control_api::trigger::{Count, Seed};
 use gaslightmq_ui::history::{Change as HistoryChange, Outcome, Step as HistoryStep};
-use gaslightmq_ui::scenarios::{Captures, ScenarioCommand, ScenarioInEnvironment, ScenarioOperation, StepState};
+use gaslightmq_ui::scenarios::{
+    CapturedInEnvironment, Captures, RuleFate, ScenarioCommand, ScenarioInEnvironment, ScenarioOperation, StepState,
+};
 use gaslightmq_ui::{Live, UiConfiguration};
 
 /// The run of the process, as its snapshot writes it.
@@ -260,4 +263,50 @@ fn what_a_stop_captured_stays_until_a_capture_of_the_environment_starts_again() 
         },
     });
     assert_eq!(captures.of(&environment), None);
+}
+
+#[test]
+fn a_save_keeps_a_live_rule_that_the_environment_holds_creates_one_that_went_and_leaves_a_workspace_rule() {
+    let still_live = Rule::new(
+        "coordinator-flaps".parse().unwrap(),
+        "order-producers".parse::<SelectorName>().unwrap(),
+        "delay-1s".parse::<PresetName>().unwrap(),
+    );
+    let gone = Rule::new(
+        "fence-the-transactional-producer".parse().unwrap(),
+        "order-producers".parse::<SelectorName>().unwrap(),
+        "delay-1s".parse::<PresetName>().unwrap(),
+    );
+    let of_the_workspace: RuleName = "lose-heartbeats".parse().unwrap();
+    let captured = CapturedSteps {
+        steps: vec![
+            Step::new("step-1".parse().unwrap()).ending_on(Until::After("2s".parse().unwrap())),
+            Step::new("step-2".parse().unwrap())
+                .arming([still_live.name().clone(), of_the_workspace.clone()])
+                .ending_on(Until::After("3s".parse().unwrap())),
+            Step::new("step-3".parse().unwrap())
+                .arming([gone.name().clone(), still_live.name().clone()])
+                .ending_on(Until::After("500ms".parse().unwrap())),
+        ],
+        rules: vec![still_live.clone(), gone.clone()],
+    };
+    // The environment still holds one of the two live rules, disarmed since the capture stopped.
+    let rules = [RuleStatus {
+        rule: still_live.clone(),
+        live: true,
+        state: RuleState::Disarmed,
+        revision: Revision::new(1),
+    }];
+
+    let shown = CapturedInEnvironment::new(&captured, &rules);
+
+    assert_eq!(
+        shown.rules(),
+        [
+            (still_live.name().clone(), RuleFate::Kept),
+            (of_the_workspace, RuleFate::OfTheWorkspace),
+            (gone.name().clone(), RuleFate::Created),
+        ]
+    );
+    assert_eq!(shown.length(), "5500ms".parse().unwrap());
 }

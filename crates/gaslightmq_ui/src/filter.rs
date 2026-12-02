@@ -1,13 +1,14 @@
-//! The filter of the live traffic: which calls of the environment the UI follows.
+//! The filter of the calls someone wants to see: of the live traffic, or of a recording.
 
 use gaslightmq_control_api::field::{Field, FieldValue};
-use gaslightmq_control_api::selector::{Condition, Conditions, SelectorRef, ValueSet};
+use gaslightmq_control_api::selector::{Condition, Conditions, Glob, SelectorRef, ValueSet};
 
-/// The calls of the live traffic that someone wants to see: conditions that combine with **and**, one per field.
+/// The calls that someone wants to see: conditions that combine with **and**, one per field.
 ///
 /// Someone clicks a value in the traffic, such as a client or a topic, and the filter toggles it.
 /// The control plane follows the filter as the selector of the subscription,
 /// so the UI only receives the calls it shows. A filter without conditions follows every call.
+/// The Recordings view builds one the same way on the index of a recording, and queries the recording with it.
 ///
 /// ```
 /// use gaslightmq_control_api::field::FieldValue;
@@ -69,6 +70,19 @@ impl TrafficFilter {
         }
     }
 
+    /// Makes the condition of `field` the pattern, or takes it away when the condition is that pattern already.
+    pub fn toggle_pattern(&mut self, field: Field, pattern: Glob) {
+        let condition = Condition::matches(field, pattern);
+        if self.conditions.remove(field).as_ref() != Some(&condition) {
+            self.conditions.insert(condition);
+        }
+    }
+
+    /// Whether the condition of `field` is the pattern.
+    pub fn holds_pattern(&self, field: Field, pattern: &Glob) -> bool {
+        matches!(self.conditions.get(field), Some(Condition::Matches(_, held)) if held == pattern)
+    }
+
     /// Takes the condition of `field` away.
     pub fn clear(&mut self, field: Field) {
         self.conditions.remove(field);
@@ -77,6 +91,13 @@ impl TrafficFilter {
     /// The selector of a subscription that follows the calls of the filter.
     pub fn selector(&self) -> SelectorRef {
         SelectorRef::Inline(self.conditions.clone())
+    }
+}
+
+/// A filter with the conditions of a selector, which someone goes on to change.
+impl From<Conditions> for TrafficFilter {
+    fn from(conditions: Conditions) -> Self {
+        Self { conditions }
     }
 }
 

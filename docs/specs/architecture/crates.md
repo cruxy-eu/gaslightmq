@@ -1269,7 +1269,7 @@ Starting the environment of the example by its name, with `gmq start`, comes wit
 The stores of files read the definitions of every example: the selectors, presets, rules, scenarios, layouts and environments.
 The worlds, templates, schemas and data files of the examples wait for step 6.
 The Scenarios view of the UI is in: it lists the scenarios, shows the active one with its steps, activates, steps and deactivates it, and captures what someone plays as a Sequence.
-The views of the UI for the journal and recordings follow.
+The Journal view is in: it shows what changed in the environment shown, newest first, with the entries of one revision as one change, filters them by surface, kind, subject and cause, and shows the history of a rule. The Recordings view is in: it lists every recording of the process, starts and stops the one of the environment shown, opens any, and queries it with a saved selector, a draft or a filter built on its index. A stopped capture saves as a scenario from a sheet.
 
 `test` and `testcontainers` arrive in step 5.
 `testcontainers` needs the binary for its image and the files of a workspace to put into it.

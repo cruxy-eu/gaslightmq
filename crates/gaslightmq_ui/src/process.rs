@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use gaslightmq_control_api::environment::{Environment, EnvironmentName};
 use gaslightmq_control_api::field::{ClientSoftware, ConnectionNumber};
-use gaslightmq_control_api::journal::{Change, JournalEntry, RecordingId};
+use gaslightmq_control_api::journal::{Change, JournalEntry, RecordedDefinition, RecordingId};
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Preset, Rule, RuleName, RuleState};
 use gaslightmq_control_api::scenario::Scenario;
@@ -180,6 +180,36 @@ impl Process {
         self.workspace_invalid.as_deref()
     }
 
+    /// What the UI calls a rule or a definition that a journal entry names: its title where the environment or the
+    /// workspace holds it now and it has one, and the name it had otherwise.
+    ///
+    /// A name can go and come back, so the title is the one of what has the name now.
+    pub fn recorded_label(&self, environment: &EnvironmentName, definition: &RecordedDefinition) -> String {
+        let name = definition.name().as_str();
+        let title = match definition {
+            RecordedDefinition::Rule(_) => self
+                .environment(environment)
+                .and_then(|running| running.rules.iter().find(|status| status.rule.name().as_str() == name))
+                .map(|status| &status.rule)
+                .or_else(|| self.definitions.rules.iter().find(|rule| rule.name().as_str() == name))
+                .and_then(|rule| rule.title().map(ToString::to_string)),
+            RecordedDefinition::Scenario(_) => self
+                .definitions
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.name().as_str() == name)
+                .and_then(|scenario| scenario.title().map(ToString::to_string)),
+            RecordedDefinition::Selector(_) => self
+                .definitions
+                .selectors
+                .iter()
+                .find(|selector| selector.name().as_str() == name)
+                .and_then(|selector| selector.title().map(ToString::to_string)),
+            RecordedDefinition::Preset(_) | RecordedDefinition::Layout(_) | RecordedDefinition::Environment(_) => None,
+        };
+        title.unwrap_or_else(|| name.to_owned())
+    }
+
     /// Applies one change of the live stream. A call, the answer to a subscription, a snapshot and the presence of
     /// the client are no change of the process, and change nothing here.
     pub fn apply(&mut self, message: &StreamMessage) {
@@ -286,8 +316,8 @@ impl Process {
         }
     }
 
-    /// The journal of the environment got `entry`. The start and the stop of a capture come that way. No view shows
-    /// the journal yet, so the state keeps no entry of it.
+    /// The journal of the environment got `entry`. The start and the stop of a capture come that way. The entries
+    /// themselves belong to the [journals](crate::journal::Journals).
     fn journaled(&mut self, environment: &EnvironmentName, entry: &JournalEntry) {
         let capturing = match entry.change {
             Change::CaptureStarted => true,
