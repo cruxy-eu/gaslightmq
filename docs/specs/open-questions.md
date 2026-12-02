@@ -49,6 +49,11 @@ The second part lists the decisions that were settled, with the reason and the s
   A real producer picks the partition from the key.
   A consumer that relies on that, such as a join over co-partitioned topics,
   needs keys that hash to the partition they appear in.
+  The record of a [data file](domains/world.md#data-files) goes where its key sends it, and a [virtual record](domains/world.md#virtual-records) does not.
+- **Who serves the schemas of recorded records?**
+  A World that is [seeded from a recording](domains/world.md#seeded-from-a-recording) keeps the records as they were, with the schema IDs of the real registry.
+  The built-in registry gives its own IDs, and does not know those.
+  A seed could read the schemas from the real registry and keep them, with their IDs, next to the world definition.
 
 ### Storage
 
@@ -57,9 +62,9 @@ The second part lists the decisions that were settled, with the reason and the s
   One file would attach to a bug report and travel to another machine.
   Nothing exports a recording yet, and no format for such a file is chosen.
 - **Where do a World's initial records live?**
-  A [seeded](domains/world.md#seeding) World can start with recorded records.
+  A [seeded](domains/world.md#seeded-from-a-recording) World starts with the records of its recording, and its topics name that recording.
   A world definition is in git, and recordings are not.
-  The records need a home that CI can reach.
+  The records need a home that CI can reach, and so do the records that clients produced before someone [saved a World](domains/world.md#saving-a-world).
 - **Does write-back keep the comments inside the definition it writes?**
   A [write](architecture/storage.md#writing-back) keeps every byte outside the definition that changed, and the UI asks before it loses a comment inside it.
   Keeping those comments too needs an edit of the text in place, which changes only the values that differ.

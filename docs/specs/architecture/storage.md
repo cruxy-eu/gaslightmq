@@ -639,7 +639,7 @@ unless someone saves it:
 - **Save as scenario** saves the current armed rules as a Chain scenario,
   with the most recently armed rule first, so conflicts resolve as they did live.
 - **Capture** saves the live set's changes over time as a Sequence scenario.
-- **Save world** saves the current World as a world definition.
+- **Save world** saves the current World as a world definition: [its structure, and not the records that clients produced](../domains/world.md#saving-a-world).
 
 Pad presses and ⌘K create live rules.
 They never write to the workspace by themselves,
