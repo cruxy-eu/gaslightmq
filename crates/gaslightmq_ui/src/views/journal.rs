@@ -8,7 +8,7 @@ use gaslightmq_control_api::journal::{
 };
 
 use crate::app::{Route, Ui};
-use crate::components::{Icon, InspectorPanel, Shape};
+use crate::components::{FacetBar, Icon, InspectorPanel, Shape};
 use crate::journal::{ChangeKind, EntrySubject, InChange, JournalFacet, JournalPage, Reading};
 use crate::process::Process;
 use crate::recordings::RecordingQuery;
@@ -282,15 +282,15 @@ fn Facets(environment: EnvironmentName) -> Element {
     let subject_most = subjects.iter().map(|(_, _, count)| *count).max().unwrap_or(0).max(1);
     let cause_most = causes.iter().map(|(_, count)| *count).max().unwrap_or(0).max(1);
     rsx! {
-        div { class: PANE_HEADER, "Filter" span { class: "font-normal text-subtle", "over the entries this tab holds" } }
+        div { class: PANE_HEADER, "Filter" span { class: "min-w-0 truncate font-normal text-subtle", title: "over the entries this tab holds", "over the entries this tab holds" } }
         div { class: "px-3.5 pb-4",
             div { class: FACET_TITLE, "Surface" }
             for (surface, count) in surfaces {
-                FacetValue {
+                FacetBar {
                     key: "{surface.name()}",
                     on: filter.surfaces().contains(&surface),
-                    count,
-                    most: surface_most,
+                    count: count as u64,
+                    most: surface_most as u64,
                     onpick: move |()| {
                         let mut filter = ui.journal_filter;
                         filter.write().toggle_surface(surface);
@@ -307,11 +307,11 @@ fn Facets(environment: EnvironmentName) -> Element {
             }
             div { class: FACET_TITLE, "Change" }
             for (kind, count) in kinds {
-                FacetValue {
+                FacetBar {
                     key: "{kind.label()}",
                     on: filter.kinds().contains(&kind),
-                    count,
-                    most: kind_most,
+                    count: count as u64,
+                    most: kind_most as u64,
                     onpick: move |()| {
                         let mut filter = ui.journal_filter;
                         filter.write().toggle_kind(kind);
@@ -323,11 +323,11 @@ fn Facets(environment: EnvironmentName) -> Element {
                 div { class: FACET_TITLE, "About" }
             }
             for (subject, label, count) in subjects {
-                FacetValue {
+                FacetBar {
                     key: "{subject.definition()}",
                     on: filter.subjects().contains(&subject),
-                    count,
-                    most: subject_most,
+                    count: count as u64,
+                    most: subject_most as u64,
                     onpick: {
                         let subject = subject.clone();
                         move |()| {
@@ -341,11 +341,11 @@ fn Facets(environment: EnvironmentName) -> Element {
             }
             div { class: FACET_TITLE, "Cause" }
             for (cause, count) in causes {
-                FacetValue {
+                FacetBar {
                     key: "{cause.name()}",
                     on: filter.causes().contains(&cause),
-                    count,
-                    most: cause_most,
+                    count: count as u64,
+                    most: cause_most as u64,
                     onpick: move |()| {
                         let mut filter = ui.journal_filter;
                         filter.write().toggle_cause(cause);
@@ -355,37 +355,6 @@ fn Facets(environment: EnvironmentName) -> Element {
                 }
             }
             p { class: "pt-1.5 {NOTE}", "An undo is a change like any other. The journal only grows, so it shows both." }
-        }
-    }
-}
-
-/// One value of a facet, as a bar with its count, which filters the journal when someone clicks it.
-#[component]
-fn FacetValue(on: bool, count: usize, most: usize, onpick: EventHandler, children: Element) -> Element {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a bar is as wide as a share, and needs no exact count"
-    )]
-    let width = (count as f64 / most as f64 * 100.0).max(2.0);
-    let row = match (on, count) {
-        (true, _) => {
-            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-strong hover:bg-hover"
-        }
-        (false, 0) => {
-            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body opacity-40 hover:bg-hover"
-        }
-        (false, _) => {
-            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body hover:bg-hover"
-        }
-    };
-    rsx! {
-        div { class: row, onclick: move |_| onpick.call(()),
-            span { class: if on { "absolute inset-y-0.75 left-0 rounded bg-accent/20" } else { "absolute inset-y-0.75 left-0 rounded bg-hover" }, style: "width:{width}%" }
-            span { class: if on { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-primary bg-primary text-on-primary" } else { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-edge-bold" },
-                if on { Icon { shape: Shape::Check, size: 10 } }
-            }
-            span { class: "relative flex min-w-0 flex-1 items-center gap-1.5", {children} }
-            span { class: "relative font-mono text-tiny text-subtle", "{count}" }
         }
     }
 }

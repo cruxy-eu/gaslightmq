@@ -1,6 +1,7 @@
 //! The small pieces that every view draws: icons, the pill of an API, the badge of a lie, the state of a rule.
 
 use dioxus::prelude::*;
+use gaslightmq_control_api::field::FieldValue;
 use gaslightmq_control_api::kernel::ApiKey;
 use gaslightmq_control_api::lie::{LieDefinition, LieKind};
 use gaslightmq_control_api::rule::RuleState;
@@ -9,6 +10,7 @@ use gaslightmq_control_api::surface::PadState;
 use gaslightmq_control_api::selector::Condition;
 
 use crate::app::Ui;
+use crate::clients::ClientColor;
 use crate::style::{CHIP, CHIP_FIELD, CHIP_OPERATOR, CHIP_REMOVE, CHIP_VALUE};
 
 /// The shapes of the icons, as the paths of a 16 by 16 box.
@@ -138,6 +140,71 @@ impl ApiTone {
             ApiTone::Transaction => "inline-block size-1.5 shrink-0 rounded-xs bg-api-transaction",
             ApiTone::Admin => "inline-block size-1.5 shrink-0 rounded-xs bg-api-admin",
         }
+    }
+}
+
+/// The dot of a client, in the colour that the client has wherever it shows.
+#[component]
+pub fn ClientDot(client: String) -> Element {
+    // One class per colour of the theme, whole, so Tailwind finds each.
+    const DOTS: [&str; ClientColor::COUNT] = [
+        "inline-block size-2 shrink-0 rounded-full bg-client-1",
+        "inline-block size-2 shrink-0 rounded-full bg-client-2",
+        "inline-block size-2 shrink-0 rounded-full bg-client-3",
+        "inline-block size-2 shrink-0 rounded-full bg-client-4",
+        "inline-block size-2 shrink-0 rounded-full bg-client-5",
+        "inline-block size-2 shrink-0 rounded-full bg-client-6",
+        "inline-block size-2 shrink-0 rounded-full bg-client-7",
+        "inline-block size-2 shrink-0 rounded-full bg-client-8",
+    ];
+    let class = DOTS.get(ClientColor::of(&client).place()).copied().unwrap_or(DOTS[0]);
+    rsx! {
+        i { class }
+    }
+}
+
+/// A value of a facet as a bar as wide as its share of `most`, with a box that is ticked while the filter holds it,
+/// and its count. Someone clicks it to add the value to the filter, or to take it away.
+#[component]
+pub fn FacetBar(on: bool, count: u64, most: u64, onpick: EventHandler, children: Element) -> Element {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a bar is as wide as a share, and needs no exact count"
+    )]
+    let width = (count as f64 / most.max(1) as f64 * 100.0).max(2.0);
+    let row = match (on, count) {
+        (true, _) => {
+            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-strong hover:bg-hover"
+        }
+        (false, 0) => {
+            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body opacity-40 hover:bg-hover"
+        }
+        (false, _) => {
+            "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body hover:bg-hover"
+        }
+    };
+    rsx! {
+        div { class: row, onclick: move |_| onpick.call(()),
+            span { class: if on { "absolute inset-y-0.75 left-0 rounded bg-accent/20" } else { "absolute inset-y-0.75 left-0 rounded bg-hover" }, style: "width:{width}%" }
+            span { class: if on { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-primary bg-primary text-on-primary" } else { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-edge-bold" },
+                if on { Icon { shape: Shape::Check, size: 10 } }
+            }
+            span { class: "relative flex min-w-0 flex-1 items-center gap-1.5", {children} }
+            span { class: "relative font-mono text-tiny text-subtle", "{count}" }
+        }
+    }
+}
+
+/// A value of a field as a facet shows it: an API with the dot of its tone, a client with its colour.
+#[component]
+pub fn FacetLabel(value: FieldValue) -> Element {
+    rsx! {
+        match &value {
+            FieldValue::Api(api) => rsx! { i { class: ApiTone::of(*api).dot() } },
+            FieldValue::ClientId(client) => rsx! { ClientDot { client: client.to_string() } },
+            _ => rsx! {},
+        }
+        span { class: "truncate", "{value}" }
     }
 }
 

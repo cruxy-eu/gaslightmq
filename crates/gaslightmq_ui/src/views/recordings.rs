@@ -10,7 +10,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::{Condition, Glob, Selector, SelectorName};
 
 use crate::app::{Route, Ui};
-use crate::components::{ApiPill, ApiTone, ConditionChip, Icon, InspectorPanel, Shape};
+use crate::components::{ApiPill, ClientDot, ConditionChip, FacetBar, FacetLabel, Icon, InspectorPanel, Shape};
 use crate::history::Subject;
 use crate::live::Live;
 use crate::recordings::{Answered, Opened, QueryMode, RecordingInProcess, RecordingQuery, RecordingState};
@@ -871,6 +871,9 @@ fn MatchedCall(call: Call, on: bool, inspected: Signal<Option<CallId>>) -> Eleme
         div { class: if on { CALL_ON } else { CALL }, onclick: move |_| inspected.set(if on { None } else { Some(id) }),
             span { class: "w-12 shrink-0 whitespace-nowrap font-mono text-tiny tabular-nums text-subtle", "{id}" }
             div { class: "flex w-31 min-w-0 shrink-0 items-center gap-1.5 text-body",
+                if let Some(client) = &client {
+                    ClientDot { client: client.to_string() }
+                }
                 span { class: "truncate",
                     if let Some(client) = client { "{client}" } else { span { class: "text-subtle", "anonymous" } }
                 }
@@ -1017,10 +1020,10 @@ fn Facet(facet: IndexFacet) -> Element {
     rsx! {
         div { class: FACET_TITLE, "{field}" span { class: "font-normal text-faint", "{count}" } }
         for (pattern, on) in patterns {
-            IndexBar {
+            FacetBar {
                 key: "{pattern.pattern}",
                 on,
-                calls: pattern.calls,
+                count: pattern.calls,
                 most,
                 onpick: {
                     let glob = pattern.pattern.clone();
@@ -1031,19 +1034,16 @@ fn Facet(facet: IndexFacet) -> Element {
             }
         }
         for (value, on) in values {
-            IndexBar {
+            FacetBar {
                 key: "{value.value}",
                 on,
-                calls: value.calls,
+                count: value.calls,
                 most,
                 onpick: {
                     let value = value.value.clone();
                     move |()| toggle_value(live_signal, query_signal, value.clone())
                 },
-                if let FieldValue::Api(api) = &value.value {
-                    i { class: ApiTone::of(*api).dot() }
-                }
-                span { class: "truncate", "{value.value}" }
+                FacetLabel { value: value.value.clone() }
             }
         }
         if hidden > 0 {
@@ -1079,25 +1079,4 @@ fn saved_selectors(live: Signal<Live>) -> Vec<Selector> {
     live.peek()
         .process()
         .map_or_default(|process| process.definitions().selectors.clone())
-}
-
-/// A value or a pattern of a facet, as a bar with its calls.
-#[component]
-fn IndexBar(on: bool, calls: u64, most: u64, onpick: EventHandler, children: Element) -> Element {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a bar is as wide as a share, and needs no exact count"
-    )]
-    let width = (calls as f64 / most as f64 * 100.0).max(2.0);
-    rsx! {
-        div { class: if on { "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-strong hover:bg-hover" } else { "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body hover:bg-hover" },
-            onclick: move |_| onpick.call(()),
-            span { class: if on { "absolute inset-y-0.75 left-0 rounded bg-accent/20" } else { "absolute inset-y-0.75 left-0 rounded bg-hover" }, style: "width:{width}%" }
-            span { class: if on { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-primary bg-primary text-on-primary" } else { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-edge-bold" },
-                if on { Icon { shape: Shape::Check, size: 10 } }
-            }
-            span { class: "relative flex min-w-0 flex-1 items-center gap-1.5", {children} }
-            span { class: "relative font-mono text-tiny text-subtle", "{calls}" }
-        }
-    }
 }

@@ -114,7 +114,7 @@ pub fn CaptureSheet() -> Element {
                                 class: "flex w-full cursor-pointer items-center gap-2 text-left text-small text-body hover:text-strong",
                                 onclick: move |_| rules_open.set(!open),
                                 span { class: if open { "rotate-90 text-subtle transition" } else { "text-subtle transition" },
-                                    Icon { shape: Shape::Chevron, size: 11 }
+                                    Icon { shape: Shape::Forward, size: 11 }
                                 }
                                 span { class: "min-w-0 flex-1", "{saving.summary()}" }
                                 span { class: "shrink-0 text-caption text-subtle", if open { "Hide rules" } else { "Show rules" } }

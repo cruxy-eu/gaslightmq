@@ -12,21 +12,25 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::Condition;
 
 use crate::app::{Route, Ui};
-use crate::components::{ApiPill, ApiTone, ConditionChip, Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone};
+use crate::components::{
+    ApiPill, ClientDot, ConditionChip, FacetBar, FacetLabel, Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone,
+};
 use crate::live::{Link, Live};
 use crate::process::{rule_label, rule_status};
 use crate::recordings::RecordingQuery;
 use crate::style::{
-    BUTTON, BUTTON_PRIMARY, CRUMB, EMPTY, FILTER_VALUE, FILTER_VALUE_ON, HEADER, ICON_BUTTON, KEY, LINK, NOTE,
-    PANE_HEADER, PANE_HEADER_INSET, TIME_CELL, TIME_HEADING,
+    BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CRUMB, EMPTY, FACET_TITLE, FILTER_VALUE, FILTER_VALUE_ON, HEADER,
+    ICON_BUTTON, KEY, LINK, NOTE, PANE_HEADER, PANE_HEADER_INSET, TIME_CELL, TIME_HEADING,
 };
 use crate::text::{length, since_start, value, values};
+use crate::traffic::Traffic;
 
 /// A row of the traffic.
-const ROW: &str = "flex h-8 cursor-pointer items-center gap-2 border-b border-edge/50 px-3 text-small hover:bg-hover";
+const ROW: &str =
+    "flex h-8 cursor-pointer items-center gap-2.5 border-b border-edge/50 px-3.5 text-small hover:bg-hover";
 
 /// The row of the call someone looks at.
-const ROW_SELECTED: &str = "flex h-8 cursor-pointer items-center gap-2 border-b border-edge/50 bg-accent/12 px-3 text-small ring-1 ring-accent/40 ring-inset";
+const ROW_SELECTED: &str = "flex h-8 cursor-pointer items-center gap-2.5 border-b border-edge/50 bg-accent/12 px-3.5 text-small ring-1 ring-accent/40 ring-inset";
 
 /// The live traffic of the environment shown.
 #[component]
@@ -40,10 +44,14 @@ pub fn Record() -> Element {
         return not_running(&ui, &live);
     };
     let environment = running.environment.clone();
+    let recording = running.recording.clone();
     let traffic = live.traffic();
     let paused = traffic.is_paused();
     let calls = traffic.received();
-    let sessions = running.sessions.len();
+    let sessions = match running.sessions.len() {
+        1 => "1 connection".to_owned(),
+        count => format!("{count} connections"),
+    };
     let refusal = live.following().refusal().map(ToOwned::to_owned);
     let waiting_calls = traffic.waiting();
     let selected = live.inspected().map(Call::id);
@@ -59,12 +67,15 @@ pub fn Record() -> Element {
         div { class: HEADER,
             div { class: CRUMB, span { class: "text-muted", Icon { shape: Shape::Record, size: 15 } } "Live traffic" }
             span { class: "text-subtle", "·" }
-            span { class: "text-small text-muted", "{calls} calls followed · {sessions} sessions" }
+            span { class: "truncate text-small text-muted",
+                "{calls} calls followed · {sessions} · "
+                if recording.is_some() { "recording" } else { "not recording" }
+            }
             if let Some(reason) = refusal {
                 span { class: "max-w-2/5 truncate text-small text-danger", title: "{reason}", "Not following: {reason}" }
             }
             span { class: "flex-1" }
-            button { class: BUTTON, onclick: pause,
+            button { class: BUTTON_GHOST, onclick: pause,
                 if paused {
                     Icon { shape: Shape::Play }
                     "Go on"
@@ -76,18 +87,19 @@ pub fn Record() -> Element {
                     "Pause"
                 }
             }
+            RecordButton { environment: environment.clone(), recording }
         }
-        FilterBar {}
+        FilterBar { shown: rows.len() }
         div { class: "flex min-h-0 flex-1",
-            div { class: "min-h-0 w-52.5 shrink-0 overflow-auto border-r border-edge", SessionTree { environment: environment.clone() } }
+            div { class: "min-h-0 w-58 shrink-0 overflow-auto border-r border-edge", SessionTree { environment: environment.clone() } }
             div { class: "relative min-h-0 min-w-0 flex-1 overflow-auto",
-                div { class: "sticky top-0 z-2 flex h-8 items-center gap-2 border-b border-edge bg-panel px-3 text-caption text-subtle",
+                div { class: "sticky top-0 z-2 flex h-8 items-center gap-2.5 border-b border-edge bg-panel px-3.5 text-caption text-subtle",
                     span { class: TIME_HEADING, "Time" }
-                    span { class: "w-33 shrink-0", "Client · connection" }
+                    span { class: "w-36 shrink-0", "Client · connection" }
                     span { class: "w-9 shrink-0", title: "Endpoint", "To" }
                     span { class: "w-29.5 shrink-0", "API" }
                     span { class: "min-w-25 flex-1", "Topics · details" }
-                    span { class: "w-14 shrink-0 text-right", "Latency" }
+                    span { class: "w-22 shrink-0 text-right", "Latency" }
                     span { class: "w-37.5 shrink-0", "Outcome" }
                 }
                 if rows.is_empty() {
@@ -106,10 +118,64 @@ pub fn Record() -> Element {
             if live.inspected().is_some() {
                 InspectorPanel { width: "w-105", Inspector {} }
             } else {
-                InspectorPanel { width: "w-67.5",
+                InspectorPanel { width: "w-73",
                     RecordingNote { environment: environment.clone() }
-                    ApiCounts { environment }
+                    TrafficIndex {}
                 }
+            }
+        }
+    }
+}
+
+/// Starts a recording of the environment, or stops the one it writes. A `wide` one fills its column, as the sidebar
+/// shows it.
+#[component]
+pub fn RecordButton(
+    environment: EnvironmentName,
+    recording: Option<RecordingId>,
+    #[props(default)] wide: bool,
+) -> Element {
+    let ui = use_context::<Ui>();
+    let toggle = {
+        let recording = recording.clone();
+        move |_| {
+            let ui_then = ui.clone();
+            if recording.is_some() {
+                ui.send_then(
+                    StopRecording {
+                        environment: environment.clone(),
+                    },
+                    move |_: RecordingEnd| ui_then.notify("Stopped the recording".to_owned(), false),
+                );
+            } else {
+                ui.send_then(
+                    StartRecording {
+                        environment: environment.clone(),
+                        mode: None,
+                    },
+                    move |recording: RecordingId| ui_then.notify(format!("Started {recording}"), false),
+                );
+            }
+        }
+    };
+    let class = if wide {
+        "flex h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg border border-edge-strong bg-raised px-2.5 text-compact font-medium text-body hover:bg-raised-hover"
+    } else {
+        BUTTON
+    };
+    rsx! {
+        button { class, onclick: toggle,
+            if recording.is_some() {
+                i { class: "size-2 shrink-0 animate-pulse rounded-full bg-danger ring-3 ring-danger/20" }
+                if wide {
+                    "Recording"
+                    span { class: "ml-auto text-caption font-normal text-subtle", "Stop" }
+                } else {
+                    "Stop recording"
+                }
+            } else {
+                i { class: "size-2 shrink-0 rounded-full bg-subtle" }
+                if wide { "Start recording" } else { "Record" }
             }
         }
     }
@@ -156,10 +222,12 @@ fn not_running(ui: &Ui, live: &Live) -> Element {
     }
 }
 
-/// The conditions of the filter, each with a button that takes it away.
+/// The conditions of the filter, each with a button that takes it away, how many calls the traffic shows, and what
+/// someone can do with the calls of the filter.
 #[component]
-fn FilterBar() -> Element {
+fn FilterBar(shown: usize) -> Element {
     let ui = use_context::<Ui>();
+    let mut quick_inject = ui.quick_inject;
     let live = ui.live.read();
     let conditions: Vec<Condition> = live.filter().conditions().iter().cloned().collect();
     rsx! {
@@ -181,6 +249,12 @@ fn FilterBar() -> Element {
                     },
                     condition,
                 }
+            }
+            span { class: "flex-1" }
+            span { class: "mr-1.5 whitespace-nowrap font-mono text-tiny text-subtle", "{shown} shown" }
+            button { class: BUTTON_PRIMARY, title: "Inject a lie with ⌘K", onclick: move |_| quick_inject.set(true),
+                Icon { shape: Shape::Zap }
+                "Inject…"
             }
         }
     }
@@ -231,7 +305,10 @@ fn CallRow(call: Call, selected: bool) -> Element {
     rsx! {
         div { class: if selected { ROW_SELECTED } else { ROW }, onclick: inspect,
             span { class: TIME_CELL, "{time}" }
-            div { class: "flex w-33 min-w-0 shrink-0 items-center gap-1.75 text-body",
+            div { class: "flex w-36 min-w-0 shrink-0 items-center gap-1.75 text-body",
+                if let Some(client) = &client {
+                    ClientDot { client: client.to_string() }
+                }
                 span { class: "truncate",
                     if let Some(client) = client {
                         Value { value: client.clone(), "{client}" }
@@ -267,7 +344,7 @@ fn CallRow(call: Call, selected: bool) -> Element {
                     Value { value: transaction.clone(), "{transaction}" }
                 }
             }
-            div { class: "w-14 shrink-0 text-right font-mono text-tiny text-muted",
+            div { class: "w-22 shrink-0 text-right font-mono text-tiny text-muted",
                 if let Some(latency) = latency { "{latency}" } else { span { class: "text-subtle", "no answer" } }
             }
             Outcome { call: call.clone() }
@@ -416,15 +493,16 @@ fn SessionTree(environment: EnvironmentName) -> Element {
             (value, label, rows)
         })
         .collect();
-    let endpoints: Vec<(String, String)> = running
+    // Each endpoint with its address, and whether it listens there yet.
+    let endpoints: Vec<(String, String, bool)> = running
         .backend
         .endpoints
         .iter()
         .map(|(endpoint, address)| {
-            let address = address
+            let text = address
                 .as_ref()
                 .map_or_else(|| "waits for its port".to_owned(), ToString::to_string);
-            (endpoint.to_string(), address)
+            (endpoint.to_string(), text, address.is_some())
         })
         .collect();
     let kind = match running.backend.kind {
@@ -432,7 +510,7 @@ fn SessionTree(environment: EnvironmentName) -> Element {
         BackendKind::Simulated => "a simulated broker",
     };
     rsx! {
-        div { class: PANE_HEADER, "Sessions" span { class: "ml-auto font-normal text-subtle", "{running.sessions.len()}" } }
+        div { class: PANE_HEADER, "Connections" span { class: "ml-auto font-normal text-subtle", "{running.sessions.len()}" } }
         if groups.is_empty() {
             div { class: "px-3.5 py-2.5 {NOTE}", "No client is connected to {environment}." }
         }
@@ -440,10 +518,13 @@ fn SessionTree(environment: EnvironmentName) -> Element {
             div { key: "{label}", class: "pb-1",
                 div { class: "mt-1 flex h-7.5 items-center gap-2 pr-3 pl-3.5 font-medium text-strong",
                     if let Some(value) = value {
-                        Value { value, "{label}" }
+                        ClientDot { client: label.clone() }
+                        span { class: "min-w-0 truncate", Value { value, "{label}" } }
                     } else {
+                        i { class: "inline-block size-2 shrink-0 rounded-full border border-edge-bold" }
                         span { class: "text-subtle", "{label}" }
                     }
+                    span { class: "ml-auto font-mono text-tiny font-normal text-subtle", "{rows.iter().map(|row| row.calls).sum::<usize>()}" }
                 }
                 for row in rows {
                     Session { key: "{row.connection}", row }
@@ -455,8 +536,9 @@ fn SessionTree(environment: EnvironmentName) -> Element {
             span { class: "ml-auto font-normal text-subtle", "{kind}" }
         }
         // An address that does not fit beside its endpoint goes on the line under it, whole.
-        for (endpoint, address) in endpoints {
-            div { key: "{endpoint}", class: "flex min-h-6.25 flex-wrap items-baseline gap-x-1.5 px-3.5 py-0.75 font-mono text-tiny text-muted",
+        for (endpoint, address, listens) in endpoints {
+            div { key: "{endpoint}", class: "flex min-h-6.5 flex-wrap items-center gap-x-2 px-3.5 py-0.75 font-mono text-tiny text-muted",
+                i { class: if listens { "size-1.5 shrink-0 rounded-full bg-armed" } else { "size-1.5 shrink-0 rounded-full bg-subtle" } }
                 span { class: "whitespace-nowrap", "{endpoint}" }
                 span { class: "ml-auto min-w-0 break-all text-subtle", "{address}" }
             }
@@ -478,13 +560,13 @@ struct SessionRow {
 fn Session(row: SessionRow) -> Element {
     let connection = FieldValue::from(row.connection);
     rsx! {
-        div { class: "flex h-6.25 items-center gap-1.5 pr-3 pl-7.5 text-small text-muted hover:bg-hover",
+        div { class: "flex h-6.5 items-center gap-1.5 pr-3 pl-7.5 text-small text-muted hover:bg-hover",
             span { class: "min-w-8.5 shrink-0 whitespace-nowrap font-mono text-tiny", Value { value: connection, "{row.connection}" } }
             span { class: "min-w-0 flex-1 truncate font-mono text-tiny text-subtle", title: "{row.endpoint}", "→ {row.endpoint}" }
             span { class: "font-mono text-tiny text-subtle", "{row.calls}" }
         }
         if let Some(software) = row.software {
-            div { class: "-mt-0.5 truncate pr-3.5 pb-1 pl-7.5 font-mono text-micro text-subtle", "{software}" }
+            div { class: "-mt-0.5 truncate pr-3.5 pb-1 pl-7.5 font-mono text-micro text-subtle", title: "{software}", "{software}" }
         }
     }
 }
@@ -553,63 +635,88 @@ fn RecordingNote(environment: EnvironmentName) -> Element {
     }
 }
 
-/// The calls of each API since the environment started, which filter the traffic when someone clicks one.
+/// The index of the calls the traffic shows: each field as a facet, with its values and how many calls have each.
+/// A click on a value adds it to the filter, or takes it away.
 #[component]
-fn ApiCounts(environment: EnvironmentName) -> Element {
+fn TrafficIndex() -> Element {
     let ui = use_context::<Ui>();
+    let mut all = use_signal(Vec::<Field>::new);
+    let shown = ui.configuration().index_values_shown.get();
     let live = ui.live.read();
-    let stats = live.process().and_then(|process| process.stats(&environment));
-    let Some(stats) = stats else {
-        return rsx! {
-            div { class: PANE_HEADER_INSET, "Calls per API" }
-            div { class: "px-3.5 py-2.5 {NOTE}", "The first statistics come in a moment." }
-        };
-    };
-    let mut apis: Vec<(ApiKey, u64)> = stats.apis.iter().map(|(api, calls)| (*api, *calls)).collect();
-    apis.sort_by_key(|(_, calls)| std::cmp::Reverse(*calls));
-    let most = apis.first().map_or(1, |(_, calls)| (*calls).max(1));
-    let total = stats.calls;
-    let missed = stats.missed_events;
+    // While no filter narrows the calls down, the APIs count every call since the start, from the statistics.
+    let stats = live
+        .shown_running()
+        .zip(live.process())
+        .and_then(|(running, process)| process.stats(&running.environment));
+    let since_start = stats.filter(|_| live.filter().is_empty());
+    let index = live.traffic().index(since_start);
+    let calls = live.traffic().calls().len();
+    let total = stats.map(|stats| stats.calls);
+    let missed = stats.map_or(0, |stats| stats.missed_events);
+    let apis_since_start = since_start.is_some();
+    let facets: Vec<(IndexFacet, Vec<bool>, usize)> = index
+        .into_iter()
+        .map(|facet| {
+            let hidden = if all.read().contains(&facet.field) {
+                0
+            } else {
+                facet.values.len().saturating_sub(shown)
+            };
+            let on = facet
+                .values
+                .iter()
+                .map(|value| live.filter().holds(&value.value))
+                .collect();
+            (facet, on, hidden)
+        })
+        .collect();
     rsx! {
-        div { class: PANE_HEADER_INSET, "Calls per API" span { class: "ml-auto font-normal text-subtle", "{total} since the start" } }
+        div { class: PANE_HEADER_INSET, "Index" span { class: "font-normal text-subtle", "of the {calls} calls shown" }
+            if let Some(total) = total {
+                span { class: "ml-auto font-normal text-subtle", "{total} since the start" }
+            }
+        }
+        if apis_since_start {
+            p { class: "border-b border-edge px-3.5 py-2 {NOTE}", "The APIs count every call since the start, until a filter narrows the calls down." }
+        }
         if missed > 0 {
-            div { class: "px-3.5 py-2.5 {NOTE}", "{missed} events went uncounted: every number is the least it can be." }
+            p { class: "border-b border-edge px-3.5 py-2 {NOTE}", "{missed} events went uncounted: every number since the start is the least it can be." }
         }
-        div { class: "px-3.5 py-2",
-            for (api, calls) in apis {
-                ApiCount { key: "{api}", api, calls, most }
-            }
+        if facets.is_empty() {
+            p { class: "px-3.5 py-2.5 {NOTE}", "The index fills as calls arrive." }
         }
-    }
-}
-
-/// One API with its calls, as a bar.
-#[component]
-fn ApiCount(api: ApiKey, calls: u64, most: u64) -> Element {
-    let ui = use_context::<Ui>();
-    let value = FieldValue::from(api);
-    let on = ui.live.read().filter().holds(&value);
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a bar is as wide as a share, and needs no exact count"
-    )]
-    let width = (calls as f64 / most as f64 * 100.0).max(2.0);
-    let dot = ApiTone::of(api).dot();
-    let toggle = move |_| {
-        let mut live = ui.live;
-        live.write().toggle(value.clone());
-        ui.changed();
-    };
-    rsx! {
-        div { class: if on { "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-strong hover:bg-hover" } else { "relative -mx-1.5 flex h-6 cursor-pointer items-center gap-2 rounded px-1.5 text-small text-body hover:bg-hover" },
-            onclick: toggle,
-            span { class: if on { "absolute inset-y-0.75 left-0 rounded bg-accent/20" } else { "absolute inset-y-0.75 left-0 rounded bg-hover" }, style: "width:{width}%" }
-            span { class: if on { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-primary bg-primary text-on-primary" } else { "relative grid size-3 shrink-0 place-items-center rounded-sm border border-edge-bold" },
-                if on { Icon { shape: Shape::Check, size: 10 } }
+        for (facet, on, hidden) in facets {
+            div { key: "{facet.field}", class: "border-b border-edge px-3.5 pb-2",
+                div { class: FACET_TITLE, "{Traffic::facet_title(facet.field)}" span { class: "font-normal text-faint", "{facet.values.len()}" } }
+                for (value, on) in facet.values.iter().take(facet.values.len() - hidden).cloned().zip(on) {
+                    FacetBar {
+                        key: "{value.value}",
+                        on,
+                        count: value.calls,
+                        most: facet.values.first().map_or(1, |first| first.calls),
+                        onpick: {
+                            let ui = ui.clone();
+                            let picked = value.value.clone();
+                            move |()| {
+                                let mut live = ui.live;
+                                live.write().toggle(picked.clone());
+                                ui.changed();
+                            }
+                        },
+                        FacetLabel { value: value.value }
+                    }
+                }
+                if hidden > 0 {
+                    div {
+                        class: "cursor-pointer py-0.75 text-caption text-subtle hover:text-strong",
+                        onclick: {
+                            let field = facet.field;
+                            move |_| all.write().push(field)
+                        },
+                        "Show {hidden} more"
+                    }
+                }
             }
-            i { class: "relative {dot}" }
-            span { class: "relative truncate", "{api}" }
-            span { class: "relative ml-auto font-mono text-tiny text-subtle", "{calls}" }
         }
     }
 }

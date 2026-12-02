@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 use gaslightmq_control_api::environment::EnvironmentName;
+use gaslightmq_control_api::kernel::ClientId;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Action, Preset, PresetName, RuleState};
 use gaslightmq_control_api::selector::SelectorName;
@@ -13,7 +14,7 @@ use gaslightmq_control_client::SendError;
 
 use crate::app::Ui;
 use crate::browser;
-use crate::components::LieBadge;
+use crate::components::{ClientDot, LieBadge};
 use crate::components::{Icon, Shape, Tone};
 use crate::history::Step;
 use crate::process::rule_status;
@@ -716,6 +717,10 @@ fn PadCell(row: Row, column: Column, tone: Tone, on: bool) -> Element {
 #[component]
 fn LayerButton(layer: Layer, number: usize, armed: usize, on: bool) -> Element {
     let ui = use_context::<Ui>();
+    // A layer of one client shows the colour of the client.
+    let client = ClientId::new(layer.to_string())
+        .ok()
+        .filter(|client| Layer::client(client.clone()) == layer);
     let switch = {
         let layer = layer.clone();
         move |_| {
@@ -729,7 +734,12 @@ fn LayerButton(layer: Layer, number: usize, armed: usize, on: bool) -> Element {
         button { class: if on { "flex h-9 min-w-17 cursor-pointer flex-col items-center justify-center overflow-hidden whitespace-nowrap rounded-lg border border-accent/70 bg-accent/12 px-2 text-tiny leading-tight text-strong" } else { "flex h-9 min-w-17 cursor-pointer flex-col items-center justify-center overflow-hidden whitespace-nowrap rounded-lg border border-edge-strong bg-raised px-2 text-tiny leading-tight text-muted hover:text-strong" },
             title: "Layer {number}",
             onclick: switch,
-            span { "{layer}" }
+            span { class: "flex items-center gap-1.5",
+                if let Some(client) = client {
+                    ClientDot { client: client.to_string() }
+                }
+                "{layer}"
+            }
             span { class: "font-mono text-micro text-subtle", if armed > 0 { "{armed} armed" } else { "·" } }
         }
     }
