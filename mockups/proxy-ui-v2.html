@@ -401,6 +401,60 @@ body.fake .emu{display:none}
 .prow.h{position:sticky;top:0;z-index:2;background:var(--panel);color:var(--t4);font-size:11.5px;border-bottom:1px solid var(--border)}
 .wlog{font:11px var(--mono);color:var(--t3);display:flex;gap:8px;padding:4px 0;line-height:1.4}
 .wlog .t4{flex:none}
+
+/* ── v2: journal, recordings, capture ── */
+.jgrid{flex:1;min-height:0;display:grid;grid-template-columns:216px minmax(0,1fr) 360px}
+.jrow{display:grid;grid-template-columns:40px 86px 116px minmax(0,1fr) 62px 34px;align-items:center;gap:10px;height:32px;padding:0 14px 0 20px;border-bottom:1px solid rgba(255,255,255,.03);font-size:12px;cursor:pointer;position:relative}
+.jrow:hover{background:var(--hover)}
+.jrow.thead{position:sticky;top:0;z-index:2;background:var(--panel);color:var(--t4);font-size:11.5px;cursor:default;border-bottom:1px solid var(--border)}
+.jrow.thead:hover{background:var(--panel)}
+.jrow.selected{background:rgba(113,112,255,.12)!important;box-shadow:inset 2px 0 0 var(--accent)}
+.jrow.new{animation:flash 1.4s ease-out}
+.jrow.g::before{content:"";position:absolute;left:9px;top:0;bottom:0;width:2px;background:rgba(113,112,255,.45)}
+.jrow.g.gs::before{top:10px;border-radius:2px 2px 0 0}
+.jrow.g.ge::before{bottom:10px;border-radius:0 0 2px 2px}
+.jrow.g:not(.ge){border-bottom-color:transparent}
+.jtx{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;color:var(--t3)}
+.jtx b{color:var(--t1);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.jtx .mono{font-size:11px}
+.rev{font:11px var(--mono);color:var(--t4);text-align:right}
+.surf{display:inline-flex;align-items:center;gap:5px;height:19px;padding:0 6px;border-radius:4px;border:1px solid var(--border2);background:rgba(255,255,255,.02);font:500 10.5px var(--mono);color:var(--t2);white-space:nowrap;flex:none}
+.surf .i{color:var(--t4)}
+.surf.eng{border-style:dashed;color:var(--t3);background:transparent}
+.cause{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font:500 10.5px var(--mono);color:var(--yellow);background:rgba(242,201,76,.1);white-space:nowrap;flex:none}
+.jnote{padding:16px 20px;font-size:11.5px;color:var(--t4);text-align:center;line-height:1.6}
+.jmini{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:start;padding:5px 6px;margin:0 -6px;border-radius:6px;font-size:12px;cursor:pointer}
+.jmini:hover{background:var(--hover)}
+.jmini.on{background:var(--sel)}
+.jmini > .mono{font-size:11px;padding-top:1px}
+.insp h2.jh{font-size:15px;font-weight:500;display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--t3)}
+.insp h2.jh b{color:var(--t1);font-weight:600}
+.lnk{color:#b4b3ff;cursor:pointer}
+.lnk:hover{text-decoration:underline}
+.rcgrid{flex:1;min-height:0;display:grid;grid-template-columns:252px minmax(0,1fr) 280px}
+.recrow{display:flex;flex-direction:column;gap:4px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.035);cursor:pointer}
+.recrow:hover{background:var(--hover)}
+.recrow.on{background:var(--sel)}
+.recrow .rid{font:10.5px var(--mono);color:var(--t4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:16px}
+.rdot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--t4)}
+.rdot.on{background:var(--red);box-shadow:0 0 0 3px rgba(235,87,87,.2);animation:pulse 1.6s infinite}
+.rch{padding:16px 20px 4px}
+.tv.w{grid-template-columns:84px minmax(0,1fr);gap:7px 12px;margin-top:14px;align-items:baseline}
+.qbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:44px;padding:8px 20px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-top:14px;background:rgba(255,255,255,.012)}
+.qbar .hint{color:var(--t4);font-size:12px}
+.qrow{display:grid;grid-template-columns:48px 124px 150px minmax(0,1fr) 128px;gap:10px;align-items:center;height:32px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.03);font-size:12px;cursor:pointer}
+.qrow:hover{background:var(--hover)}
+.qrow.selected{background:rgba(113,112,255,.12)!important;box-shadow:inset 2px 0 0 var(--accent)}
+.qrow.thead{position:sticky;top:0;z-index:2;background:var(--panel);color:var(--t4);font-size:11.5px;cursor:default;border-bottom:1px solid var(--border)}
+.qrow.thead:hover{background:var(--panel)}
+.req{font:10.5px/1.65 var(--mono);color:var(--t3);background:#08090a;border:1px solid var(--border);border-radius:7px;padding:7px 10px;margin:12px 20px 0;white-space:pre-wrap;word-break:break-word}
+.req .k{color:#b4b3ff} .req .s{color:#8fd6a8}
+.capstep{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);margin-top:6px;font-size:12px}
+.fin{height:30px;border:1px solid var(--border2);border-radius:7px;background:var(--bg2);padding:0 10px;color:var(--t1);width:100%;font-size:12.5px}
+.fin.mono{font-size:12px}
+.fin:focus{border-color:rgba(113,112,255,.6)}
+.err{color:var(--red);font-size:12px}
+.mtabs{overflow-x:auto;flex:0 1 auto;min-width:0}
 </style>
 </head>
 <body>
@@ -590,7 +644,7 @@ function statusIcon(s,size=14){
   return `<svg ${o}><circle cx="7" cy="7" r="5.5" stroke="#4ea7fc" stroke-width="1.5"/><path d="M7 4.3V7l1.8 1.2" stroke="#4ea7fc" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 }
 const STATUS_L={armed:'Armed',disarmed:'Disarmed',draft:'Draft'};
-const arm=(r,on=r.status!=='armed')=>{r.status=on?'armed':'disarmed';if(on)r.armedAt=++ARM};
+function arm(r,on=r.status!=='armed'){const was=r.status==='armed';r.status=on?'armed':'disarmed';if(on)r.armedAt=++ARM;if(was!==on)jlog(on?'rule-armed':'rule-disarmed',{rule:rname(r)})}
 /* combination classes: modifiers stack, refusals and terminal lies conflict */
 const KIND={error:'refusal',delay:'modifier',throttle:'modifier',blackhole:'terminal',disconnect:'terminal'};
 const apisOf=r=>(r.match.find(f=>f.f==='api')||{vals:API_NAMES}).vals;
@@ -614,18 +668,19 @@ const SCENARIOS=[
 let activeSc=0, selSc=0, capturing=false, capN=0;
 /* ── environment, and the World of the fake broker ── */
 let ENV='proxy';
-const setEnv=e=>{ENV=e;document.body.classList.toggle('fake',e==='fake')};
+const setEnv=e=>{ENV=e;document.body.classList.toggle('fake',e==='fake');syncEnvState()};
 const WORLD={name:'orders-sim',clock:(14*3600+2*60+11)*1000,speed:1,failover:false,log:[],
  topics:[['orders.eu',6],['orders.us',6],['payments.settled',3],['inventory.changes',3],['audit.log',1]].map(([n,k],ti)=>({n,parts:Array.from({length:k},(_,i)=>({i,leader:1+(i+ti)%3,epoch:3+(i*7+ti*3)%5,isr:[1,2,3],start:0,hw:18000+(i*7919+ti*104729)%9000}))})),
  groups:[{n:'analytics-etl',proto:'consumer',epoch:14,coord:2,members:2},{n:'payments',proto:'classic',epoch:7,coord:3,members:3}],
  gens:[{topic:'orders.eu',existing:100000000,rate:50,tpl:'templates/order.json',on:true},{topic:'inventory.changes',existing:0,rate:5,tpl:'templates/sku.json',on:true}],
 };
 for(const g of WORLD.gens){const tp=WORLD.topics.find(x=>x.n===g.topic);if(g.existing)tp.parts.forEach(p=>p.hw=g.existing/tp.parts.length+p.hw%1000)}
-const wlog=t=>{WORLD.log.unshift({t:WORLD.clock,txt:t});if(WORLD.log.length>40)WORLD.log.pop()};
+const wlog=t=>{WORLD.log.unshift({t:WORLD.clock,txt:t});if(WORLD.log.length>40)WORLD.log.pop();
+  if(/· consequence/.test(t)){const l=JOURNAL.fake.at(-1);if(l&&l.incident)l.incident.consequences.push(t.replace(' · consequence',''))}else jlog('incident-applied',{incident:{incident:t,consequences:[]}},{rev:null,env:'fake'})};
 const liveBrokers=()=>BROKERS.filter(b=>b.state==='live').map(b=>b.id);
 function moveLeader(tp,p,why=''){const c=p.isr.filter(id=>id!==p.leader&&liveBrokers().includes(id));if(!c.length){p.leader=null;wlog(`${tp.n}/${p.i} has no leader`);return}p.leader=c[0];p.epoch++;wlog(`leader moves · ${tp.n}/${p.i} → broker ${p.leader}, epoch ${p.epoch}${why}`)}
 /* a broker's state is an incident; on the fake broker its consequences change the World */
-function setBroker(id,st,failover){const b=BROKERS[id-1];if(b.state===st)return;b.state=st;if(ENV!=='fake')return;
+function setBroker(id,st,failover){const b=BROKERS[id-1];if(b.state===st)return;b.state=st;if(ENV!=='fake'){jlog('incident-emulated',{incident:{incident:`broker ${id} ${st}`,consequences:[]}},{rev:null});return}
   wlog(`broker ${id} ${{live:'comes back',unresponsive:'goes unresponsive',down:'goes down'}[st]}${st==='down'?(failover?' · with failover':' · no failover'):''}`);
   if(st!=='down')return;
   for(const tp of WORLD.topics)for(const p of tp.parts)if(p.leader===id){if(failover)moveLeader(tp,p,' · consequence');else p.leader=null}
@@ -689,7 +744,7 @@ const elapsed=()=>{const s=Math.floor((Date.now()-recStart)/1000);return `${Stri
 /* ════════════════════════ sidebar ════════════════════════ */
 function sidebar(active){
   const nAct=RULES.filter(r=>r.status==='armed').length;
-  const nav=[['record','rec','Live traffic',fmtN(REQS.length)],['rules','zap','Rules',nAct],['pads','grid','Pads',''],['clients','users','Clients',CLIENTS.length],['scenarios','play','Scenarios',SCENARIOS.length],...(ENV==='fake'?[['world','globe','World',WORLD.topics.length]]:[]),['brokers','server','Brokers',BROKERS.length]];
+  const nav=[['record','rec','Live traffic',fmtN(REQS.length)],['recordings','disk','Recordings',RECS.length],['rules','zap','Rules',nAct],['pads','grid','Pads',''],['clients','users','Clients',CLIENTS.length],['scenarios','play','Scenarios',SCENARIOS.length],['journal','book','Journal',JOURNAL[ENV].length],...(ENV==='fake'?[['world','globe','World',WORLD.topics.length]]:[]),['brokers','server','Brokers',BROKERS.length]];
   return `<aside class="side">
    <div class="ws"><div class="logo"></div><b>gaslightmq</b><span class="t4">${ic('chev',12)}</span><span class="sp"></span>
      <button class="ib" data-go="palette" title="Quick inject ⌘K">${ic('search')}</button><button class="ib" data-go="palette" title="New rule">${ic('edit')}</button></div>
@@ -711,7 +766,7 @@ function bindSidebar(app){
   app.querySelector('.side').addEventListener('click',e=>{
     const env=e.target.closest('[data-env]'); if(env){const no='<span style="width:14px"></span>';menu(env,[{sec:'Environment'},{label:'Proxy · kafka-1:9092',d:'Upstream',env:'proxy',icon:ENV==='proxy'?ic('check'):no},{label:'Fake broker · orders-sim',d:'Simulated',env:'fake',icon:ENV==='fake'?ic('check'):no}],it=>{if(it.env===ENV)return;setEnv(it.env);toast(ENV==='fake'?'Switched to the fake broker. Same rules and scenarios, plus the World view. Incidents are real here, not emulated.':'Switched to the proxy. The World view is gone, and incidents are emulated.');show(ENV==='proxy'&&VIEWS[cur].k==='world'?0:cur)});return}
     const g=e.target.closest('[data-go]'); if(g){show(VIEWS.findIndex(v=>v.k===g.dataset.go));return}
-    if(e.target.closest('[data-rec]')){recording=!recording;if(recording)recStart=Date.now();show(cur)}
+    if(e.target.closest('[data-rec]')){toggleRecording();show(cur)}
   });
 }
 
@@ -736,7 +791,7 @@ function renderRecord(stage,mode){
   let lastSeen=REQS.at(-1).seq;
   const selector=()=>selFields.filter(f=>f.on&&f.f).reduce((a,f)=>{const v=f.gen?f.alt:f.v;const ex=a.find(x=>x.f===f.f);ex?ex.vals.includes(v)||ex.vals.push(v):a.push({f:f.f,vals:[v]});return a},[]);
 
-  function paintCount(){$('#rcount',app).textContent=`${fmtN(REQS.length)} calls · ${CLIENTS.reduce((a,c)=>a+c.conns.length,0)} connections · ${recording?'recording '+elapsed():'disarmed'}`}
+  function paintCount(){$('#rcount',app).textContent=`${fmtN(REQS.length)} calls · ${CLIENTS.reduce((a,c)=>a+c.conns.length,0)} connections · ${recording?'recording '+elapsed():'not recording'}`}
   function paintFbar(){
     const el=$('#fbar',app);
     if(sel){
@@ -787,21 +842,10 @@ function renderRecord(stage,mode){
       BROKERS.map(b=>`<div class="cn ${on('broker','b'+b.id)}" data-ff="broker" data-fv="b${b.id}" style="padding-left:14px;grid-template-columns:28px 1fr auto"><span class="mono">b${b.id}</span><span class="mono t4">${b.up}</span><span class="sdot" style="background:${b.state==='live'?'var(--green)':b.state==='down'?'var(--red)':'var(--orange)'}"></span></div>`).join('');
   }
   function paintIndex(){
-    const FACETS=[['topic','Topics'],['api','APIs'],['group','Consumer groups'],['txn','Transactional IDs'],['client','Client IDs'],['broker','Brokers'],['outcome','Outcome']];
-    const html=FACETS.map(([f,l])=>{
-      const pool=REQS.filter(r=>matchAll(r,filters,f)), cnt={};
-      for(const r of pool)for(const v of new Set(FIELD[f](r)))cnt[v]=(cnt[v]||0)+1;
-      let vals=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
-      if(!vals.length)return '';
-      const mx=vals[0][1], cur=(filters.find(x=>x.f===f)||{vals:[]}).vals;
-      let pats=[];
-      if(f==='topic'){const pre={};for(const [v] of vals){const p=v.split('.')[0];(pre[p]=pre[p]||[]).push(v)}
-        pats=Object.entries(pre).filter(([,v])=>v.length>1).map(([p])=>{const pat=p+'.*';return [pat,pool.filter(r=>FIELD.topic(r).some(x=>glob(pat,x))).length]})}
-      const row=(v,c,pat)=>`<div class="fv ${cur.includes(v)?'on':''} ${pat?'pat':''}" data-ff="${f}" data-fv="${esc(v)}"><span class="bar" style="width:${Math.max(2,c/Math.max(mx,...pats.map(p=>p[1]))*100)}%"></span><span class="ck">${cur.includes(v)?ic('check',10):''}</span>${f==='api'?`<span class="sdot" style="width:6px;height:6px;border-radius:2px;background:${apiCat(v)}"></span>`:f==='client'?`<span class="sdot" style="background:${CL[v].color}"></span>`:f==='outcome'&&v!=='ok'?`<span class="sdot" style="background:${FAULT[v].c}"></span>`:''}<span class="nm">${esc(f==='outcome'&&v!=='ok'?FAULT[v].l.toLowerCase():v)}</span><span class="c">${fmtN(c)}</span></div>`;
-      return `<div class="facet"><h4>${l}<span class="t4">${vals.length}</span></h4>${pats.map(([p,c])=>row(p,c,true)).join('')}${vals.slice(0,f==='api'?8:6).map(([v,c])=>row(v,c)).join('')}${vals.length>(f==='api'?8:6)?`<div class="t4" style="font-size:11.5px;padding:3px 0">Show ${vals.length-(f==='api'?8:6)} more</div>`:''}</div>`;
-    }).join('');
-    const nT=new Set(REQS.flatMap(FIELD.topic)).size,nA=new Set(REQS.map(r=>r.api)).size;
-    $('#right',app).innerHTML=`<div class="ph">Index<span class="t4">auto-built while recording</span></div><div class="ixnote">Indexed <span class="t2">${nT} topics</span>, <span class="t2">${nA} APIs</span>, 2 groups and 1 transactional id from ${fmtN(REQS.length)} calls. Counts respect the other active filters.</div>${html}`;
+    const rec=runningRec(), pool=rec?recCalls(rec):[];
+    $('#right',app).innerHTML=`<div class="ph">Index<span class="t4">of the recording that runs</span></div>`+(rec
+      ?`<div class="ixnote">Built from <span class="lnk mono" data-openrec="${rec.id}">${rec.id}</span>: ${fmtN(pool.length)} calls so far. Counts respect the other active filters. <span class="lnk" data-openrec="${rec.id}">Query it in Recordings →</span></div>${indexFacetsHtml(pool,filters)}`
+      :`<div class="ixnote">No recording runs in <span class="mono">${ENVN[ENV]}</span>. The stream still shows calls as they come, but an index belongs to a recording. <span class="lnk" data-rec>Start recording</span> · or open a finished one in <span class="lnk" data-gorec>Recordings</span>.</div>`);
   }
   function paintSheet(){
     const s=selector(), m=REQS.filter(r=>s.length&&matchAll(r,s));
@@ -827,8 +871,10 @@ function renderRecord(stage,mode){
   paintCount();repaint();
 
   app.addEventListener('click',e=>{
+    const orc=e.target.closest('[data-openrec]'); if(orc){openRecording(orc.dataset.openrec);return}
+    if(e.target.closest('[data-gorec]')){show(VIEWS.findIndex(v=>v.k==='recordings'));return}
     const rm=e.target.closest('[data-rm]'); if(rm){filters=filters.filter(f=>f.f!==rm.dataset.rm);repaint();return}
-    if(e.target.closest('.main [data-rec]')){recording=!recording;if(recording)recStart=Date.now();show(cur);return}
+    if(e.target.closest('.main [data-rec]')){toggleRecording();show(cur);return}
     if(e.target.closest('[data-close]')){show(VIEWS.findIndex(v=>v.k==='record'));return}
     const gen=e.target.closest('[data-gen]'); if(gen){const f=selFields[+gen.dataset.gen];f.gen=!f.gen;f.on=true;repaint();return}
     const fi=e.target.closest('[data-fi]'); if(fi){const f=selFields[+fi.dataset.fi];if(f.f){f.on=!f.on;repaint()}return}
@@ -840,7 +886,7 @@ function renderRecord(stage,mode){
     if(row){selReq=REQS.find(r=>r.seq===+row.dataset.seq);selFields=fieldsOf(selReq);sel?repaint():show(VIEWS.findIndex(v=>v.k==='selector'));return}
     if(e.target.closest('#saveSel')||e.target.closest('#ssave')){
       const m=sel?selector():JSON.parse(JSON.stringify(filters)); const n=m.map(f=>f.vals.join('/')).join(' · ');
-      SELECTORS.push({n,m}); toast(`Saved selector <b>${esc(n)}</b>`); app.querySelector('.side').outerHTML=sidebar('record'); bindSidebar(app); return}
+      SELECTORS.push({n,m}); jlog('definition-created',{definition:{selector:slug(n)}},{all:true}); toast(`Saved selector <b>${esc(n)}</b>`); app.querySelector('.side').outerHTML=sidebar('record'); bindSidebar(app); return}
     const inj=e.target.closest('#inject')||e.target.closest('#sinj')||e.target.closest('#spad');
     if(inj){
       const m=sel?selector():JSON.parse(JSON.stringify(filters));
@@ -848,15 +894,12 @@ function renderRecord(stage,mode){
       menu(inj,[{sec:'Lie about matching calls'},...['error','delay','blackhole','disconnect','throttle'].map(k=>({label:FAULT[k].l,k,icon:`<span class="sdot" style="background:${FAULT[k].c}"></span>`,d:{error:'NOT_LEADER',delay:'500 ms',blackhole:'never answer',disconnect:'close socket',throttle:'2 s'}[k]}))],it=>{
         const cl=m.find(f=>f.f==='client'&&f.vals.length===1);
         const r={id:++RID,title:`${FAULT[it.k].l} on ${m.filter(f=>f.f!=='client').map(f=>f.vals.join('/')).join(' · ')||'selected calls'}`,desc:'Live rule from recorded traffic.',scope:cl?cl.vals[0]:'all',match:m.filter(f=>f!==cl),fault:it.k,stage:defStage(it.k),code:'NOT_LEADER_OR_FOLLOWER',ms:500,jitter:0,thr:2000,prob:100,status:'armed',live:true,armedAt:++ARM,pad:null,dur:'Until disarmed'};
-        RULES.push(r); selRule=r.id; toast(`Armed live rule <b>${esc(r.title)}</b> for ${scopeName(r.scope)} <span class="t4">— open Rules (3)</span>`)});
+        r.status='disarmed';RULES.push(r); userArm(r,true,'ui',true); selRule=r.id; toast(`Armed live rule <b>${esc(r.title)}</b> for ${scopeName(r.scope)} <span class="t4">— open Rules (3)</span>`)});
       return}
     if(e.target.closest('#addf')){menu(e.target.closest('#addf'),Object.keys(FL).filter(k=>!['ver','sw','acks'].includes(k)).map(k=>({label:FL[k],icon:ic(FIC[k]),k})),it=>{toast(`Pick a ${FL[it.k].toLowerCase()} from the index on the right`)})}
   });
 
   timers.push(setInterval(()=>{
-    if(!recording)return;
-    const n=1+int(3);for(let i=0;i<n;i++)REQS.push(genReq());
-    if(REQS.length>6000)REQS.splice(0,REQS.length-6000);
     paintCount(); const nav=$('.nav[data-go="record"] .cnt',app); if(nav)nav.textContent=fmtN(REQS.length);
     if(!sel){paintStream();tickN++;if(tickN%5===0){const idle=id=>!$(id,app).matches(':hover');if(idle('#right'))paintIndex();if(idle('#tree'))paintTree();if(idle('#fbar'))paintFbar()}}
   },450));
@@ -982,20 +1025,20 @@ function renderRules(stage){
   paintList();paintInsp();
   app.addEventListener('click',e=>{
     const go=e.target.closest('[data-go2]'); if(go){show(VIEWS.findIndex(v=>v.k===go.dataset.go2));return}
-    const tg=e.target.closest('[data-tog]'); if(tg){arm(ruleById(+tg.dataset.tog));paintList();paintInsp();return}
+    const tg=e.target.closest('[data-tog]'); if(tg){userArm(ruleById(+tg.dataset.tog),undefined,'ui');paintList();paintInsp();return}
     const row=e.target.closest('.rrow'); if(row){selRule=+row.dataset.id;paintList();paintInsp();return}
     const r=ruleById(selRule);
-    const fb=e.target.closest('[data-fault]'); if(fb){r.fault=fb.dataset.fault;r.stage=defStage(r.fault);r.code=r.code||'NOT_LEADER_OR_FOLLOWER';r.ms=r.ms||500;r.thr=r.thr||2000;paintList();paintInsp();return}
-    const sb=e.target.closest('[data-stage]'); if(sb){r.stage=sb.dataset.stage;paintInsp();return}
-    const cb=e.target.closest('[data-cnt]'); if(cb){r.cnt=cb.dataset.cnt;paintInsp();return}
-    const pb=e.target.closest('[data-per]'); if(pb){r.per=!!pb.dataset.per;paintInsp();return}
-    const db=e.target.closest('[data-dur]'); if(db){r.dur=db.dataset.dur;paintInsp();return}
-    if(e.target.closest('#keep')){r.live=false;r.file='rules/kept.yaml';toast(`Kept <b>${esc(r.title)}</b> as a workspace rule`);paintList();paintInsp();return}
-    if(e.target.closest('#fire')){setBroker(2,'unresponsive');toast(`Fired <b>${esc(r.title)}</b> · incident in force <span class="emu">emulated</span>`);return}
-    if(e.target.closest('#saveSc')){const a=RULES.filter(x=>x.status==='armed').sort((x,y)=>(y.armedAt||0)-(x.armedAt||0));SCENARIOS.push({n:'Saved '+fmtT(clock).slice(0,5),mode:'chain',seed:1337,rules:a.map(x=>x.id),desc:'Saved from the armed rules, most recently armed first.'});toast(`Saved ${a.length} armed rules as a Chain scenario, most recently armed first`);return}
-    if(e.target.closest('#codeBtn')){menu(e.target.closest('#codeBtn'),[{sec:'Retriable'},...CODES.filter(c=>c[3]).map(c=>({label:`<span class="mono">${c[0]}</span>`,d:c[1],c:c[0]})),{sec:'Fatal'},...CODES.filter(c=>!c[3]).map(c=>({label:`<span class="mono">${c[0]}</span>`,d:c[1],c:c[0]}))],it=>{r.code=it.c;paintList();paintInsp()});return}
-    if(e.target.closest('#stBtn')){menu(e.target.closest('#stBtn'),Object.keys(STATUS_L).map(s=>({label:STATUS_L[s],icon:statusIcon(s),s})),it=>{it.s==='armed'?arm(r,true):r.status=it.s;paintList();paintInsp()});return}
-    if(e.target.closest('#scBtn')){menu(e.target.closest('#scBtn'),PSCOPES.map(s=>({label:s.l,icon:scopeDot(s.id),s:s.id})),it=>{r.scope=it.s;paintList();paintInsp()});return}
+    const fb=e.target.closest('[data-fault]'); if(fb){edited(r);r.fault=fb.dataset.fault;r.stage=defStage(r.fault);r.code=r.code||'NOT_LEADER_OR_FOLLOWER';r.ms=r.ms||500;r.thr=r.thr||2000;paintList();paintInsp();return}
+    const sb=e.target.closest('[data-stage]'); if(sb){edited(r);r.stage=sb.dataset.stage;paintInsp();return}
+    const cb=e.target.closest('[data-cnt]'); if(cb){edited(r);r.cnt=cb.dataset.cnt;paintInsp();return}
+    const pb=e.target.closest('[data-per]'); if(pb){edited(r);r.per=!!pb.dataset.per;paintInsp();return}
+    const db=e.target.closest('[data-dur]'); if(db){edited(r);r.dur=db.dataset.dur;paintInsp();return}
+    if(e.target.closest('#keep')){keepRule(r);toast(`Kept <b>${esc(r.title)}</b> as a workspace rule`);paintList();paintInsp();return}
+    if(e.target.closest('#fire')){jlog('rule-fired-by-hand',{rule:rname(r)},{rev:null});setBroker(2,'unresponsive');toast(`Fired <b>${esc(r.title)}</b> · incident in force <span class="emu">emulated</span>`);return}
+    if(e.target.closest('#saveSc')){const a=RULES.filter(x=>x.status==='armed').sort((x,y)=>(y.armedAt||0)-(x.armedAt||0));jlog('definition-created',{definition:{scenario:'saved-'+fmtT(clock).slice(0,5).replace(':','')}},{all:true});SCENARIOS.push({name:'saved-'+fmtT(clock).slice(0,5).replace(':',''),n:'Saved '+fmtT(clock).slice(0,5),mode:'chain',seed:1337,rules:a.map(x=>x.id),desc:'Saved from the armed rules, most recently armed first.'});toast(`Saved ${a.length} armed rules as a Chain scenario, most recently armed first`);return}
+    if(e.target.closest('#codeBtn')){menu(e.target.closest('#codeBtn'),[{sec:'Retriable'},...CODES.filter(c=>c[3]).map(c=>({label:`<span class="mono">${c[0]}</span>`,d:c[1],c:c[0]})),{sec:'Fatal'},...CODES.filter(c=>!c[3]).map(c=>({label:`<span class="mono">${c[0]}</span>`,d:c[1],c:c[0]}))],it=>{r.code=it.c;edited(r);paintList();paintInsp()});return}
+    if(e.target.closest('#stBtn')){menu(e.target.closest('#stBtn'),Object.keys(STATUS_L).map(s=>({label:STATUS_L[s],icon:statusIcon(s),s})),it=>{it.s==='draft'?r.status='draft':userArm(r,it.s==='armed','ui');paintList();paintInsp()});return}
+    if(e.target.closest('#scBtn')){menu(e.target.closest('#scBtn'),PSCOPES.map(s=>({label:s.l,icon:scopeDot(s.id),s:s.id})),it=>{r.scope=it.s;edited(r);paintList();paintInsp()});return}
     if(e.target.closest('#newRule')){const n={id:++RID,title:'Untitled rule',desc:'',scope:'all',match:[{f:'api',vals:['Produce']}],fault:'delay',stage:'after',ms:500,jitter:0,prob:100,status:'draft',pad:null,dur:'Until disarmed'};RULES.push(n);selRule=n.id;paintList();paintInsp();$('#ttl',app).focus()}
   });
   app.addEventListener('input',e=>{if(e.target.id==='ttl'){ruleById(selRule).title=e.target.textContent;const b=$(`.rrow[data-id="${selRule}"] b`,app);if(b)b.textContent=e.target.textContent}});
@@ -1003,7 +1046,7 @@ function renderRules(stage){
     const s=e.target.closest('.slider'); if(!s)return;
     const r=ruleById(selRule),k=s.dataset.k,min=+s.dataset.min,max=+s.dataset.max,st=+s.dataset.step;
     const set=ev=>{const b=s.getBoundingClientRect();let v=min+Math.max(0,Math.min(1,(ev.clientX-b.left)/b.width))*(max-min);v=Math.round(v/st)*st;r[k]=v;const p=(v-min)/(max-min)*100;s.querySelector('.fi').style.width=p+'%';s.querySelector('.th').style.left=p+'%';$(`[data-out="${k}"]`,app).textContent=FMT[k](v)};
-    set(e);s.setPointerCapture(e.pointerId);s.onpointermove=set;s.onpointerup=()=>{s.onpointermove=null;paintList()};
+    set(e);s.setPointerCapture(e.pointerId);s.onpointermove=set;s.onpointerup=()=>{s.onpointermove=null;edited(r);paintList()};
   });
   return app;
 }
@@ -1060,7 +1103,9 @@ function renderPads(stage){
     $('#pcap',app).innerHTML=capturing?`<span class="sdot" style="background:var(--red)"></span>Stop capture · ${capN} changes`:`<span class="sdot" style="background:var(--t4)"></span>Capture`;
     app.querySelector('.hw .mini').innerHTML=miniCells(pScope);
   }
-  const toggle=(r,c,force)=>{const ru=ensurePadRule(pScope,r,c);arm(ru,force??(ru.status!=='armed'));if(capturing)capN++;pFocus=[r,c];paint()};
+  const toggle=(r,c,force,hold)=>{const made=!padRule(pScope,r,c),ru=ensurePadRule(pScope,r,c),on=force??(ru.status!=='armed');
+    if(hold){if(made||(ru.status==='armed')!==on)change('pad',()=>{if(made)jlog('live-rule-made',{rule:rname(ru)});arm(ru,on)})}else userArm(ru,on,'pad',made);
+    pFocus=[r,c];paint()};
   paint();
   app.addEventListener('click',e=>{
     const m=e.target.closest('[data-m]'); if(m){pMode=m.dataset.m;$$('#pmode button',app).forEach(b=>b.classList.toggle('on',b===m));return}
@@ -1068,20 +1113,22 @@ function renderPads(stage){
     const rh=e.target.closest('[data-row]'); if(rh){pFocus=[+rh.dataset.row,pFocus[1]];paint();return}
     const sc=e.target.closest('[data-scope]'); if(sc){pScope=sc.dataset.scope;paint();return}
     const mu=e.target.closest('[data-mute]'); if(mu){const k=pScope+':'+mu.dataset.mute;pMuted.has(k)?pMuted.delete(k):pMuted.add(k);paint();return}
-    if(e.target.closest('#pcap')){capturing=!capturing;if(!capturing){SCENARIOS.push({n:'Captured '+fmtT(clock).slice(0,5),mode:'sequence',seed:1337,rules:[],step:0,desc:'Captured from the live set. One step per change, ending on the time between changes.',steps:Array.from({length:Math.max(1,capN)},(_,i)=>({n:'Change '+(i+1),arm:liveSet().slice(0,2).map(x=>x.title),until:'after '+(3+i*4)+' s'}))});toast(`Captured ${capN} changes as a Sequence scenario <span class="t4">— open Scenarios (6)</span>`);capN=0}paint();return}
-    if(e.target.closest('#pclear')){RULES.filter(r=>r.scope===pScope&&r.pad).forEach(r=>arm(r,false));paint();toast(`Disarmed every pad on layer ${scopeName(pScope)}`)}
+    if(e.target.closest('#pcap')){capToggle();paint();return}
+    if(e.target.closest('#pclear')){RULES.filter(r=>r.scope===pScope&&r.pad).forEach(r=>change('ui',()=>arm(r,false)));paint();toast(`Disarmed every pad on layer ${scopeName(pScope)}`)}
   });
   app.addEventListener('pointerdown',e=>{
     const pad=e.target.closest('.pad');
-    if(pad&&pMode==='hold'){const r=+pad.dataset.r,c=+pad.dataset.c;toggle(r,c,true);const up=()=>{toggle(r,c,false);removeEventListener('pointerup',up)};addEventListener('pointerup',up);return}
+    if(pad&&pMode==='hold'){const r=+pad.dataset.r,c=+pad.dataset.c;toggle(r,c,true,true);const up=()=>{toggle(r,c,false,true);removeEventListener('pointerup',up)};addEventListener('pointerup',up);return}
     const kn=e.target.closest('.knob:not(.na)'); if(!kn)return;
-    const K=KNOBS[+kn.dataset.knob], [r,c]=pFocus, p=padParams(pScope,r,c); let y0=e.clientY, acc=0;
+    const K=KNOBS[+kn.dataset.knob], [r,c]=pFocus, p=padParams(pScope,r,c); let y0=e.clientY, acc=0; const before=p[K.k];
     e.preventDefault();
     const mv=ev=>{acc+=(y0-ev.clientY);y0=ev.clientY;const steps=Math.trunc(acc/4);if(!steps)return;acc-=steps*4;
       if(K.en){const list=CODES.filter(x=>x[3]===(c===0?1:0));let i=Math.max(0,list.findIndex(x=>x[0]===p.code));i=Math.max(0,Math.min(list.length-1,i+Math.sign(steps)));p.code=list[i][0]}
       else{const mult=K.k==='ms'||K.k==='thr'?(p[K.k]>=1000?4:1):1;p[K.k]=Math.max(K.min,Math.min(K.max,(p[K.k]||0)+steps*K.step*mult))}
       paint()};
-    const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};
+    const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);
+      const ru=padRule(pScope,r,c), txt=v=>K.en?v:K.k==='prob'?v+'%':K.k==='ms'||K.k==='jitter'||K.k==='thr'?(v%1000===0?v/1000+'s':v+'ms'):K.fmt(v);
+      if(ru&&ru.live&&p[K.k]!==before)change('pad',()=>jlog('parameter-changed',{rule:rname(ru),parameter:{prob:'chance',ms:'delay',jitter:'jitter',code:'error',thr:'throttle',every:'every',durI:'lifetime',firings:'lifetime'}[K.k],old:String(txt(before||0)),new:String(txt(p[K.k]))}))};
     addEventListener('pointermove',mv);addEventListener('pointerup',up);
   });
   app.addEventListener('wheel',e=>{const kn=e.target.closest('.knob:not(.na)');if(!kn)return;e.preventDefault();const K=KNOBS[+kn.dataset.knob],p=padParams(pScope,...pFocus);if(K.en)return;p[K.k]=Math.max(K.min,Math.min(K.max,(p[K.k]||0)-Math.sign(e.deltaY)*K.step));paint()},{passive:false});
@@ -1129,7 +1176,7 @@ function renderClients(stage){
   app.addEventListener('drop',e=>{const col=e.target.closest('.bcol[data-scope]');if(!col||drag==null)return;e.preventDefault();const r=ruleById(drag),s=col.dataset.scope;
     if(r.scope!==s){if(r.pad&&padRule(s,...r.pad))r.pad=null;r.scope=s;toast(`<b>${esc(r.title)}</b> now applies to ${scopeName(s)}`)}drag=null;paint()});
   app.addEventListener('click',e=>{
-    const tg=e.target.closest('[data-tog]'); if(tg){arm(ruleById(+tg.dataset.tog));paint();return}
+    const tg=e.target.closest('[data-tog]'); if(tg){userArm(ruleById(+tg.dataset.tog),undefined,'ui');paint();return}
     const bs=e.target.closest('[data-bs]'); if(bs){const [id,st]=bs.dataset.bs.split(':');setBroker(+id,st,WORLD.failover);paint();toast(`Incident · broker ${id} ${{live:'comes back',unresponsive:'goes unresponsive',down:'goes down'}[st]} <span class="emu">emulated</span>`);return}
     const c=e.target.closest('.card'); if(c){selRule=+c.dataset.rid;show(VIEWS.findIndex(v=>v.k==='rules'))}
   });
@@ -1214,7 +1261,7 @@ function renderPalette(stage){
       return sh+`<div class="pal-it ${i===hi?'on':''}" data-i="${i}">${it.icon}<span>${it.l}</span><span class="d">${esc(it.d||'')}${it.cmd?` — <span class="mono">${esc(it.cmd)}</span>`:''}</span><span class="r">${it.kind?`<span class="kind">${it.kind}</span>`:''}${it.k.map(k=>`<span class="kbd">${k}</span>`).join('')}</span></div>`}).join('');
   }
   function run(it,shift){
-    if(it.a==='create'){const r=toRule(parseCmd(inp.value),shift?'draft':'armed');if(!shift)r.armedAt=++ARM;RULES.push(r);selRule=r.id;toast(`${shift?'Saved draft':'Armed live rule'} <b>${esc(r.title)}</b>`);show(VIEWS.findIndex(v=>v.k==='rules'))}
+    if(it.a==='create'){const r=toRule(parseCmd(inp.value),shift?'draft':'disarmed');RULES.push(r);if(!shift)userArm(r,true,'quick-inject',true);selRule=r.id;toast(`${shift?'Saved draft':'Armed live rule'} <b>${esc(r.title)}</b>`);show(VIEWS.findIndex(v=>v.k==='rules'))}
     else if(it.a==='comp'){const p=inp.value.replace(/\S*$/,'');inp.value=p+it.v+' ';hi=0;paint();inp.focus()}
     else if(it.a==='tpl'){inp.value=it.cmd;hi=0;paint();inp.focus()}
     else if(it.a==='open')toast(`Opens the ${it.kind} <b>${esc(it.l)}</b>. Names are unique per kind, so the list shows the kind.`);
@@ -1271,13 +1318,13 @@ function renderScenarios(stage){
   paint();
   app.addEventListener('click',e=>{
     const row=e.target.closest('[data-sc]'); if(row){selSc=+row.dataset.sc;paint();return}
-    const tg=e.target.closest('[data-tog]'); if(tg){arm(ruleById(+tg.dataset.tog));if(capturing)capN++;paint();return}
-    const kp=e.target.closest('[data-keep]'); if(kp){const r=ruleById(+kp.dataset.keep);r.live=false;r.file='rules/kept.yaml';toast(`Kept <b>${esc(r.title)}</b> as a workspace rule`);paint();return}
+    const tg=e.target.closest('[data-tog]'); if(tg){userArm(ruleById(+tg.dataset.tog),undefined,'ui');paint();return}
+    const kp=e.target.closest('[data-keep]'); if(kp){const r=ruleById(+kp.dataset.keep);keepRule(r);toast(`Kept <b>${esc(r.title)}</b> as a workspace rule`);paint();return}
     const sc=SCENARIOS[selSc];
-    if(e.target.closest('#actB')&&!(sc.needs&&ENV==='proxy')){SCENARIOS[activeSc].rules.forEach(x=>typeof x==='number'&&arm(ruleById(x),false));activeSc=selSc;sc.rules.forEach(x=>typeof x==='number'&&arm(ruleById(x),true));if(sc.steps)sc.step=0;toast(`Activated <b>${esc(sc.n)}</b> · ${MODE[sc.mode].l}`);show(cur);return}
-    if(e.target.closest('#stepB')){if(sc.step<sc.steps.length-1){sc.step++;toast(`Step ${sc.step+1} · <b>${esc(sc.steps[sc.step].n)}</b> <span class="t4">— the rules of the previous step disarmed</span>`)}paint();return}
-    if(e.target.closest('#cap')){capturing=!capturing;if(!capturing){SCENARIOS.push({n:'Captured '+fmtT(clock).slice(0,5),mode:'sequence',seed:1337,rules:[],step:0,desc:'Captured from the live set. One step per change, ending on the time between changes.',steps:Array.from({length:Math.max(1,capN)},(_,i)=>({n:'Change '+(i+1),arm:liveSet().slice(0,2).map(x=>x.title),until:'after '+(3+i*4)+' s'}))});toast(`Captured ${capN} changes as a Sequence scenario`);capN=0}paint();return}
-    if(e.target.closest('#saveLive')){const ls=liveSet();SCENARIOS.push({n:'Live set '+fmtT(clock).slice(0,5),mode:'chain',seed:1337,rules:ls.map(x=>x.id),desc:'Saved from the live set, most recently armed first.'});ls.forEach(x=>{x.live=false;x.file='rules/kept.yaml'});toast(`Saved ${ls.length} rules as a Chain scenario, most recently armed first`);paint()}
+    if(e.target.closest('#actB')&&!(sc.needs&&ENV==='proxy')){const old=SCENARIOS[activeSc];change('ui',()=>{old.rules.forEach(x=>typeof x==='number'&&arm(ruleById(x),false));jlog('scenario-deactivated',{scenario:scName(old)})});activeSc=selSc;change('ui',()=>{jlog('scenario-activated',{scenario:scName(sc),...(sc.steps?{step:slug(sc.steps[0].n)}:{})});sc.rules.forEach(x=>typeof x==='number'&&arm(ruleById(x),true))});if(sc.steps)sc.step=0;toast(`Activated <b>${esc(sc.n)}</b> · ${MODE[sc.mode].l}`);show(cur);return}
+    if(e.target.closest('#stepB')){if(sc.step<sc.steps.length-1){sc.step++;jlog('step-advanced',{scenario:scName(sc),step:slug(sc.steps[sc.step].n)});toast(`Step ${sc.step+1} · <b>${esc(sc.steps[sc.step].n)}</b> <span class="t4">— the rules of the previous step disarmed</span>`)}paint();return}
+    if(e.target.closest('#cap')){capToggle();paint();return}
+    if(e.target.closest('#saveLive')){const ls=liveSet(),nm='live-set-'+fmtT(clock).slice(0,5).replace(':','');ls.filter(x=>x.live).forEach(keepRule);jlog('definition-created',{definition:{scenario:nm}},{all:true});SCENARIOS.push({name:nm,n:'Live set '+fmtT(clock).slice(0,5),mode:'chain',seed:1337,rules:ls.map(x=>x.id),desc:'Saved from the live set, most recently armed first.'});toast(`Saved ${ls.length} rules as a Chain scenario, most recently armed first`);paint()}
   });
 }
 
@@ -1343,6 +1390,501 @@ function renderWorld(stage){
   timers.push(setInterval(()=>{if(WORLD.speed)tick(500*WORLD.speed)},500));
 }
 
+/* ════════════════════════ journal, capture, recordings, undo ════════════════════════ */
+Object.assign(I,{
+ disk:'<ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>',
+ book:'<path d="M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2z"/><path d="M3 11.5a2 2 0 0 1 2-2h7.5M6 5.5h4"/>',
+ term:'<rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="m4.5 6.5 2 1.5-2 1.5M8 10h3"/>',
+ doc:'<path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3M6 8h4M6 10.5h4"/>',
+ undo:'<path d="M5.5 4 2.5 7l3 3"/><path d="M2.5 7h7a3.5 3.5 0 0 1 0 7H7"/>',
+});
+const T=(h,m,s,ms=0)=>((h*60+m)*60+s)*1000+ms;
+const slug=s=>String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const clone=x=>JSON.parse(JSON.stringify(x));
+const rname=r=>r.name||(r.name=slug(r.title));
+const ruleByName=n=>RULES.find(r=>rname(r)===n);
+const scName=s=>s.name||slug(s.n);
+const ENVN={proxy:'staging-proxy',fake:'orders-sim'}, ENVMODE={proxy:'metadata-only',fake:'full'}, BACKEND={proxy:'upstream',fake:'simulated'};
+const ENVSTART={proxy:T(13,30,0,0),fake:T(13,31,7,402)};
+const otherEnv=e=>e==='proxy'?'fake':'proxy';
+const jsonHtml=o=>esc(JSON.stringify(o,null,1).replace(/\n\s*/g,' ')).replace(/&quot;((?:[^&]|&(?!quot;))*?)&quot;(:?)/g,(m,s,c)=>c?`<span class="k">"${s}"</span>:`:`<span class="s">"${s}"</span>`);
+
+/* ── the journal: one per environment, one revision counter for the process ── */
+const RECENT_JOURNAL=1000;                       /* recent_journal of the engine's configuration */
+const JOURNAL={proxy:[],fake:[]}, JID={proxy:0,fake:0};
+let REV=36, batch=null, jEnv=null, jPaint=null, seeding=false;
+/* one request is one change: every entry it makes has one revision */
+function change(from,fn){const prev=batch;batch={rev:++REV,from:typeof from==='string'?{surface:from}:from};try{return fn()}finally{batch=prev}}
+function jlog(chg,keys={},o={}){
+  const envs=o.all?['proxy','fake']:[o.env||jEnv||ENV];
+  const rev=o.rev===null?null:batch?batch.rev:++REV;
+  const from=o.from||(batch?batch.from:{surface:'ui'});
+  for(const e of envs){JOURNAL[e].push({id:++JID[e],at:clock,...(rev!=null?{rev}:{}),from,change:chg,...clone(keys)});if(JOURNAL[e].length>RECENT_JOURNAL)JOURNAL[e].shift()}
+  if(CAPS[ENV])capN=captureGroups(CAPS[ENV]).length;
+  if(jPaint&&!seeding)jPaint();
+}
+const SURF={pad:['grid','A press or a turn at the pad grid.'],'quick-inject':['cmd','A ⌘K sentence.'],ui:['edit','Any other view of the UI.'],cli:['term','gmq, the command line.'],test:['check','A test library.'],api:['link','Any other client of the control plane.'],step:['play','A step of the active scenario. The engine names this surface itself.'],lifetime:['out','A lifetime that ended, or a firing that spent it. The engine names this surface itself.'],file:['doc','A file of the workspace that someone edited, taken in by a reload. The engine names this surface itself.']};
+const ENGINE_SURF=['step','lifetime','file'];
+const surfHtml=f=>`<span class="surf ${ENGINE_SURF.includes(f.surface)?'eng':''}" title="${esc(SURF[f.surface][1])}">${ic(SURF[f.surface][0],11)}${f.surface}</span>`;
+const causeHtml=f=>f.cause?`<span class="cause">${ic('undo',10)}${f.cause}</span>`:'';
+const JGROUPS=[['Arm and disarm',['rule-armed','rule-disarmed']],['Parameters',['parameter-changed']],['Fired by hand',['rule-fired-by-hand']],['Live rules',['live-rule-made','live-rule-changed','live-rule-kept','live-rule-deleted']],['Definitions',['definition-created','definition-changed','definition-deleted']],['Scenario',['scenario-activated','scenario-deactivated','step-advanced']],['Incidents',['incident-applied','incident-emulated']],['Capture',['capture-started','capture-stopped']],['Recording',['recording-stopped']]];
+const jGroup=c=>(JGROUPS.find(g=>g[1].includes(c))||['Other'])[0];
+const defKind=d=>Object.keys(d)[0];
+function jSubject(e){if(e.rule)return 'rule:'+e.rule;if(e.scenario)return 'scenario:'+e.scenario;if(e.definition){const k=defKind(e.definition);return k+':'+e.definition[k]}if(e.incident)return 'incident:'+e.incident.incident;return null}
+const rTitle=n=>{const r=ruleByName(n);return r&&r.title?esc(r.title):`<span class="mono">${esc(n)}</span>`};
+const sTitle=n=>{const s=SCENARIOS.find(x=>scName(x)===n);return s?esc(s.n):`<span class="mono">${esc(n)}</span>`};
+const selTitle=n=>{const s=SELECTORS.find(x=>slug(x.n)===n);return s?esc(s.n):`<span class="mono">${esc(n)}</span>`};
+const subjTitle=s=>{const i=s.indexOf(':'),k=s.slice(0,i),n=s.slice(i+1);return k==='rule'?rTitle(n):k==='scenario'?sTitle(n):k==='selector'?selTitle(n):k==='incident'?esc(n):`<span class="mono">${esc(n)}</span>`};
+const dTitle=d=>{const k=defKind(d);return `<span class="kind">${k}</span><b>${subjTitle(k+':'+d[k])}</b>`};
+function jText(e){
+  const R=`<b>${e.rule?rTitle(e.rule):''}</b>`,S=`<b>${e.scenario?sTitle(e.scenario):''}</b>`,st=s=>`<span class="mono t2">${esc(s)}</span>`;
+  switch(e.change){
+    case 'rule-armed':return `Armed ${R}`;
+    case 'rule-disarmed':return `Disarmed ${R}`;
+    case 'rule-fired-by-hand':return `Fired ${R} by hand`;
+    case 'parameter-changed':return `${R}<span>${e.parameter}</span><span class="mono t4">${esc(e.old)}</span><span class="t4">→</span><span class="mono t1">${esc(e.new)}</span>`;
+    case 'live-rule-made':return `Made live rule ${R}`;
+    case 'live-rule-changed':return `Changed live rule ${R}`;
+    case 'live-rule-kept':return `Kept live rule ${R} in the workspace`;
+    case 'live-rule-deleted':return `Deleted live rule ${R}`;
+    case 'definition-created':return `Created ${dTitle(e.definition)}`;
+    case 'definition-changed':return `Changed ${dTitle(e.definition)}`;
+    case 'definition-deleted':return `Deleted ${dTitle(e.definition)}`;
+    case 'scenario-activated':return `Activated ${S}${e.step?' at step '+st(e.step):''}`;
+    case 'scenario-deactivated':return `Deactivated ${S}${e.step?' at step '+st(e.step):''}`;
+    case 'step-advanced':return e.step?`${S} advanced to step ${st(e.step)}`:`${S} ran past its last step`;
+    case 'incident-applied':return `Incident <b>${esc(e.incident.incident)}</b>${e.incident.consequences.length?`<span class="t4">· ${e.incident.consequences.length} consequence${e.incident.consequences.length>1?'s':''}</span>`:''}`;
+    case 'incident-emulated':return `Incident <b>${esc(e.incident.incident)}</b><span class="emu">emulated</span>`;
+    case 'recording-stopped':return `The recording stopped by itself<span class="t4">· ${e.why==='fell-behind'?'the recorder could not keep up':'it could not write'}</span>`;
+    case 'capture-started':return 'Capture started';
+    case 'capture-stopped':return 'Capture stopped';
+  }
+  return esc(e.change);
+}
+const entryJson=e=>{const {id,at,rev,from,change:c,...rest}=e;return {id,at:at*1e6,...(rev!=null?{revision:rev}:{}),from,change:c,...rest}};
+/* a definition that someone edits in the UI: a live rule is updated, a workspace rule is a definition of every environment */
+function edited(r){r.live?jlog('live-rule-changed',{rule:rname(r)}):jlog('definition-changed',{definition:{rule:rname(r)}},{all:true})}
+function keepRule(r){change('ui',()=>{jlog('live-rule-kept',{rule:rname(r)});jlog('definition-created',{definition:{rule:rname(r)}},{env:otherEnv(ENV)})});r.live=false;r.file='rules/kept.yaml'}
+
+/* ── undo and redo: the history of this tab, never the engine's ── */
+const UNDO_DEPTH=100, HIST=[], REDO=[]; let undoBusy=false;
+function userArm(r,on,surface,made){
+  on=on??(r.status!=='armed');
+  if((r.status==='armed')===on&&!made)return;          /* a press that changes nothing leaves no step */
+  change(surface,()=>{if(made)jlog('live-rule-made',{rule:rname(r)});arm(r,on)});
+  HIST.push({id:r.id,on,made:!!made});if(HIST.length>UNDO_DEPTH)HIST.shift();REDO.length=0;
+}
+function undo(){
+  const h=HIST.pop(); if(!h){toast('Nothing to undo in this tab');return}
+  const r=RULES.find(x=>x.id===h.id)||h.gone;
+  if(!r){toast('The rule is gone since. Dropped the step.');return}
+  change({surface:'ui',cause:'undo'},()=>{
+    if(h.made){if(r.status==="armed")arm(r,false);jlog("live-rule-deleted",{rule:rname(r)});if(RULES.includes(r))RULES.splice(RULES.indexOf(r),1);h.gone=r}
+    else arm(r,!h.on)});
+  REDO.push(h);
+  toast(h.made?`Deleted live rule <b>${esc(r.title)}</b> again`:h.on?`Disarmed <b>${esc(r.title)}</b> again`:`Armed <b>${esc(r.title)}</b> again`);
+  show(cur);
+}
+function redo(){
+  const h=REDO.pop(); if(!h){toast('Nothing to redo');return}
+  const r=RULES.find(x=>x.id===h.id)||h.gone;
+  change({surface:'ui',cause:'redo'},()=>{
+    if(h.made){RULES.push(r);delete h.gone;jlog('live-rule-made',{rule:rname(r)});arm(r,true)}
+    else arm(r,h.on)});
+  HIST.push(h);
+  toast(`${h.on?'Armed':'Disarmed'} <b>${esc(r.title)}</b> again`);
+  show(cur);
+}
+
+/* ── capture: start-capture, stop-capture, save-capture ── */
+const CAPS={proxy:null,fake:null}, LASTCAP={proxy:null,fake:null};
+function captureGroups(c){
+  const es=JOURNAL[c.env].filter(e=>e.id>c.after&&(c.until==null||e.id<c.until));
+  const scen=new Set(es.filter(e=>e.change.startsWith('scenario-')||e.change==='step-advanced').map(e=>e.rev));
+  const gs=[];
+  for(const e of es){
+    if(e.change!=='rule-armed'&&e.change!=='rule-disarmed')continue;
+    if(ENGINE_SURF.includes(e.from.surface)||scen.has(e.rev))continue;  /* what the scenario or a lifetime did is no change of the live set */
+    let g=gs.at(-1); if(!g||g.rev!==e.rev)gs.push(g={rev:e.rev,at:e.at,arm:[],dis:[]});
+    (e.change==='rule-armed'?g.arm:g.dis).push(e.rule);
+  }
+  return gs;
+}
+function buildCapture(c,stopAt){
+  const gs=captureGroups(c); let live=c.live.slice(), t=c.at; const steps=[];
+  const add=(title,next)=>{steps.push({name:'step-'+(steps.length+1),title,arm:live.slice(),after:Math.max(0,Math.round(next-t))});t=next};
+  add('',gs[0]?gs[0].at:stopAt);
+  gs.forEach((g,i)=>{
+    live=[...g.arm.slice().reverse(),...live.filter(n=>!g.dis.includes(n)&&!g.arm.includes(n))];
+    const tt=[g.arm.length?'armed '+g.arm.join(', '):'',g.dis.length?'disarmed '+g.dis.join(', '):''].filter(Boolean).join(', ');
+    add(tt[0].toUpperCase()+tt.slice(1),gs[i+1]?gs[i+1].at:stopAt);
+  });
+  const names=[...new Set(steps.flatMap(s=>s.arm))];
+  return {env:c.env,at:c.at,stopAt,steps,rules:names.map(n=>({name:n,live:!!(ruleByName(n)||{}).live,there:!!ruleByName(n)}))};
+}
+function startCapture(){
+  jlog('capture-started',{},{rev:null});
+  CAPS[ENV]={env:ENV,after:JID[ENV],at:clock,live:liveSet().map(rname)};
+  LASTCAP[ENV]=null; capturing=true; capN=0;
+  toast(`Capture started in <span class="mono">${ENVN[ENV]}</span> · every arm and disarm from here is a step`);
+}
+function stopCapture(){
+  const c=CAPS[ENV]; c.until=JID[ENV]+1; CAPS[ENV]=null; capturing=false; capN=0;
+  jlog('capture-stopped',{},{rev:null});
+  LASTCAP[ENV]=buildCapture(c,clock);
+  captureSheet(ENV);
+}
+function capToggle(){CAPS[ENV]?stopCapture():startCapture()}
+function saveCapture(env,name,title){
+  const cap=LASTCAP[env];
+  if(!cap)return {error:'nothing-captured'};
+  if(!/^[a-z0-9][a-z0-9-]*$/.test(name))return {error:'does-not-fit',reason:'A name is lower case letters, digits and dashes.'};
+  if(SCENARIOS.some(s=>scName(s)===name))return {error:'name-taken',reason:`A scenario has the name ${name}.`};
+  const j0=jEnv; jEnv=env;
+  for(const cr of cap.rules){const r=ruleByName(cr.name);if(r&&r.live)keepRule(r)}   /* keeps every live rule of the capture */
+  change('ui',()=>jlog('definition-created',{definition:{scenario:name}},{all:true}));
+  jEnv=j0;
+  SCENARIOS.push({n:title||name,name,mode:'sequence',seed:1337,rules:[],step:0,desc:'Saved from a capture. One step per change, each ending on the time until the next one.',
+    steps:cap.steps.map(s=>({n:s.title?`${s.name} · ${s.title}`:s.name,arm:s.arm.map(x=>{const r=ruleByName(x);return r?r.title:x}),until:'after '+fmtMs(s.after)}))});
+  return {revision:REV};
+}
+function captureSheet(env){
+  const cap=LASTCAP[env], app=$('#stage .app'); if(!cap||!app)return;
+  $$('.overlay',app).forEach(o=>o.remove());
+  const ov=document.createElement('div'); ov.className='overlay';
+  const total=cap.steps.reduce((a,s)=>a+s.after,0);
+  const fate=cr=>{const r=ruleByName(cr.name);return !r?'created in the workspace':r.live?'kept: it leaves the live set for the workspace':'a rule of the workspace already'};
+  ov.innerHTML=`<div class="palette" style="width:660px">
+    <div class="pal-top"><span class="tag">${ic('rec',11)}Capture</span><span class="tag mono t3">${ENVN[env]}</span><span class="sp"></span><span class="t4" style="font-size:12px">stopped ${fmtT(cap.stopAt).slice(0,8)} · ${cap.steps.length} steps · ${fmtMs(total)}</span></div>
+    <div style="padding:12px 16px 2px"><div class="t1" style="font-size:15px;font-weight:600;letter-spacing:-.01em">Save what was played as a Sequence scenario</div>
+      <div class="t3" style="font-size:12px;margin-top:3px">One step per change, each ending on the time until the next one. The process keeps this capture until a capture of <span class="mono">${ENVN[env]}</span> starts again, so it can be saved now, later, or more than once.</div></div>
+    <div style="padding:4px 16px 10px;max-height:250px;overflow:auto">${cap.steps.map(s=>`<div class="capstep"><span class="mono t2">${s.name}</span><div style="display:flex;flex-direction:column;gap:5px;min-width:0"><span class="t1">${s.title?esc(s.title):'<span class="t3">The live set as the capture found it</span>'}</span><div style="display:flex;gap:5px;flex-wrap:wrap">${s.arm.length?s.arm.map(n=>`<span class="tag">${ic('zap',11)}${rTitle(n)}</span>`).join(''):'<span class="t4" style="font-size:11.5px">arms nothing</span>'}</div></div><span class="mono t3" style="white-space:nowrap">after ${fmtMs(s.after)}</span></div>`).join('')}</div>
+    ${cap.rules.length?`<div style="padding:0 16px 8px"><div class="t4" style="font-size:11.5px;margin-bottom:4px">Rules the steps arm</div>${cap.rules.map(cr=>`<div style="display:flex;gap:8px;font-size:12px;padding:2px 0"><span class="mono t2">${esc(cr.name)}</span><span class="t4">${fate(cr)}</span></div>`).join('')}</div>`:''}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 16px;border-top:1px solid var(--border)">
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--t4)">Name<input class="fin mono" id="capname" value="capture-${fmtT(cap.stopAt).slice(0,5).replace(':','')}" spellcheck="false"></label>
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--t4)">Title <span class="t5">optional</span><input class="fin" id="captitle" placeholder="Slow, then refused" spellcheck="false"></label></div>
+    <div class="err" id="caperr" style="padding:0 16px 8px"></div>
+    <div class="pal-foot"><span class="mono">save-capture</span><span class="sp"></span><button class="btn ghost" id="capclose">Later</button><button class="btn primary" id="capsave">Save as scenario</button></div></div>`;
+  app.appendChild(ov);
+  setTimeout(()=>$('#capname',ov).select(),30);
+  ov.addEventListener('click',e=>{
+    if(e.target===ov||e.target.closest('#capclose')){ov.remove();return}
+    if(e.target.closest('#capsave')){
+      const name=$('#capname',ov).value.trim(), title=$('#captitle',ov).value.trim(), res=saveCapture(env,name,title);
+      if(res.error){$('#caperr',ov).innerHTML=`<span class="mono">${res.error}</span> · ${esc(res.reason||'')}`;return}
+      toast(`Saved the capture as the Sequence scenario <b>${esc(title||name)}</b> <span class="t4">— open Scenarios (6)</span>`);show(cur);
+    }
+  });
+}
+
+/* ── recordings: start, stop, list, open, query, index ── */
+const QUERY_CALLS=100;                           /* recordings.query_calls */
+const RECS=[];
+const REND={stopped:['stopped','var(--t3)'],'environment-stopped':['its environment stopped','var(--t3)'],'fell-behind':['stopped by itself · fell behind','var(--orange)'],'could-not-write':['stopped by itself · could not write','var(--orange)'],'cut-short':['no end · cut short','var(--orange)']};
+const recLabel=r=>r.id.slice(r.id.indexOf('.')+1).replace(/T(\d\d)-(\d\d)-(\d\d)\.(\d+)Z/,' $1:$2:$3');
+const recId=(env,at)=>`${ENVN[env]}.2026-12-02T${fmtT(at).replace(/:/g,'-')}Z`;
+const lastIdBefore=(env,at)=>{const l=JOURNAL[env].filter(e=>e.at<at).at(-1);return l?l.id:null};
+function addRec(o){const r={by:'0.9.0',unreadable:0,armed:[],scenario:null,end:null,...o};if(r.after===undefined)r.after=lastIdBefore(r.env,r.at);RECS.push(r);return r}
+function genOld(r){
+  const s0=seed,c0=clock,q0=SEQ; seed=r.old.seed; clock=r.at; SEQ=r.old.sq;
+  const a=[]; for(let i=0;i<r.old.n;i++)a.push(genReq());
+  seed=s0; clock=c0; SEQ=q0;
+  a.forEach((q,i)=>q.t=r.at+Math.round(i*((r.stopAt||r.at+600000)-r.at)/r.old.n));
+  return a;
+}
+const recCalls=r=>r.old?(r._c||(r._c=genOld(r))):REQS.filter(q=>q.seq>=r.from&&(r.to==null||q.seq<=r.to));
+const runningRec=(env=ENV)=>RECS.find(r=>r.env===env&&!r.end);
+function syncEnvState(){const r=runningRec();recording=!!r;if(r)recStart=r.wall;capturing=!!CAPS[ENV];capN=capturing?captureGroups(CAPS[ENV]).length:0}
+function toggleRecording(mode){
+  const r=runningRec();
+  if(r){r.end='stopped';r.to=REQS.at(-1).seq;r.stopAt=clock;recording=false;toast(`Stopped <span class="mono">${r.id}</span> · ${fmtN(recCalls(r).length)} calls`);return}
+  const at=Math.max(clock,...RECS.filter(x=>x.env===ENV).map(x=>x.at+1));
+  const n=addRec({id:recId(ENV,at),env:ENV,at,mode:mode||ENVMODE[ENV],backend:BACKEND[ENV],armed:RULES.filter(x=>x.status==='armed').sort((a,b)=>(b.armedAt||0)-(a.armedAt||0)).map(rname),scenario:{scenario:scName(SCENARIOS[activeSc])},after:JID[ENV]||null,from:SEQ+1,wall:Date.now()});
+  recording=true; recStart=n.wall;
+  toast(`Started <span class="mono">${n.id}</span> · ${n.mode}`);
+}
+let openRecId=null; const RQ={mode:'saved',sel:0,cond:[],skip:0,call:null};
+function openRecording(id){openRecId=id;RQ.skip=0;RQ.call=null;show(VIEWS.findIndex(v=>v.k==='recordings'))}
+const SELKEY={api:'api',client:'client.id',topic:'topic',conn:'connection',host:'host',broker:'broker',acks:'acks',txn:'transactional.id',group:'group',partition:'partition',ver:'api.version',sw:'client.software',outcome:'outcome'};
+const matchObj=cs=>Object.fromEntries(cs.map(f=>[SELKEY[f.f]||f.f,f.vals.length>1?f.vals:f.vals[0]]));
+/* the index under a filter: facets with counts that respect the other conditions */
+function indexFacetsHtml(pool,flt){
+  const FACETS=[['topic','Topics'],['api','APIs'],['group','Consumer groups'],['txn','Transactional IDs'],['client','Client IDs'],['broker','Brokers'],['outcome','Outcome']];
+  return FACETS.map(([f,l])=>{
+    const sub=pool.filter(r=>matchAll(r,flt,f)), cnt={};
+    for(const r of sub)for(const v of new Set(FIELD[f](r)))cnt[v]=(cnt[v]||0)+1;
+    const vals=Object.entries(cnt).sort((a,b)=>b[1]-a[1]); if(!vals.length)return '';
+    const cur=(flt.find(x=>x.f===f)||{vals:[]}).vals; let pats=[];
+    if(f==='topic'){const pre={};for(const [v] of vals){const p=v.split('.')[0];(pre[p]=pre[p]||[]).push(v)}
+      pats=Object.entries(pre).filter(([,v])=>v.length>1).map(([p])=>{const pat=p+'.*';return [pat,sub.filter(r=>FIELD.topic(r).some(x=>glob(pat,x))).length]})}
+    const mx=Math.max(vals[0][1],...pats.map(p=>p[1])), lim=f==='api'?8:6;
+    const row=(v,c,pat)=>`<div class="fv ${cur.includes(v)?'on':''} ${pat?'pat':''}" data-ff="${f}" data-fv="${esc(v)}"><span class="bar" style="width:${Math.max(2,c/mx*100)}%"></span><span class="ck">${cur.includes(v)?ic('check',10):''}</span>${f==='api'?`<span class="sdot" style="width:6px;height:6px;border-radius:2px;background:${apiCat(v)}"></span>`:f==='client'?`<span class="sdot" style="background:${CL[v].color}"></span>`:f==='outcome'&&v!=='ok'?`<span class="sdot" style="background:${FAULT[v].c}"></span>`:''}<span class="nm">${esc(f==='outcome'&&v!=='ok'?FAULT[v].l.toLowerCase():v)}</span><span class="c">${fmtN(c)}</span></div>`;
+    return `<div class="facet"><h4>${l}<span class="t4">${vals.length}</span></h4>${pats.map(([p,c])=>row(p,c,true)).join('')}${vals.slice(0,lim).map(([v,c])=>row(v,c)).join('')}${vals.length>lim?`<div class="t4" style="font-size:11.5px;padding:3px 0">Show ${vals.length-lim} more</div>`:''}</div>`;
+  }).join('');
+}
+
+/* ════════════════════════ view: recordings ════════════════════════ */
+function renderRecordings(stage){
+  const pick=()=>RECS.find(r=>r.id===openRecId);
+  if(!pick())openRecId=(runningRec()||RECS.filter(r=>r.env===ENV).sort((a,b)=>b.at-a.at)[0]||RECS[0]).id;
+  stage.innerHTML=`<div class="app">${sidebar('recordings')}<main class="main">
+   <div class="hdr"><div class="crumb">${ic('disk',15)}Recordings</div><span class="t4">·</span><span class="t3" style="font-size:12px">what the engine kept of the traffic · a query reads a whole recording, where Live traffic follows the stream</span>
+     <span class="sp"></span><span id="rhdr" style="display:flex;gap:8px"></span></div>
+   <div class="rcgrid"><div class="pane" id="rclist"></div><div class="pane" id="rcmain"></div><div class="pane" id="rcright"></div></div></main></div>`;
+  const app=stage.firstElementChild; bindSidebar(app);
+  const conds=()=>RQ.mode==='saved'?SELECTORS[RQ.sel].m:RQ.cond;
+  function paintHdr(){const r=runningRec();
+    $('#rhdr',app).innerHTML=r?`<button class="btn" id="rstop"><span class="sdot" style="background:var(--red)"></span>Stop recording <span class="kbd">R</span></button>`:`<button class="btn" id="rstart">${ic('rec')}Start recording${ic('chev',12)}</button>`}
+  function recRow(r){const run=!r.end,e=REND[r.end];
+    return `<div class="recrow ${r.id===openRecId?'on':''}" data-recid="${r.id}"><div style="display:flex;align-items:center;gap:8px"><span class="rdot ${run?'on':''}"></span><span class="t1" style="font-weight:500">${recLabel(r)}</span><span class="sp"></span><span class="kind">${r.mode}</span></div>
+      <div style="display:flex;gap:6px;align-items:center;padding-left:16px;font-size:11.5px"><span class="mono t3" ${run?`data-livecount="${r.id}"`:''}>${fmtN(recCalls(r).length)} calls</span><span class="t5">·</span>${run?'<span style="color:var(--red)">recording</span>':`<span style="color:${e[1]}">${e[0]}</span>`}</div>
+      <div class="rid">${r.id}</div></div>`}
+  function paintList(){
+    $('#rclist',app).innerHTML=`<div class="ph">Recordings<span class="t4">${RECS.length} in this process</span></div>`+[ENV,otherEnv(ENV)].map(env=>{
+      const rs=RECS.filter(r=>r.env===env).sort((a,b)=>b.id.localeCompare(a.id));
+      return `<div class="fgrp" style="padding:12px 14px 4px">${ENVN[env]}<span class="t5">·</span>${env===ENV?'this environment':'another environment'}</div>`+rs.map(recRow).join('');
+    }).join('')+`<div class="ixnote" style="border:0">An environment writes one recording at a time. Start and stop name the environment; any recording of the process opens here, whatever its environment.</div>`;
+  }
+  function paintMain(){
+    const r=pick(), run=!r.end, calls=recCalls(r), cs=conds(), m=calls.filter(q=>matchAll(q,cs)), page=m.slice(RQ.skip,RQ.skip+QUERY_CALLS), sel=SELECTORS[RQ.sel];
+    const inMem=r.env===ENV&&r.at>=ENVSTART[r.env]&&r.after!=null;
+    const req={from:{surface:'ui'},operation:'query-recording',recording:r.id,selector:RQ.mode==='filter'?{match:matchObj(cs)}:slug(sel.n),...(RQ.mode==='draft'?{draft:{name:slug(sel.n),match:matchObj(cs)}}:{}),...(RQ.skip?{skip:RQ.skip}:{})};
+    const chips=cs.map(f=>chipHtml(f,RQ.mode!=='saved')).join('');
+    const bar={
+      saved:`<button class="sel-btn" id="qpick" style="color:var(--t1)">${ic('hash')}${esc(sel.n)}${ic('chev',12)}</button>${chips}<span class="sp"></span><button class="btn ghost" id="qedit">${ic('edit')}Edit as draft</button>`,
+      draft:`<span class="tag" style="color:#c4c3ff;background:rgba(113,112,255,.12)">${ic('edit',11)}draft of ${esc(sel.n)} · not saved</span>${chips||'<span class="hint">No conditions: the draft matches every call</span>'}<span class="sp"></span><button class="btn ghost" id="qdiscard">Discard</button><button class="btn" id="qsavedraft">${ic('hash')}Save selector</button>`,
+      filter:`${chips||'<span class="hint">Click values in the index to build a filter</span>'}<span class="sp"></span><button class="btn" id="qsavefilter" ${cs.length?'':'disabled style="opacity:.4"'}>${ic('hash')}Save as selector</button>`,
+    }[RQ.mode];
+    const desc=[
+      ['Environment',`<span class="mono">${ENVN[r.env]}</span>${r.env===ENV?'':' <span class="t4">· another environment</span>'}`],
+      ['Started',`<span class="mono">${r.id.slice(r.id.indexOf('.')+1).replace(/T(\d\d)-(\d\d)-(\d\d)/,' $1:$2:$3').replace('Z',' UTC')}</span> <span class="t4">· ${fmtT(r.at)} on the clock of the environment</span>`],
+      ['Backend',r.backend],
+      ['Mode',r.mode==='metadata-only'?'metadata-only <span class="t4">· record keys, values and headers dropped</span>':'full'],
+      ['Armed',r.armed.length?`<span style="display:inline-flex;flex-wrap:wrap;gap:4px">${r.armed.map(n=>`<span class="tag">${rTitle(n)}</span>`).join('')}</span> <span class="t4">at the start, highest priority first</span>`:'<span class="t4">nothing at the start</span>'],
+      ['Scenario',r.scenario?`${sTitle(r.scenario.scenario)}${r.scenario.step?` <span class="t4">at step ${r.scenario.step}</span>`:''}`:'<span class="t4">none active at the start</span>'],
+      ['Journal',r.after==null?'<span class="t4">its entries begin with the environment</span>':`entries after <span class="mono">${r.after}</span> ${inMem?`<span class="lnk" data-tojournal>· show them in the Journal</span>`:`<span class="t4">· ${r.env===ENV?'from an earlier run of the environment, gone from memory':'in the journal of '+ENVN[r.env]}</span>`}`],
+      ['Entries',`<span class="mono">${fmtN(calls.length+Math.round(calls.length*.004)+12)}</span> <span class="t4">· calls, session events and journal entries</span>`],
+      ['End',run?'<span style="color:var(--red)">none yet · it runs</span>':`<span style="color:${REND[r.end][1]}">${REND[r.end][0]}</span>${r.end==='cut-short'?' <span class="t4">· opens up to its last commit</span>':''}`],
+    ];
+    $('#rcmain',app).innerHTML=`<div class="rch"><div style="display:flex;align-items:center;gap:8px"><span class="rdot ${run?'on':''}"></span><span class="mono t1" style="font-size:12.5px">${r.id}</span><span class="sp"></span>${run&&r.env===ENV?`<button class="btn ghost" data-follow>${ic('rec')}Follow the stream in Live traffic</button>`:''}</div>
+        <div class="tv w">${desc.map(([k,v])=>`<span>${k}</span><span class="t2">${v}</span>`).join('')}</div></div>
+      <div class="qbar"><div class="seg" id="qmode">${[['saved','Saved selector'],['draft','Draft'],['filter','Filter']].map(([k,l])=>`<button class="${RQ.mode===k?'on':''}" data-qmode="${k}">${l}</button>`).join('')}</div>${bar}</div>
+      <div class="req"><span class="t5">→ </span>${jsonHtml(req)}\n<span class="t5">← </span>${jsonHtml({matched:m.length,calls:`… ${page.length} calls`,...(r.unreadable?{unreadable:r.unreadable}:{})})}</div>
+      <div class="mcard"><div style="display:flex;align-items:center;gap:8px"><span class="t3" style="font-size:12px">Matches in this recording</span><span class="sp"></span>${run?`<button class="btn ghost" id="qagain" style="height:22px">Query again</button>`:''}</div>
+        <div class="big" style="margin-top:4px">${fmtN(m.length)}<span>of ${fmtN(calls.length)} calls · ${calls.length?(m.length/calls.length*100).toFixed(1):0}%</span></div>
+        <div class="note" style="margin-top:6px">${run?'The recording runs: the query read it as far as the environment had handed calls over when it asked.':'The recording ended, so its pages never move.'}${r.unreadable?` <span style="color:var(--orange)">${r.unreadable} damaged entries are left out.</span>`:''}</div></div>
+      <div class="qrow thead"><span>Call</span><span>Client · conn</span><span>API</span><span>Topics · details</span><span>Verdict</span></div>
+      ${page.map(q=>qrowHtml(q,q.seq===RQ.call)).join('')||'<div class="jnote">No call of this recording matches.</div>'}
+      ${m.length?`<div style="display:flex;align-items:center;gap:8px;padding:12px 20px 20px;font-size:12px" class="t4">Calls ${fmtN(RQ.skip+1)}–${fmtN(RQ.skip+page.length)} of ${fmtN(m.length)} · in the order of the recording · ${QUERY_CALLS} per answer<span class="sp"></span>${RQ.skip?`<button class="btn ghost" id="qprev">Previous</button>`:''}${RQ.skip+QUERY_CALLS<m.length?`<button class="btn" id="qmore">Next ${QUERY_CALLS} <span class="mono t4">skip ${RQ.skip+QUERY_CALLS}</span></button>`:''}</div>`:''}`;
+  }
+  const qrowHtml=(q,on)=>`<div class="qrow ${on?'selected':''}" data-q="${q.seq}"><span class="mono t3">${q.seq}</span><div class="who"><i class="sdot" style="background:${CL[q.client].color}"></i><span>${q.client}</span><span class="mono">#${q.conn}</span></div><div>${apiPill(API[q.api][0],q.ver)}</div><div class="det">${q.topics.map(t=>`<span class="tp">${t.name}</span>`).join('<span class="t5">·</span>')||(q.group?'<span>grp '+q.group+'</span>':q.txn?'<span>'+q.txn+'</span>':'')}</div><div class="out">${q.lies.length?q.lies.map(l=>`<span class="fault" style="--c:${FAULT[l.k].c}">${l.txt}</span>`).join(''):'<span class="ok">pass</span>'}</div></div>`;
+  function paintRight(){
+    const r=pick(), calls=recCalls(r), cs=conds();
+    if(RQ.call!=null){const q=calls.find(x=>x.seq===RQ.call); if(q){
+      $('#rcright',app).innerHTML=`<div class="ph"><button class="btn ghost" id="qback" style="margin-left:-8px">${ic('chevr',12)}Index</button><span class="sp"></span><span class="mono t4">call ${q.seq}</span></div>
+        <div style="padding:12px 16px 0;display:flex;flex-direction:column;gap:6px">${apiPill(API[q.api][0],q.ver)}<span class="mono t4" style="font-size:11px">${fmtT(q.t)} · ${q.client} #${q.conn} → b${q.broker} · ${q.lat} ms</span></div>
+        ${verdictHtml(q)}
+        ${r.mode==='metadata-only'?'<div class="note" style="padding:8px 16px">Metadata-only: the frames are kept without the keys, values and headers of their records.</div>':''}
+        ${REQS.includes(q)?`<div style="padding:10px 16px"><button class="btn" id="qsel">${ic('sel')}Selector from this call</button></div>`:''}`;return}}
+    const n=calls.filter(q=>matchAll(q,cs)).length;
+    $('#rcright',app).innerHTML=`<div class="ph">Index<span class="t4">of this recording</span></div><div class="ixnote">${fmtN(n)} calls left under the ${RQ.mode==='saved'?'selector':RQ.mode}. Counts respect the other conditions. Click a value to add a condition${RQ.mode==='saved'?': the selector becomes a draft':''}.</div>${indexFacetsHtml(calls,cs)}`;
+  }
+  const paintAll=()=>{paintHdr();paintList();paintMain();paintRight()};
+  paintAll();
+  app.addEventListener('click',e=>{
+    const t=e.target;
+    if(t.closest('#rstop')){toggleRecording();show(cur);return}
+    const st=t.closest('#rstart'); if(st){menu(st,[{sec:`start-recording · ${ENVN[ENV]}`},...['metadata-only','full'].map(m=>({label:m==='full'?'Full':'Metadata-only',d:ENVMODE[ENV]===m?'the mode of the environment':'for this recording only',m}))],it=>{toggleRecording(it.m);openRecId=runningRec().id;RQ.skip=0;RQ.call=null;show(cur)});return}
+    const rr=t.closest('[data-recid]'); if(rr){openRecId=rr.dataset.recid;RQ.skip=0;RQ.call=null;paintAll();$('#rcmain',app).scrollTop=0;return}
+    const md=t.closest('[data-qmode]'); if(md){const k=md.dataset.qmode;if(k===RQ.mode)return;RQ.cond=k==='draft'?clone(SELECTORS[RQ.sel].m):[];RQ.mode=k;RQ.skip=0;paintAll();return}
+    const pk=t.closest('#qpick'); if(pk){menu(pk,[{sec:'Saved selectors'},...SELECTORS.map((s,i)=>({label:esc(s.n),i,icon:ic('hash'),d:i===RQ.sel?'open':''}))],it=>{RQ.sel=it.i;RQ.skip=0;paintAll()});return}
+    if(t.closest('#qedit')){RQ.mode='draft';RQ.cond=clone(SELECTORS[RQ.sel].m);paintAll();return}
+    if(t.closest('#qdiscard')){RQ.mode='saved';RQ.skip=0;paintAll();return}
+    if(t.closest('#qsavedraft')){const s=SELECTORS[RQ.sel];s.m=clone(RQ.cond);jlog('definition-changed',{definition:{selector:slug(s.n)}},{all:true});RQ.mode='saved';toast(`Saved the selector <b>${esc(s.n)}</b> · every rule that uses it follows`);show(cur);return}
+    if(t.closest('#qsavefilter')){const n=RQ.cond.map(f=>f.vals.join('/')).join(' · ');SELECTORS.push({n,m:clone(RQ.cond)});jlog('definition-created',{definition:{selector:slug(n)}},{all:true});RQ.sel=SELECTORS.length-1;RQ.mode='saved';toast(`Saved the filter as the selector <b>${esc(n)}</b>`);show(cur);return}
+    if(t.closest('#qmore')){RQ.skip+=QUERY_CALLS;paintMain();return}
+    if(t.closest('#qprev')){RQ.skip=Math.max(0,RQ.skip-QUERY_CALLS);paintMain();return}
+    if(t.closest('#qagain')){paintAll();return}
+    if(t.closest('#qback')){RQ.call=null;paintMain();paintRight();return}
+    if(t.closest('#qsel')){selReq=REQS.find(q=>q.seq===RQ.call);selFields=fieldsOf(selReq);show(VIEWS.findIndex(v=>v.k==='selector'));return}
+    if(t.closest('[data-follow]')){show(VIEWS.findIndex(v=>v.k==='record'));return}
+    if(t.closest('[data-tojournal]')){const r=pick();JF={surface:[],group:[],subject:[],cause:[],range:{after:r.after,until:r.end?r.stopAt:null,rec:r.id}};show(VIEWS.findIndex(v=>v.k==='journal'));return}
+    const q=t.closest('[data-q]'); if(q){RQ.call=+q.dataset.q;paintMain();paintRight();return}
+    const rm=t.closest('[data-rm]'); if(rm&&RQ.mode!=='saved'){RQ.cond=RQ.cond.filter(f=>f.f!==rm.dataset.rm);RQ.skip=0;paintAll();return}
+    const ff=t.closest('#rcright [data-ff]'); if(ff){
+      if(RQ.mode==='saved'){RQ.mode='draft';RQ.cond=clone(SELECTORS[RQ.sel].m)}
+      const f=ff.dataset.ff,v=ff.dataset.fv,ex=RQ.cond.find(x=>x.f===f);
+      if(ex){ex.vals.includes(v)?ex.vals.splice(ex.vals.indexOf(v),1):ex.vals.push(v);if(!ex.vals.length)RQ.cond.splice(RQ.cond.indexOf(ex),1)}else RQ.cond.push({f,vals:[v]});
+      RQ.skip=0;paintAll();return}
+  });
+  timers.push(setInterval(()=>{$$('[data-livecount]',app).forEach(el=>{const r=RECS.find(x=>x.id===el.dataset.livecount);if(r)el.textContent=fmtN(recCalls(r).length)+' calls'})},1500));
+}
+
+/* ════════════════════════ view: journal ════════════════════════ */
+let JF={surface:[],group:[],subject:[],cause:[],range:null}, jSelId=null;
+function renderJournal(stage){
+  stage.innerHTML=`<div class="app">${sidebar('journal')}<main class="main">
+   <div class="hdr"><div class="crumb">${ic('book',15)}Journal</div><span class="t4">·</span><span class="t3" style="font-size:12px">what changed in <span class="mono t2">${ENVN[ENV]}</span>, when, and from which surface</span>
+     <span class="sp"></span><span class="t4" style="font-size:12px;display:flex;align-items:center;gap:6px;margin-right:4px"><span class="sdot" style="background:var(--green);width:6px;height:6px"></span>live</span>
+     <span class="t4" style="font-size:12px;margin-right:4px"><span class="kbd">⌘Z</span> <span class="kbd">⇧⌘Z</span> this tab</span>
+     <span id="jcap" style="display:flex;gap:8px"></span></div>
+   <div class="fbar" id="jfbar"></div>
+   <div class="jgrid"><div class="pane" id="jfacets"></div><div class="pane" id="jlist"></div><div class="insp" id="jinsp"></div></div></main></div>`;
+  const app=stage.firstElementChild; bindSidebar(app);
+  const seen=new Set(JOURNAL[ENV].map(e=>e.id));
+  const pass=(e,ex)=>(ex==='surface'||!JF.surface.length||JF.surface.includes(e.from.surface))
+    &&(ex==='group'||!JF.group.length||JF.group.includes(jGroup(e.change)))
+    &&(ex==='subject'||!JF.subject.length||JF.subject.includes(jSubject(e)))
+    &&(ex==='cause'||!JF.cause.length||JF.cause.includes(e.from.cause))
+    &&(!JF.range||(e.id>JF.range.after&&(JF.range.until==null||e.at<=JF.range.until)));
+  const FL2={surface:'Surface',group:'Change',subject:'About',cause:'Cause'}, FI2={surface:'cmd',group:'zap',subject:'hash',cause:'undo'};
+  function paintCap(){
+    $('#jcap',app).innerHTML=(CAPS[ENV]?`<button class="btn" id="jcapbtn"><span class="sdot" style="background:var(--red)"></span>Stop capture · ${capN} changes</button>`:`<button class="btn ghost" id="jcapbtn"><span class="sdot" style="background:var(--t4)"></span>Capture</button>`)
+      +(LASTCAP[ENV]&&!CAPS[ENV]?`<button class="btn" id="jsavelast">Save last capture…</button>`:'');
+  }
+  function paintFbar(){
+    const all=JOURNAL[ENV], n=all.filter(e=>pass(e)).length;
+    const chip=(k,vals,lab)=>`<div class="chip"><span class="f">${ic(FI2[k]||'hash',12)}${FL2[k]||k}</span><span class="o">${vals.length>1?'is any of':'is'}</span><span class="v">${vals.map(lab).join(', ')}</span><span class="x" data-jrm="${k}">${ic('x',12)}</span></div>`;
+    const chips=['surface','group','cause'].filter(k=>JF[k].length).map(k=>chip(k,JF[k],v=>esc(v))).join('')
+      +(JF.subject.length?chip('subject',JF.subject,subjTitle):'')
+      +(JF.range?`<div class="chip"><span class="f">${ic('disk',12)}Recording</span><span class="o">holds</span><span class="v">entries after ${JF.range.after}${JF.range.until!=null?' until '+fmtT(JF.range.until).slice(0,8):''}</span><span class="x" data-jrm="range">${ic('x',12)}</span></div>`:'');
+    $('#jfbar',app).innerHTML=`${chips}${chips?'':'<span class="hint">Click a surface, a kind of change or a rule on the left to filter. Entries that share a revision are one change.</span>'}<span class="sp"></span>
+      <span class="mono t4">${fmtN(n)} / ${fmtN(all.length)}</span><span class="t4" style="font-size:12px">· the engine keeps the last ${fmtN(RECENT_JOURNAL)}</span>`;
+  }
+  function facet(key,label,vals,lab,note=''){
+    if(!vals.length)return '';const mx=Math.max(1,...vals.map(v=>v[1]));
+    return `<div class="facet"><h4>${label}<span class="t4">${vals.filter(v=>v[1]).length}</span></h4>${vals.map(([v,c])=>`<div class="fv ${JF[key].includes(v)?'on':''}" data-jf="${key}" data-jv="${esc(v)}" style="${c||JF[key].includes(v)?'':'opacity:.4'}"><span class="bar" style="width:${Math.max(2,c/mx*100)}%"></span><span class="ck">${JF[key].includes(v)?ic('check',10):''}</span>${lab(v)}<span class="c">${c}</span></div>`).join('')}${note}</div>`;
+  }
+  function paintFacets(){
+    const all=JOURNAL[ENV], cnt=(ex,fn)=>{const m={};for(const e of all)if(pass(e,ex)){const k=fn(e);if(k!=null)m[k]=(m[k]||0)+1}return m};
+    const s=cnt('surface',e=>e.from.surface), g=cnt('group',e=>jGroup(e.change)), sb=cnt('subject',jSubject), ca=cnt('cause',e=>e.from.cause);
+    $('#jfacets',app).innerHTML=`<div class="ph">Filter<span class="t4">over the entries this tab holds</span></div>`
+      +facet('surface','Surface',Object.keys(SURF).map(k=>[k,s[k]||0]),v=>`<span class="t4" style="display:grid;place-items:center">${ic(SURF[v][0],12)}</span><span class="nm">${v}</span>${ENGINE_SURF.includes(v)?'<span class="t5" style="font-size:10.5px">engine</span>':''}`,`<div class="note" style="padding:6px 0 2px">A request names the first six. The engine names <span class="mono">step</span>, <span class="mono">lifetime</span> and <span class="mono">file</span> itself.</div>`)
+      +facet('group','Change',JGROUPS.map(([l])=>[l,g[l]||0]),v=>`<span class="nm">${v}</span>`)
+      +facet('subject','About',Object.entries(sb).sort((a,b)=>b[1]-a[1]).slice(0,10),v=>`<span class="t5" style="font-size:10.5px;width:44px;flex:none">${v.slice(0,v.indexOf(':'))}</span><span class="nm">${subjTitle(v)}</span>`)
+      +facet('cause','Cause',['undo','redo'].map(k=>[k,ca[k]||0]),v=>`<span class="t4" style="display:grid;place-items:center">${ic('undo',12)}</span><span class="nm">${v}</span>`,`<div class="note" style="padding:6px 0 2px">An undo is a change like any other. The journal only grows, so it shows both.</div>`);
+  }
+  function paintList(){
+    const es=JOURNAL[ENV].filter(e=>pass(e)).reverse();
+    const rows=es.map((e,i)=>{const p=es[i-1],nx=es[i+1],sp=p&&e.rev!=null&&p.rev===e.rev,sn=nx&&e.rev!=null&&nx.rev===e.rev,g=sp||sn;
+      const cls=[e.id===jSelId?'selected':'',seen.has(e.id)?'':'new',g?'g':'',g&&!sp?'gs':'',g&&!sn?'ge':''].join(' ');seen.add(e.id);
+      return `<div class="jrow ${cls}" data-jid="${e.id}"><span class="mono t4">${e.id}</span><span class="mono t4">${fmtT(e.at)}</span><span>${surfHtml(e.from)}</span><div class="jtx">${jText(e)}</div><span>${causeHtml(e.from)}</span><span class="rev">${e.rev==null?'<span class="t5">—</span>':sp?'':e.rev}</span></div>`}).join('');
+    const filtered=JF.surface.length||JF.group.length||JF.subject.length||JF.cause.length||JF.range;
+    $('#jlist',app).innerHTML=`<div class="jrow thead"><span>Entry</span><span>Time</span><span>Surface</span><span>Change</span><span>Cause</span><span style="text-align:right">Rev</span></div>`+(rows||'<div class="jnote">No entry passes the filter.</div>')
+      +(filtered?'':`<div class="jnote"><span class="mono">${ENVN[ENV]}</span> started at ${fmtT(ENVSTART[ENV]).slice(0,8)}. Its journal begins with it, and the start and the stop of an environment are no entries.<br>The start and the stop of a recording by request are no entries either: the live stream tells them.</div>`);
+  }
+  function historyOf(e){
+    const s=jSubject(e); if(!s)return [];
+    const all=JOURNAL[ENV].filter(x=>jSubject(x)===s), born=x=>x.change==='live-rule-made'||x.change==='definition-created', gone=x=>x.change==='live-rule-deleted'||x.change==='definition-deleted';
+    let a=all.indexOf(e),b=a; while(a>0&&!born(all[a]))a--; while(b<all.length-1&&!gone(all[b]))b++;
+    return all.slice(a,b+1).reverse();
+  }
+  function paintInsp(){
+    const e=JOURNAL[ENV].find(x=>x.id===jSelId)||JOURNAL[ENV].at(-1);
+    if(!e){$('#jinsp',app).innerHTML='<div class="insp-in note">No entry yet.</div>';return}
+    jSelId=e.id;
+    const same=e.rev!=null?JOURNAL[ENV].filter(x=>x.rev===e.rev):[e], hist=historyOf(e), subj=jSubject(e);
+    const rec=RECS.find(r=>r.env===ENV&&r.at<=e.at&&(!r.end||(r.stopAt||Infinity)>=e.at));
+    const revNote=e.rev!=null?'The revision the change left. The answer to the change holds the same one.':/fired|incident/.test(e.change)?'A firing and an incident are what happens, not a change of what someone set.':/capture/.test(e.change)?'A capture changes nothing that someone set.':'Nobody asked for the stop.';
+    const surfNote=e.change==='recording-stopped'?'The surface of the start of the recording: nobody asked for the stop.':SURF[e.from.surface][1];
+    const lastCap=JOURNAL[ENV].filter(x=>x.change==='capture-stopped').at(-1);
+    const acts=[];
+    if(e.rule&&ruleByName(e.rule))acts.push(`<button class="btn" data-openrule="${ruleByName(e.rule).id}">${ic('zap')}Open rule</button>`);
+    if(e.scenario&&SCENARIOS.some(s=>scName(s)===e.scenario))acts.push(`<button class="btn" data-opensc="${esc(e.scenario)}">${ic('play')}Open scenario</button>`);
+    if(e===lastCap&&LASTCAP[ENV]&&!CAPS[ENV])acts.push(`<button class="btn primary" data-savecap>Save as scenario…</button>`);
+    if(e.change==='recording-stopped'){const fr=RECS.find(r=>r.env===ENV&&r.end===e.why);if(fr)acts.push(`<button class="btn" data-openrec="${fr.id}">${ic('disk')}Open the recording</button>`)}
+    else if(rec)acts.push(`<button class="btn ghost" data-openrec="${rec.id}">${ic('disk')}In recording ${recLabel(rec).slice(11)}</button>`);
+    const mini=x=>`<div class="jmini ${x.id===e.id?'on':''}" data-jid="${x.id}"><span class="mono t4">${x.id}</span><div class="jtx" style="flex-wrap:wrap;white-space:normal">${jText(x)}</div><span style="display:flex;gap:4px;align-items:center">${causeHtml(x.from)}${surfHtml(x.from)}</span></div>`;
+    $('#jinsp',app).innerHTML=`<div class="insp-in">
+      <div style="display:flex;align-items:center;gap:8px"><span class="tag mono">${e.change}</span><span class="sp"></span><span class="mono t4">entry ${e.id}</span></div>
+      <h2 class="jh">${jText(e)}</h2>
+      <p class="d">${jGroup(e.change)} · <span class="mono">${ENVN[ENV]}</span>${e.definition?' · a definition belongs to the workspace, so every environment that runs has this entry':''}</p>
+      <div class="prop"><label>Time</label><div class="pv col"><span class="mono t1" style="padding-top:6px">${fmtT(e.at)}</span><span class="note">On the clock of the environment, the clock of its calls.</span></div></div>
+      <div class="prop"><label>Revision</label><div class="pv col"><span class="mono t1" style="padding-top:6px">${e.rev??'none'}</span><span class="note">${revNote}</span></div></div>
+      <div class="prop"><label>Surface</label><div class="pv col"><span style="padding-top:5px">${surfHtml(e.from)}</span><span class="note">${surfNote}</span></div></div>
+      <div class="prop"><label>Cause</label><div class="pv col">${e.from.cause?`<span style="padding-top:5px">${causeHtml(e.from)}</span><span class="note">${e.from.cause==='undo'?'Takes back an earlier change of the tab that sent it.':'Makes again a change that an undo took back.'} Every undo and redo comes from <span class="mono">ui</span>, whatever surface made the change.</span>`:'<span class="t4" style="padding-top:6px">none</span>'}</div></div>
+      ${e.change==='parameter-changed'?`<div class="prop"><label>Parameter</label><div class="pv"><span class="mono t2">${e.parameter}</span><span class="mono t4">${esc(e.old)}</span>→<span class="mono t1">${esc(e.new)}</span></div></div>`:''}
+      ${e.incident&&e.incident.consequences.length?`<div class="prop"><label>Consequences</label><div class="pv col" style="padding-top:6px">${e.incident.consequences.map(c=>`<span class="mono t2" style="font-size:11.5px">${esc(c)}</span>`).join('')}</div></div>`:''}
+      ${acts.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${acts.join('')}</div>`:''}
+      ${same.length>1?`<div class="hr"></div><h3>One change<span class="t4" style="font-weight:400;font-size:12px">${same.length} entries share revision ${e.rev}</span></h3><div style="margin-top:8px">${same.map(mini).join('')}</div>`:''}
+      ${hist.length>1?`<div class="hr"></div><h3>History of ${subjTitle(subj)}<span class="t4" style="font-weight:400;font-size:12px">${hist.at(-1).change.endsWith('made')||hist.at(-1).change==='definition-created'?'since it was made':'as far as the journal goes'}</span></h3><div style="margin-top:8px">${hist.map(mini).join('')}</div>`:''}
+      <div class="hr"></div><h3>As the control plane sends it<span class="t4" style="font-weight:400;font-size:12px">journal-entry</span></h3><div class="req" style="margin:10px 0 0">${jsonHtml(entryJson(e))}</div>
+    </div>`;
+  }
+  const paintAll=()=>{paintCap();paintFbar();paintFacets();paintList();paintInsp()};
+  paintAll();
+  jPaint=()=>{paintCap();paintFbar();paintFacets();paintList();const nav=$('.nav[data-go="journal"] .cnt',app);if(nav)nav.textContent=JOURNAL[ENV].length};
+  app.addEventListener('click',e=>{
+    const t=e.target;
+    const fv=t.closest('[data-jf]'); if(fv){const k=fv.dataset.jf,v=fv.dataset.jv,a=JF[k];a.includes(v)?a.splice(a.indexOf(v),1):a.push(v);paintAll();return}
+    const rm=t.closest('[data-jrm]'); if(rm){const k=rm.dataset.jrm;k==='range'?JF.range=null:JF[k]=[];paintAll();return}
+    const ru=t.closest('[data-openrule]'); if(ru){selRule=+ru.dataset.openrule;show(VIEWS.findIndex(v=>v.k==='rules'));return}
+    const so=t.closest('[data-opensc]'); if(so){selSc=SCENARIOS.findIndex(s=>scName(s)===so.dataset.opensc);show(VIEWS.findIndex(v=>v.k==='scenarios'));return}
+    const orc=t.closest('[data-openrec]'); if(orc){openRecording(orc.dataset.openrec);return}
+    if(t.closest('[data-savecap]')||t.closest('#jsavelast')){captureSheet(ENV);return}
+    if(t.closest('#jcapbtn')){capToggle();paintCap();return}
+    const row=t.closest('[data-jid]'); if(row){jSelId=+row.dataset.jid;paintList();paintInsp();return}
+  });
+  /* other surfaces go on while someone reads: a test arms a rule, fires it, and its lifetime ends it */
+  let k=0;
+  timers.push(setInterval(()=>{const r=ruleById(12);if(!r)return;const s=k++%3;
+    if(s===0&&r.status!=='armed')change('test',()=>arm(r,true));
+    else if(s===1&&r.status==='armed')jlog('rule-fired-by-hand',{rule:rname(r)},{rev:null,from:{surface:'test'}});
+    else if(s===2&&r.status==='armed')change('lifetime',()=>arm(r,false));
+  },5200));
+}
+
+/* ── what happened before this page opened ── */
+(function seedHistory(){
+  seeding=true; const c0=clock;
+  const J=(at,env,from,list,norev)=>{clock=at;jEnv=env;const run=()=>list.forEach(([c,k,o])=>jlog(c,k,{...(o||{}),...(norev?{rev:null,from:typeof from==='string'?{surface:from}:from}:{})}));norev?run():change(from,run);jEnv=null};
+  const A=n=>['rule-armed',{rule:n}], D=n=>['rule-disarmed',{rule:n}];
+  const BG=['hang-order-fetches','leader-churn-on-order-fetches','slow-down-order-producers','throttle-analytics-fetches'];
+  const PRR='producer-recovers-from-leader-churn';
+  J(T(13,33,2,118),'fake','cli',[['scenario-activated',{scenario:PRR,step:'warm-up'}]]);
+  J(T(13,33,40,551),'fake','step',[['step-advanced',{scenario:PRR,step:'leader-churn'}],A('refuse-with-not-leader')]);
+  J(T(13,33,52,9),'fake','step',[D('refuse-with-not-leader'),['step-advanced',{scenario:PRR,step:'slow-recovery'}],A('slow-down-order-producers')]);
+  J(T(13,34,12,9),'fake','step',[D('slow-down-order-producers'),['step-advanced',{scenario:PRR,step:'back-to-normal'}]]);
+  J(T(13,36,0,240),'fake','ui',[['incident-applied',{incident:{incident:'leader moves · orders.eu/3 → broker 2, epoch 8',consequences:['metadata of orders.eu names broker 2 as the leader of partition 3']}}]],true);
+  J(T(13,38,40,118),'proxy','cli',[['scenario-activated',{scenario:'background-noise'}],...BG.map(A)]);
+  J(T(13,41,12,604),null,'file',[['definition-changed',{definition:{selector:'order-producers'}},{all:true}],['definition-changed',{definition:{rule:'lose-heartbeats'}},{all:true}]]);
+  J(T(13,44,30,7),'proxy','test',[['live-rule-made',{rule:'refuse-commits'}],A('refuse-commits')]);
+  J(T(13,44,58,950),'proxy','test',[D('refuse-commits'),['live-rule-deleted',{rule:'refuse-commits'}]]);
+  J(T(13,47,10,2),'proxy','ui',[['capture-started',{}]],true);
+  CAPS.proxy={env:'proxy',after:JID.proxy,at:T(13,47,10,2),live:[]};
+  J(T(13,47,13,480),'proxy','pad',[['live-rule-made',{rule:'coordinator-flaps'}],A('coordinator-flaps')]);
+  J(T(13,47,20,61),'proxy','pad',[['parameter-changed',{rule:'coordinator-flaps',parameter:'chance',old:'10%',new:'25%'}]]);
+  J(T(13,47,31,300),'proxy','pad',[['live-rule-made',{rule:'fence-the-transactional-producer'}],A('fence-the-transactional-producer')]);
+  J(T(13,47,40,12),'proxy',{surface:'ui',cause:'undo'},[D('fence-the-transactional-producer')]);
+  J(T(13,47,42,870),'proxy',{surface:'ui',cause:'redo'},[A('fence-the-transactional-producer')]);
+  CAPS.proxy.until=JID.proxy+1;
+  J(T(13,48,5,500),'proxy','ui',[['capture-stopped',{}]],true);
+  LASTCAP.proxy=buildCapture(CAPS.proxy,T(13,48,5,500)); CAPS.proxy=null;
+  J(T(13,48,40,0),'proxy','api',[A('lose-heartbeats')]);
+  J(T(13,49,10,0),'proxy','lifetime',[D('lose-heartbeats')]);
+  J(T(13,52,0,331),'proxy','cli',[['recording-stopped',{why:'fell-behind'}]],true);
+  J(T(13,55,10,240),'proxy','quick-inject',[['live-rule-made',{rule:'delay-metadata-for-order-ingest'}],A('delay-metadata-for-order-ingest')]);
+  J(T(13,56,2,9),'proxy','ui',[['live-rule-changed',{rule:'delay-metadata-for-order-ingest'}]]);
+  J(T(13,57,44,500),'proxy','ui',[D('delay-metadata-for-order-ingest'),['live-rule-deleted',{rule:'delay-metadata-for-order-ingest'}]]);
+  J(T(13,58,30,0),'fake','test',[['scenario-deactivated',{scenario:PRR}]]);
+  J(T(13,58,31,250),'fake','test',[['scenario-activated',{scenario:'background-noise'}],...BG.map(A)]);
+  J(T(13,59,30,0),'proxy','ui',[['rule-fired-by-hand',{rule:'broker-2-goes-unresponsive'}],['incident-emulated',{incident:{incident:'broker 2 unresponsive',consequences:[]}}]],true);
+  J(T(14,0,5,770),null,'ui',[['definition-created',{definition:{selector:'analytics-fetchers'}},{all:true}]]);
+  J(T(14,1,40,12),'fake','pad',[['live-rule-made',{rule:'coordinator-flaps'}],A('coordinator-flaps')]);
+  clock=c0; seeding=false; capN=0;
+
+  addRec({id:'orders-sim.2026-12-01T16-48-02.871Z',env:'fake',at:T(16,48,2,871),stopAt:T(17,2,40),mode:'full',backend:'simulated',end:'cut-short',unreadable:3,armed:['leader-churn-on-order-fetches'],after:96,old:{n:900,seed:77,sq:3100}});
+  addRec({id:'orders-sim.2026-12-02T12-15-40.003Z',env:'fake',at:T(12,15,40,3),stopAt:T(12,31,5),mode:'full',backend:'simulated',end:'stopped',armed:['hang-order-fetches','leader-churn-on-order-fetches'],scenario:{scenario:'background-noise'},after:212,old:{n:1400,seed:91,sq:9800}});
+  addRec({id:'orders-sim.2026-12-02T13-20-00.450Z',env:'fake',at:T(13,20,0,450),stopAt:T(13,30,40),mode:'full',backend:'simulated',end:'environment-stopped',after:264,old:{n:600,seed:5,sq:15200}});
+  addRec({id:'staging-proxy.2026-12-02T13-39-05.112Z',env:'proxy',at:T(13,39,5,112),stopAt:T(13,52,0,331),mode:'metadata-only',backend:'upstream',end:'fell-behind',armed:BG,scenario:{scenario:'background-noise'},old:{n:1800,seed:4242,sq:21000}});
+  addRec({id:'staging-proxy.2026-12-02T14-02-11.527Z',env:'proxy',at:T(14,2,11,527),mode:'metadata-only',backend:'upstream',armed:['fence-the-transactional-producer','coordinator-flaps',...BG],scenario:{scenario:'background-noise'},from:REQS[0].seq,wall:recStart});
+})();
+
+/* the traffic flows whether or not a recording runs; the clock of the environment follows the wall */
+const wall0=Date.now(), clock0=clock;
+setInterval(()=>{clock=Math.max(clock,clock0+(Date.now()-wall0));const n=1+int(3);for(let i=0;i<n;i++)REQS.push(genReq());if(REQS.length>6000)REQS.splice(0,REQS.length-6000)},450);
+
+
 /* ════════════════════════ mockup switcher ════════════════════════ */
 const VIEWS=[
  {k:'record',name:'Record',desc:'Live traffic per connection with an auto-built index. Click anything to filter, then save as selector or inject. Lies that do not conflict show up together on one call.',render:s=>renderRecord(s,'live')},
@@ -1352,15 +1894,17 @@ const VIEWS=[
  {k:'clients',name:'Clients',desc:'One column per scope. Drag rules between columns to re-scope them. Broker states are incidents, emulated on the proxy.',render:renderClients},
  {k:'scenarios',name:'Scenarios',desc:'Live, Chain and Sequence scenarios with the live set on top: effective probabilities, steps with exact budgets, capture.',render:renderScenarios},
  {k:'world',name:'World',desc:'Only with the fake broker. Broker nodes, topics, partitions, groups and virtual records on a virtual clock. Incidents really happen here. Switch environment in the sidebar footer.',render:s=>{if(ENV!=='fake'){setEnv('fake');toast('Switched to the fake broker. The World view only exists there. Switch back in the sidebar footer.')}renderWorld(s)}},
+ {k:'recordings',name:'Recordings',desc:'Every recording of the process. Start and stop one per environment, open any, and query it with a saved selector, a draft or a filter built on its index. Live traffic follows the stream; a recording is what the engine kept.',render:renderRecordings},
+ {k:'journal',name:'Journal',desc:'What changed in this environment, when, and from which surface. Entries of one revision are one change; undo and redo are marked. Capture reads its steps from here, and save-capture names them.',render:renderJournal},
  {k:'palette',name:'Quick inject ⌘K',desc:'Type a sentence, get a live rule: “delay produce orders.* 750ms 40% order-ingest”. Kinds are labelled where names mix.',render:renderPalette},
 ];
 let cur=0, timers=[];
 function show(i){
   if(i<0)i=0; timers.forEach(clearInterval); timers=[]; padKeys=null; $$('.menu').forEach(m=>m.remove());
-  cur=i; $$('#mtabs button').forEach((b,j)=>b.classList.toggle('on',j===i)); $('#mdesc').textContent=VIEWS[i].desc;
+  jPaint=null; cur=i; $$('#mtabs button').forEach((b,j)=>b.classList.toggle('on',j===i)); $('#mdesc').textContent=VIEWS[i].desc;
   VIEWS[i].render($('#stage')); history.replaceState(null,'','#'+VIEWS[i].k);
 }
-$('#mtabs').innerHTML=VIEWS.map((v,i)=>`<button data-v="${i}"><span class="n">${i+1}</span>${v.name}</button>`).join('');
+$('#mtabs').innerHTML=VIEWS.map((v,i)=>`<button data-v="${i}"><span class="n">${(i+1)%10}</span>${v.name}</button>`).join('');
 $('#mtabs').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b)show(+b.dataset.v)});
 document.addEventListener('keydown',e=>{
   const typing=e.target.closest('input,[contenteditable]');
@@ -1368,8 +1912,9 @@ document.addEventListener('keydown',e=>{
   if(typing)return;
   if(VIEWS[cur].k==='pads'&&/^[1-5]$/.test(e.key)){pScope=PSCOPES[+e.key-1].id;show(cur);return}
   if(padKeys&&padKeys(e))return;
-  if(/^[1-8]$/.test(e.key)){show(+e.key-1);return}
-  if(e.key.toLowerCase()==='r'&&!e.metaKey){recording=!recording;if(recording)recStart=Date.now();show(cur)}
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+  if(/^[0-9]$/.test(e.key)){show((+e.key+9)%10);return}
+  if(e.key.toLowerCase()==='r'&&!e.metaKey){toggleRecording();show(cur)}
   if(e.key.toLowerCase()==='c'&&VIEWS[cur].k==='rules'){$('#newRule')?.click();e.preventDefault()}
 });
 setInterval(()=>$$('[data-elapsed]').forEach(el=>{if(recording)el.textContent=elapsed()}),1000);
