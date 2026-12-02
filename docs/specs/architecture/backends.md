@@ -14,8 +14,8 @@ Everything in front of the backend is the same for both.
 A backend:
 
 - answers a decoded request with the truth,
-- declares its **capabilities**: which incidents it can apply, and which it can only emulate,
-- applies or emulates an incident when the scenario runner fires one,
+- declares its **capabilities**: which incidents it can apply,
+- applies an incident when the scenario runner fires one, or rejects it,
 - reports the endpoints clients should connect to,
 - sends clients to the listener that the engine opens for each endpoint,
 - lets go of a connection when the engine says that it ended.
@@ -110,10 +110,10 @@ the engine lets go of what is left when that time is over.
 
 The scenario runner hands an incident to the backend.
 The backend adds the [consequences](../domains/lies-and-incidents.md#consequences) from the topology of its cluster,
-and applies or emulates the incident and its consequences in one step.
+and applies the incident and its consequences in one step.
 It returns the incident with its consequences, and the journal records both.
 
-A backend rejects an incident that it can neither apply nor emulate,
+A backend rejects an incident that it cannot apply,
 and an incident that cannot happen in the cluster as it is, such as one about a broker the cluster does not have.
 A rejected incident changes nothing.
 
@@ -134,13 +134,13 @@ See [the backend seam](crates.md#the-backend-seam).
 | Capability | Upstream | Simulated |
 |---|---|---|
 | Lies of every kind | ✅ | ✅ |
-| Broker down, unresponsive, back | Emulated, without failover | ✅ |
-| Rebalance | Emulated as a forced rejoin | ✅ |
-| Records expired | Emulated | ✅ |
-| Committed offset reset | Emulated | ✅ |
-| Producer fenced | Emulated | Later, with transactions |
-| Leader moves | ❌ in the first version | ✅ |
-| Coordinator moves | ❌ in the first version | ✅ |
+| Broker down, unresponsive, back | ❌ | ✅ |
+| Rebalance | ❌ | ✅ |
+| Records expired | ❌ | ✅ |
+| Committed offset reset | ❌ | ✅ |
+| Producer fenced | ❌ | Later, with transactions |
+| Leader moves | ❌ | ✅ |
+| Coordinator moves | ❌ | ✅ |
 | Log truncated | ❌ | ✅ |
 | Partition added | ❌ | ✅ |
 | Topic deleted | ❌ | ✅ |
@@ -149,8 +149,17 @@ See [the backend seam](crates.md#the-backend-seam).
 | Virtual clock | ❌, wall clock | ✅ |
 | Reproducible runs | Dice only. The network and the cluster are not reproducible. | ✅ |
 
+Incidents need a broker.
+A proxy lies about calls, and it changes nothing about the cluster behind it: the Upstream backend applies no incident and emulates none.
+It rejects every incident, and the UI does not offer one in front of a real cluster.
+
+A lie stands in where one call is enough.
+The `leader-flap` preset is a refusal with `NOT_LEADER_OR_FOLLOWER` and truthful Metadata:
+the client refreshes its metadata, finds the same leader and retries,
+as it does after an election that brought the leadership back.
+
 A scenario declares the incidents it needs.
-A backend rejects a scenario that needs incidents it cannot apply or emulate,
+A backend rejects a scenario that needs incidents it cannot apply,
 when someone activates the scenario, not halfway through a run.
 The check includes each incident's [consequences](../domains/lies-and-incidents.md#consequences):
 "broker goes down" with `failover: true` needs "leader moves".
@@ -209,22 +218,17 @@ the cluster changed, and the clients find the broker at its new address.
 
 ### Overlay
 
-The overlay is what the Upstream backend lays over the real cluster's answers.
-It holds two things:
-
-- **Address translation.**
-  The overlay rewrites the broker addresses in every response that tells one,
-  so clients connect to the proxy's listeners.
-  It is always on.
-  Without it, clients would bypass GaslightMQ after bootstrap.
-  See [address translation](#address-translation).
-- **Emulated incidents.**
-  An incident stays in the overlay for as long as it is in force.
+The overlay is what the Upstream backend lays over the real cluster's answers: address translation.
+The overlay rewrites the broker addresses in every response that tells one,
+so clients connect to the proxy's listeners.
+It is always on.
+Without it, clients would bypass GaslightMQ after bootstrap.
+See [address translation](#address-translation).
 
 The overlay is part of the backend, not a set of rules.
 Its output is the truth.
-It takes no part in conflicts between lies,
-and rules cannot tell an emulated incident from a real one.
+It takes no part in conflicts between lies.
+It emulates no incident: [incidents need a broker](#capabilities).
 A call keeps the real cluster's answer next to the truth when the overlay changed it,
 so the UI can show both.
 
@@ -257,43 +261,6 @@ Metadata and `DescribeCluster` leave the broker out, and a coordinator on it rea
 The backend opens the endpoint of the broker, the engine opens a listener for it,
 and the next answer names the broker at that listener.
 
-### Emulating incidents
-
-| Incident | Emulation |
-|---|---|
-| Broker down | Close the broker's listener. Drop its connections. Leave it out of Metadata. Report the partitions it led as leaderless, and the coordinators it hosted as unavailable. |
-| Broker unresponsive | Accept connections on the broker's endpoint, never answer. |
-| Broker back | Open the listener again. Stop changing Metadata. |
-| Rebalance | Answer each member's next heartbeat with `REBALANCE_IN_PROGRESS`, or with `FENCED_MEMBER_EPOCH` for the consumer protocol, so the member rejoins. The real coordinator decides what happens next. |
-| Records expired | Answer fetches below the new log start offset with `OFFSET_OUT_OF_RANGE`. Report the new offset in `ListOffsets` and in Fetch responses. The emulation ends when the real log start offset passes it. |
-| Committed offset reset | Answer `OffsetFetch` for the partition with the new offset, until the group commits that partition again. |
-| Producer fenced | Refuse the producer's transactional calls with `PRODUCER_FENCED`, until it calls `InitProducerId` again. |
-
-An emulation only fools clients that go through GaslightMQ.
-The UI marks emulated incidents as emulated.
-
-### What the first version does not emulate
-
-"Leader moves" and "coordinator moves" look like one more rewrite, and are not.
-
-- **Split routing.**
-  After a move, a client sends a partition's calls to the new leader's endpoint,
-  together with partitions that broker really leads.
-  The backend has to split one Produce or Fetch over two real brokers and merge the answers,
-  including the long-poll behaviour of Fetch.
-- **Leader epochs.**
-  A believable move bumps the leader epoch.
-  The real brokers do not know that epoch,
-  so the backend has to translate epochs in every request and response that carries one.
-
-The `leader-flap` preset covers the most common test without either:
-a refusal with `NOT_LEADER_OR_FOLLOWER` and truthful Metadata.
-The client refreshes its metadata, finds the same leader and retries,
-as it does after an election that brought the leadership back.
-
-"Log truncated" would have to hide real records and renumber new ones.
-The Upstream backend does not emulate it.
-
 ### Fetch sessions
 
 A client with an incremental fetch session only names the partitions that changed,
@@ -322,7 +289,6 @@ On the proxy, the real cluster still reacts to what it did or did not receive.
 | Refusal after the response | The request took effect. Records are written, offsets are committed, the transaction is ended. |
 | Silence, hang-up or delay before forwarding on `Heartbeat` or `JoinGroup` | The coordinator can expire the member and start a real rebalance. |
 | Silence or hang-up in the middle of a transaction | The transaction stays open until it times out. Until then it holds back read-committed consumers of its partitions. |
-| Producer fenced (emulated) | The same, until the producer calls `InitProducerId` again. |
 
 The UI shows these effects next to the preset.
 
@@ -345,6 +311,7 @@ so every call and every client sees one consistent state.
 The broker owns the virtual [clock](README.md#clock), and the proxy in front of it reads the same clock.
 Time triggers, timeouts and arriving records all advance together,
 and tests can speed the clock up or step it.
+See [the clock of a broker](#the-clock-of-a-broker).
 
 The first version leaves out transactions.
 The broker does not advertise the transactional APIs,
@@ -356,9 +323,145 @@ A broker answers truthfully from its World.
 Every lie about a simulated cluster comes from the proxy in front of the broker.
 Lies therefore happen in one place, for both backends.
 
-A broker also runs alone, with its own listeners and no proxy.
-It is then a truthful fake Kafka.
-Incidents still change its World, and no rule applies.
+A broker always stands behind a proxy.
+It has no listeners of its own: clients reach it through the listeners of its proxy, and through nothing else.
+A proxy with no rule armed passes every call untouched, so the cluster behind it is a truthful fake Kafka.
+Incidents still change its World.
+
+### What the broker speaks
+
+The broker imitates one version of Kafka: the version that this workspace tests against,
+which is the version of the [real cluster in its tests](crates.md#a-real-cluster-in-a-test).
+For every API below, it advertises the versions that a broker of that Kafka advertises, and answers each of them as that broker does.
+No table here repeats those versions: a test asks the real broker for its `ApiVersions`, and compares.
+
+| Part of the broker | APIs |
+|---|---|
+| The cluster and its topics | `ApiVersions`, Metadata, `DescribeCluster`, `DescribeTopicPartitions`, `FindCoordinator`, `CreateTopics`, `DeleteTopics`, `CreatePartitions`, `DescribeConfigs` |
+| The log | Produce, Fetch, `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords`, `InitProducerId` |
+| Groups, classic protocol | `JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup` |
+| Groups, consumer protocol | `ConsumerGroupHeartbeat`, `ConsumerGroupDescribe` |
+| Groups, both protocols | `OffsetCommit`, `OffsetFetch`, `DescribeGroups`, `ListGroups`, `DeleteGroups` |
+
+- **It advertises what it speaks, and nothing else.**
+  A client reads from `ApiVersions` that the rest is not there:
+  transactions, SASL, ACLs, quotas, changes of a configuration, share groups and client telemetry.
+- **A client that is too old for that Kafka is too old for the broker.**
+  It finds no version of an API in common, as it would against the real cluster.
+- **A request that the broker does not speak ends the connection.**
+  A broker of Kafka closes the connection of a client that sends an API or a version that it did not advertise.
+  The broker has [no answer for that call](#answers), and none will come:
+  the session closes, and records that the backend closed it.
+  `ApiVersions` is the exception, as in Kafka: a version that the broker does not know is answered with
+  `UNSUPPORTED_VERSION` and the versions that it does know.
+- **The listeners speak plain Kafka.**
+  The broker has no TLS and no SASL, so a client that is configured for either does not connect.
+- **A request is answered by the node whose endpoint it arrived on.**
+  A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
+  and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
+  No node serves a Fetch as a follower.
+- **Records are record batches of the current format.**
+  The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
+  Before it appends, it checks what a broker of Kafka checks: the checksum, the size against `max.message.bytes`,
+  the in-sync replicas against `min.insync.replicas` for a Produce that asks for all of them,
+  and the sequence numbers of an idempotent producer.
+- **Producers are idempotent, and not transactional.**
+  `InitProducerId` without a transactional ID gives a producer its ID and its epoch.
+  With a transactional ID it is answered with `UNSUPPORTED_VERSION`, and so is a `FindCoordinator` for a transaction:
+  that error ends the attempt, where a coordinator that is "not available" would keep the client waiting until its own timeout.
+- **A call waits on the clock of the broker.**
+  A Fetch waits for its minimum of bytes for as long as it says.
+  A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.
+  A member that sends no heartbeat within its session timeout leaves the group.
+  The broker answers a call that waited under its [call ID](identity.md#call-id), when the wait ends.
+- **No fetch session**, as [fetch sessions](#fetch-sessions) says.
+
+### The nodes of a simulated cluster
+
+One broker simulates a whole cluster.
+Its [World](../domains/world.md) says which broker nodes the cluster has, and the state of each one: live, unresponsive or down.
+
+- **Every node is an endpoint.**
+  The broker [reports](#endpoints) the bootstrap endpoint and one endpoint for each node.
+  The proxy opens a listener for each, on the [listeners of its environment](storage.md#brokers), with the ports in the order of the node IDs.
+- **The state of a node is the state of its endpoint.**
+
+  | A node is | Its endpoint | A request there |
+  |---|---|---|
+  | Live | Open | Is answered. |
+  | Unresponsive | Open | Is taken, and never answered. The call stays in flight until its session ends. |
+  | Down | Closed | Does not arrive: the proxy closed the listener and every session on it. |
+
+- **The live node with the lowest ID answers on the bootstrap endpoint.**
+  The bootstrap endpoint is open while a node of the cluster is live or unresponsive.
+  When no node is live, nobody answers there.
+- **An answer names a node at the listener of its endpoint.**
+  The engine tells the broker the address that each listener got, as it tells every backend.
+  Metadata, `DescribeCluster`, `FindCoordinator` and the answers that name a new leader then name that address,
+  on the host under which clients see the proxy, or under the [advertised listener](storage.md#brokers) of its port.
+  A node that is down is left out, and a node that is unresponsive is named: a client learns that it is unresponsive by talking to it.
+- **A group has one coordinator, and the World holds it.**
+  The first request that names a group gives it a coordinator, by the rule with which Kafka picks one:
+  Kafka's hash of the group ID picks one of the nodes, counted in the order of their IDs.
+  The same group gets the same coordinator in every run.
+  It stays until a "coordinator moves" incident, also while its node is down:
+  the group then has no coordinator, and `FindCoordinator` answers `COORDINATOR_NOT_AVAILABLE`.
+
+### The configuration of a simulated cluster
+
+A broker has Kafka's own properties, as [a Kafka client has](crates.md#principles):
+the name, the meaning, the unit and the default of the property of a broker of Kafka.
+The [world definition](../domains/world.md#seeding) sets them, for the cluster and for a topic, so a World behaves the same wherever it runs.
+The broker has a property only for behaviour that it has, and `DescribeConfigs` answers with those and with no other.
+
+| Property of the cluster | Default | The broker |
+|---|---|---|
+| `auto.create.topics.enable` | `true` | Creates a topic that a Metadata request names and the World does not have, when the request allows it. |
+| `num.partitions` | `1` | Gives a topic that many partitions when nobody says how many. |
+| `default.replication.factor` | `1` | Gives a partition that many replicas when nobody says how many. |
+| `message.max.bytes` | `1048588` | Is the `max.message.bytes` of a topic that sets none. |
+| `min.insync.replicas` | `1` | Is the `min.insync.replicas` of a topic that sets none. |
+| `group.initial.rebalance.delay.ms` | `3000` | Waits that long for more members before the first rebalance of an empty group. |
+| `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
+| `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |
+| `group.consumer.heartbeat.interval.ms` | `5000` | Tells a member of the consumer protocol to send a heartbeat that often. |
+
+| Property of a topic | Default | The broker |
+|---|---|---|
+| `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
+| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. |
+| `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+
+Nothing retains or compacts by itself.
+Records leave a log through a "records expired" incident or a `DeleteRecords` call, and in no other way.
+
+What clients produce stays in memory, and nothing bounds it until `broker.storage` of its [environment](storage.md#environments) does.
+With it, a World keeps that many bytes of produced records, and a Produce that finds no room is answered with `KAFKA_STORAGE_ERROR`, as on a broker whose disk is full.
+That property is ours, and Kafka has none like it: it bounds the memory of the process, and not the behaviour of the cluster.
+
+### The clock of a broker
+
+The clock of a broker is virtual, and it is the clock of the whole environment:
+the broker, the proxy in front of it, its rules, its scenario and its journal read it.
+
+- **It starts with the World.**
+  Its first instant is the `start` of the [world definition](../domains/world.md#seeding), and it runs at the speed of real time from the moment the environment starts.
+- **Someone can pause it, set its speed, and step it.**
+  A speed is a whole number of times real time.
+  A step moves the clock forward by a duration, at once, whether it runs or stands still.
+  The clock never goes back.
+- **A step skips nothing.**
+  It moves the clock through every instant that something waits for, in the order of those instants:
+  a Fetch that waits, a session timeout, a delay of a lie, the lifetime of a rule and the end of a step.
+  A wait that ends at an earlier instant ends before one at a later instant.
+  What a wait of the proxy then does runs in the task of its session, and a step does not wait for it.
+- **Real clients live in real time.**
+  A client counts its own timeouts on its own clock.
+  At sixty times real time, a session timeout of 45 seconds is over in less than one, and a client that sends a heartbeat every three seconds is late.
+  On a clock that stands still, a Fetch that waits for records never ends, and the client gives up after its request timeout.
+  A test that steps the clock therefore uses clients whose waits it controls, or steps over what it wants to skip and no further.
+- **Changing the clock is an operation of the [control plane](control-plane.md#resources).**
+  The journal of the environment records it.
 
 ### Staying faithful
 
@@ -378,7 +481,7 @@ An [environment](storage.md#environments) says which registry belongs to it.
 
 | Environment has | Registry | Used for |
 |---|---|---|
-| A broker | Built in. It serves the schemas of the workspace over the registry's HTTP interface. | Consumers decode the broker's [records](../domains/world.md#schemas). |
+| A broker | Built in. It serves the schemas that the topics of its World name, over the registry's HTTP interface. | Consumers decode the broker's [records](../domains/world.md#schemas). |
 | A proxy in front of a real cluster | The real one, by URL. | The proxy decodes records for data lies, and the UI shows records decoded. |
 
 ```yaml
@@ -394,12 +497,46 @@ schema_registry:
 The URL of a real registry holds no user name and no password, because [no file holds a secret](storage.md#secrets).
 The error for such a URL does not repeat it.
 
+### The built-in registry
+
 The built-in registry gives every schema an ID that follows from the workspace alone,
 so the bytes of a record are the same in every run.
 A subject is named after its topic, such as `orders.eu-value`, unless the topic says otherwise.
+[Schemas](../domains/world.md#schemas) says how a World gets its subjects and their IDs.
 
 The built-in registry answers truthfully.
 Rules do not apply to it.
+
+It speaks the HTTP interface that the clients of a schema registry speak, as far as a client needs it to read and to write records.
+Every body is JSON, with the content type `application/vnd.schemaregistry.v1+json`.
+
+| Request | Answer |
+|---|---|
+| `GET /subjects` | The subjects, in the order of their names. |
+| `GET /subjects/{subject}/versions` | `[1]`: a subject has one version. |
+| `GET /subjects/{subject}/versions/{version}` | The subject, its ID, its version, the type of its schema and the schema. `{version}` is `1` or `latest`. |
+| `GET /subjects/{subject}/versions/{version}/schema` | The schema alone. |
+| `GET /schemas/ids/{id}` | The schema of that ID, and its type. |
+| `GET /schemas/ids/{id}/versions` | Every subject that has the schema, with its version. |
+| `GET /schemas/types` | `["AVRO", "JSON", "PROTOBUF"]`. |
+| `POST /subjects/{subject}` | The subject, its ID and its version, when the subject has the schema of the body. |
+| `POST /subjects/{subject}/versions` | `{ "id": … }`, when the subject has the schema of the body: a producer that registers the schema it writes with gets the ID that the World gave it. |
+| `GET /config`, `GET /config/{subject}` | `{ "compatibilityLevel": "NONE" }`. |
+| `GET /mode` | `{ "mode": "READONLY" }`. |
+
+- **The registry is read-only.**
+  Its schemas are files of the workspace, so no request changes them.
+  A registration of a schema that the subject does not have, and every other request that would change something,
+  is refused with status `422` and the error code `42205`, as a registry in read-only mode refuses it.
+- **Two schemas are the same when their format reads them as the same schema.**
+  The spacing of a schema does not count, and neither does the order of the keys of a JSON document.
+- **What is not there is not found.**
+  A subject, a version or an ID that the registry does not have is answered with status `404`
+  and the error code of the interface for it: `40401`, `40402` and `40403`.
+  A schema that does not read is answered with `422` and `42201`.
+- **It is a listener of its environment.**
+  It starts and stops with the environment, and its address [must not overlap](storage.md#several-environments-in-one-process) another listener.
+- **It speaks plain HTTP**, without TLS and without credentials.
 
 ## One UI for both
 
@@ -408,9 +545,8 @@ The environment switcher changes which environment the UI shows.
 Nothing restarts, and no client loses its connection.
 
 - Views and actions that work on both backends look the same.
-- Emulated incidents carry an *emulated* badge.
-- Incidents a backend cannot do are disabled, with the reason.
+- Incidents are offered only for an environment with a broker.
 - The World view appears only when the environment has a broker.
-- An environment with a broker alone shows the World view and the traffic, and no rules.
+- Every other view is there for every environment, because every environment has a proxy.
 
 A recording made on the Upstream backend can [seed](../domains/world.md#seeding) a World for the Simulated backend.

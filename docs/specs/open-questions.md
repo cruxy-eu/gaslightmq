@@ -11,10 +11,6 @@ The second part lists the decisions that were settled, with the reason and the s
   The Upstream backend declines [fetch sessions](architecture/backends.md#fetch-sessions) by rewriting each Fetch.
   The rewrite needs a check against KIP-227 and against the Java client and librdkafka,
   including the extra bandwidth for clients with many partitions.
-- **Does the forced rejoin behave the same for both group protocols?**
-  [Emulating a rebalance](architecture/backends.md#emulating-incidents) relies on how clients react to
-  `REBALANCE_IN_PROGRESS` and `FENCED_MEMBER_EPOCH`.
-  Both need a test against real clients.
 
 ### Identity
 
@@ -79,11 +75,6 @@ The second part lists the decisions that were settled, with the reason and the s
 
 ### Backends
 
-- **How should "leader moves" reach the proxy?**
-  The first version [does not emulate it](architecture/backends.md#what-the-first-version-does-not-emulate).
-  One way is split routing with leader epoch translation.
-  Another is to really move the leader through the admin API,
-  which gives up the rule that the proxy never changes the real cluster.
 - **When do transactions come to the fake broker?**
   They bring "producer fenced" to the Simulated backend,
   and incidents for a transaction that hangs or times out.
@@ -120,7 +111,7 @@ The second part lists the decisions that were settled, with the reason and the s
 
 | Question | Decision | Reason |
 |---|---|---|
-| How far does incident emulation go on Upstream? | As far as the overlay can hold all the state: broker down, unresponsive and back, rebalance as a forced rejoin, records expired, committed offset reset, producer fenced. See [capabilities](architecture/backends.md#capabilities). | Anything more needs split routing or epoch translation. |
+| Does the proxy emulate incidents in front of a real cluster? | No. A proxy lies about calls, and its backend rejects every incident. See [capabilities](architecture/backends.md#capabilities). | Incidents are what the broker is for. |
 | Does a session get its own connection to the real cluster? | Yes. The Upstream backend opens one for every connection of a client. See [connections to the cluster](architecture/backends.md#connections-to-the-cluster). | A broker handles the requests of one connection one at a time, so on a shared connection one Fetch that waits holds back every other client. |
 | Does the Upstream backend give up on a broker that does not answer? | No. The call stays in flight until the client gives up. The backend only limits how long it waits for a connection to open. | A Fetch and a `JoinGroup` wait for as long as the client asked, and the client has a timeout of its own. |
 | Can a proxy front a fake broker? | Yes. That is how a fake cluster lies: a proxy in front of a [broker](architecture/backends.md#a-broker-never-lies), in one process, without a socket. | A broker never lies, so lies still happen in one place. |

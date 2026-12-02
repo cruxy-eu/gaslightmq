@@ -273,7 +273,10 @@ The engine validates the whole workspace when it loads it, when it [reloads](#re
 
 - every reference resolves: the selector and the preset of a rule, the rules of a scenario and of its steps,
   the selectors and presets of the rules a scenario owns, the selector of a step that ends on calls,
-  and the rows and columns of a pad layout,
+  the rows and columns of a pad layout, and the world of the broker of an environment,
+- every world reads as the start of a World: the templates, the schemas and the data files that it names are there,
+  and they fit each other, as [schemas](../domains/world.md#schemas) says;
+  the engine reads the files of a world for that when it loads, when it reloads, and when someone changes that world,
 - no two rules share a name, whether the workspace or a scenario holds them,
 - every selector uses known fields,
 - every secret is a reference, not a value.
@@ -328,6 +331,11 @@ It is an [operation of the control plane](control-plane.md#resources): `gmq relo
 - **A change that a reload takes in has the surface `file`.**
   The [journal](../domains/observation.md#journal) records each one, whoever asked for the reload.
   Nobody undoes it in the UI.
+- **A World that runs keeps the definition it started with.**
+  A reload takes in a world that changed, as it takes in every definition, and the journal records it.
+  The broker of an environment that runs goes on with the World that it has: its topics, its records and its clock.
+  The next start of the environment reads the new definition.
+  A world that an environment of the workspace names is not deleted, by a reload or by a request.
 - **A store in memory has nothing to reload**, so a reload [without a workspace](#without-a-workspace) changes nothing.
 - **Nothing changes before the reload is taken.**
   Every store reads its files again and holds what it read aside, and the workspace compares and validates.
@@ -460,8 +468,8 @@ The [snapshot](control-plane.md#live-stream) says it beforehand, so a surface ca
 ## Environments
 
 An environment describes the instances that run together:
-a proxy, a broker, or a proxy in front of a broker.
-It says where they listen and what stands behind them.
+a proxy in front of a real cluster, or a proxy in front of a broker.
+It says where the proxy listens and what stands behind it.
 Environments are definitions in the workspace.
 
 A proxy in front of a real cluster:
@@ -500,27 +508,29 @@ proxy:
     advertise: localhost
 ```
 
-A broker alone.
-It has its own listeners, and nothing lies:
-
-```yaml
-# environments/plain-kafka.yaml
-name: plain-kafka
-broker:
-  world: orders-sim
-  listen:
-    bootstrap: 0.0.0.0:39092
-    brokers: 0.0.0.0:39093-39192
-    advertise: localhost
-```
+A broker never stands alone: clients reach it through its proxy.
+An environment with a `broker` and no `proxy` does not read, and neither does a `broker` with a `listen` of its own.
+A fake cluster that nobody lies about is the environment above with no rule armed.
 
 The name of an environment follows the same rule as the [name of a rule](../domains/rules.md#names),
 and so does the name of the world that a broker names.
 An environment can have a `title`, which follows the rule for the [title of a rule](../domains/rules.md#titles).
 
-An environment has one of these three shapes.
+An environment has one of these two shapes.
 A proxy stands in front of its `upstream` or in front of the broker of its environment, and never in front of both.
-A broker behind a proxy has no listeners of its own, because clients reach it through the proxy.
+A broker has no listeners of its own, because clients reach it through the proxy.
+
+A broker keeps what clients produce in memory, and nothing bounds that until `storage` does:
+
+```yaml
+broker:
+  world: orders-sim
+  storage: 1GiB        # the bytes of produced records that the World keeps at most
+```
+
+Without `storage`, the World keeps every record that clients produce.
+With it, a Produce that finds no room is answered with `KAFKA_STORAGE_ERROR`, as on a broker whose disk is full, and the World stays as it was.
+See [the configuration of a simulated cluster](backends.md#the-configuration-of-a-simulated-cluster).
 
 The bootstrap listener and the broker listeners use different ports.
 A listener on port `0` takes a free port that the system picks.
@@ -581,6 +591,9 @@ listen:
 Every broker of the cluster then needs a pin.
 
 The brokers of a simulated cluster come from the [world definition](../domains/world.md#seeding).
+Every node of the World gets a listener, with the ports of a range in the order of the node IDs, a free port each, or its pin.
+The nodes of a World never change, so a range or the pins that do not hold them all are an error at the start.
+See [the nodes of a simulated cluster](backends.md#the-nodes-of-a-simulated-cluster).
 
 ### Several environments in one process
 

@@ -259,8 +259,8 @@ and keeps it as a reproducible test.
 ## Portability
 
 A scenario that uses only lies runs on every backend.
-A scenario that uses incidents runs where the backend can apply or emulate those incidents
-and their [consequences](lies-and-incidents.md#consequences).
+A scenario that uses incidents runs in front of a broker, which applies those incidents
+and their [consequences](lies-and-incidents.md#consequences), and nowhere else.
 The backend of an environment checks a scenario's requirements when someone activates the scenario there,
 and rejects the activation with the list of unsupported incidents.
 The workspace does not check them: it serves every environment, and each has a backend of its own.
