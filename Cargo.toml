@@ -35,6 +35,7 @@ members = [
     "crates/gaslightmq_rule",
     "crates/gaslightmq_rule/conformance",
     "crates/gaslightmq_scenario",
+    "crates/gaslightmq_schema",
     "crates/gaslightmq_scenario/conformance",
     "crates/gaslightmq_selector",
     "crates/gaslightmq_selector/conformance",
@@ -106,6 +107,7 @@ gaslightmq_rule = { path = "crates/gaslightmq_rule" }
 gaslightmq_rule_conformance = { path = "crates/gaslightmq_rule/conformance" }
 gaslightmq_scenario = { path = "crates/gaslightmq_scenario" }
 gaslightmq_scenario_conformance = { path = "crates/gaslightmq_scenario/conformance" }
+gaslightmq_schema = { path = "crates/gaslightmq_schema" }
 gaslightmq_selector = { path = "crates/gaslightmq_selector" }
 gaslightmq_selector_conformance = { path = "crates/gaslightmq_selector/conformance" }
 gaslightmq_session = { path = "crates/gaslightmq_session" }
@@ -141,6 +143,10 @@ getrandom = "0.4"
 gloo-net = { version = "0.8", default-features = false, features = ["http", "websocket"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 indexmap = "2"
+# Only `gaslightmq_schema` names it, behind its feature `json`: it checks a value against a JSON Schema. No feature
+# reaches for a schema that another file or a URL holds, because a schema names no other one. It turns on
+# `float_roundtrip` of `serde_json`.
+jsonschema = { version = "0.55", default-features = false }
 kafka-protocol = "0.17"
 # Only `gaslightmq_recording_segments_fs` names it: a sealed segment is mapped into memory, and its bytes go to the
 # codec as ranges of the map.
