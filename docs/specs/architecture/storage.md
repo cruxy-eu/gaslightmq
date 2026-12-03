@@ -178,7 +178,7 @@ gaslight/
 ├── layouts/
 │   └── order-desk.yaml
 ├── worlds/
-│   └── orders-sim.yaml
+│   └── orders-world.yaml
 ├── schemas/                 # record schemas: Avro, Protobuf, JSON Schema
 │   └── order.avsc
 ├── templates/               # how the broker fills a record
@@ -500,7 +500,7 @@ The proxy has no `upstream`, so its backend is the broker of the same environmen
 # environments/orders-sim.yaml
 name: orders-sim
 broker:
-  world: orders-sim
+  world: orders-world
 proxy:
   listen:
     bootstrap: 0.0.0.0:29092
@@ -527,7 +527,7 @@ A broker keeps what clients produce in memory, and nothing bounds that until `st
 
 ```yaml
 broker:
-  world: orders-sim
+  world: orders-world
   storage: 1GiB        # the bytes of produced records that the World keeps at most
 ```
 
