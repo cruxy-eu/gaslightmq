@@ -117,6 +117,8 @@ Every command takes `--log` or `GMQ_LOG`: how much of what GaslightMQ logs reach
 from `off` through `error`, `warn`, `info` and `debug` to `trace`. It is `warn` until someone names another level.
 The standard output holds what the command did, one thing per line, and no log line.
 
+`gmq proxy` describes [an environment without a file](#environments): a proxy in front of a real cluster.
+
 One command starts environments: `gmq start`.
 `gmq run` starts one with a scenario, `gmq init` creates a workspace, and `gmq reload` and `gmq health` ask a process that runs.
 
@@ -218,9 +220,8 @@ each endpoint that accepts connections with its address, and where the control p
 `ready` comes last, so a script or a test waits for it.
 `SIGINT` and `SIGTERM` stop the control plane and then the environments.
 
-Today the binary has the start of one environment from flags, in front of a real cluster, under its first name: `gmq proxy --upstream`.
-`gmq reload` and `gmq health` are there too.
-The name `gmq start`, saved environments, `--simulated`, `gmq run` and `gmq init` come next.
+Today the binary starts one environment without a file, in front of a real cluster, and has `gmq reload` and `gmq health`.
+Saved environments, `--simulated`, `gmq run` and `gmq init` come next.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
 plane, `http://127.0.0.1:7092` by default. Until `gaslight.yaml` is read, neither takes `--workspace`.
