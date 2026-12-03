@@ -138,6 +138,7 @@ fn Sidebar() -> Element {
             NavLink { to: Route::Record {}, on: matches!(route, Route::Record {}), shape: Shape::Record, label: "Live traffic", count: calls.map(|calls| calls.to_string()) }
             NavLink { to: Route::Recordings {}, on: matches!(route, Route::Recordings {}), shape: Shape::Disk, label: "Recordings", count: recordings }
             NavLink { to: Route::Rules {}, on: matches!(route, Route::Rules {}), shape: Shape::Zap, label: "Rules", count: armed.map(|armed| format!("{armed} armed")) }
+            NavLink { to: Route::Clients {}, on: matches!(route, Route::Clients {}), shape: Shape::Users, label: "Clients", count: None }
             NavLink { to: Route::Pads {}, on: matches!(route, Route::Pads {}), shape: Shape::Grid, label: "Pads", count: None }
             NavLink { to: Route::Scenarios {}, on: matches!(route, Route::Scenarios {}), shape: Shape::Play, label: "Scenarios", count: scenario }
             NavLink { to: Route::Journal {}, on: matches!(route, Route::Journal {}), shape: Shape::Book, label: "Journal", count: entries }
@@ -149,7 +150,6 @@ fn Sidebar() -> Element {
             }
             div { class: SECTION, "Later" }
             Later { shape: Shape::Globe, label: "World" }
-            Later { shape: Shape::Users, label: "Clients" }
             div { class: "mt-auto flex flex-col gap-2 px-0.5 pt-3.5 pb-0.5",
                 ActiveScenario {}
                 Unsaved {}

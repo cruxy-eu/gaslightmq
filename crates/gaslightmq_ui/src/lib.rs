@@ -40,8 +40,10 @@
 //! captured until someone saves it as a scenario. The module [`journal`] holds what the Journal view knows of the
 //! journal of each environment, and decides which entries a filter lets through, which are one change, and what the
 //! history of a rule is. The module [`recordings`] holds the recordings of the process as the tab listed and opened
-//! them, and the query of the one someone opened. The module [`text`] writes times and the values of a call, and the
-//! module [`clients`] gives each client the colour it shows in.
+//! them, and the query of the one someone opened. The module [`clients`] holds what the Clients view decides: the
+//! clients of the environment shown as the tab listed them, the board with one column per scope, and the update that
+//! a drop of a rule on another column sends; it also gives each client the colour it shows in. The module [`text`]
+//! writes times and the values of a call.
 //!
 //! # The live stream
 //!
