@@ -191,28 +191,41 @@ let staging = gaslightmq::Proxy::in_front_of(cluster).start().await?;
 let fake = gaslightmq::Broker::of(world).start().await?;
 ```
 
-A `Broker` of the facade is a proxy with a broker behind it, as `gmq broker` is.
+A `Broker` of the facade is a proxy with a broker behind it, as `gmq start --simulated` starts one.
 The sketch shows the shape of the interface, not its final names.
 
 ## Deployment shapes
 
 | Command | Starts | Use |
 |---|---|---|
-| `gmq proxy --upstream kafka:9092` | A proxy in front of a real cluster | Explore with the UI. Needs no workspace. |
-| `gmq broker --world orders-sim` | A proxy in front of a broker | A fake cluster: a truthful fake Kafka until someone arms a rule. Explore with the UI. |
-| `gmq start --env <environment> …` | One or more [environments](storage.md#environments) from the workspace | Several proxies in one process, each in front of its cluster or its broker, with one UI. |
-| `gmq run <scenario> --env <environment>` | One environment | Run a scenario without the UI, for example in CI. Exit when the last step ends, or when stopped. |
+| `gmq start --upstream kafka:9092` | A proxy in front of a real cluster | Explore with the UI. Needs no workspace. |
+| `gmq start --simulated` | A proxy in front of a broker that starts empty | A fake cluster: a truthful fake Kafka until someone arms a rule. Needs no workspace. |
+| `gmq start --simulated --world orders-world` | A proxy in front of a broker that starts from a world | A fake cluster with its topics and its records. Explore with the UI. |
+| `gmq start <environment> …` | One or more saved [environments](storage.md#environments) of the workspace | Several proxies in one process, each in front of its cluster or its broker, with one UI. |
+| `gmq run <environment> --scenario <scenario>` | One environment | Run a scenario without the UI, for example in CI. Exit when the last step ends, or when stopped. |
 | `gmq health` | Nothing | Ask a process that runs whether every environment it was started with runs. The health check of a container. |
 | `gmq reload` | Nothing | Ask a process that runs to [read the files of its workspace again](storage.md#reloading), after someone edited them. |
 | Library and testcontainers | Instances in a test | Create a proxy in front of a real cluster or of a broker from a test, drive it through the control plane, assert on explanations. |
+
+One command starts environments: `gmq start`.
+It has two forms, and they do not mix.
+
+- **A name is a saved environment.**
+  `gmq start checkout-test` starts the environment that the file of `checkout-test` describes.
+- **Without a name, one flag says what stands behind the proxy.**
+  `--upstream <cluster>` is a real cluster, and `--simulated` is a broker.
+  `--world` belongs to `--simulated`: it names the world that the broker starts from, and without it the broker starts [empty](../domains/world.md).
+  Such an environment has no file, and it is called `proxy` or `broker`.
+
+A saved environment says what stands behind its proxy in its file, so no flag says it again:
+`gmq start checkout-test --upstream …` is refused.
+`gmq run` has the two forms of `gmq start`, for one environment, and needs `--scenario`.
+See [the flags of gmq](storage.md#the-flags-of-gmq).
 
 Every command that starts an instance takes `--no-control` to run without a control plane.
 It takes its [workspace](storage.md#workspace) from `--workspace`, and from the directory it runs in when the flag is not there.
 
 `gmq init` creates a new workspace.
-The flags of `gmq proxy` and `gmq broker` describe an environment without a file.
-`gmq proxy` is the proxy in front of a real cluster and nothing else: it needs `--upstream`, and takes no world.
-`gmq broker` is the proxy in front of a broker: it needs `--world`, and takes no upstream.
 
 `gmq health` asks the [control plane](control-plane.md#resources) of the process, and exits with a failure when an environment does not run or nothing answers.
 `gmq reload` asks it too, and exits with a failure and every error when the files do not fit.

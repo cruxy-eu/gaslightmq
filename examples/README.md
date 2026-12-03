@@ -39,7 +39,7 @@ Every example uses one or both of these:
 - A **broker** is a fake Kafka cluster. It owns the data.
 - A **proxy** stands in front of a broker or a real cluster. It owns the lies: errors, delays and the rest.
 
-A broker always has a proxy in front of it, and `gmq broker` starts both.
+A broker always has a proxy in front of it, and `gmq start --simulated` starts both.
 Examples 01 to 03 arm no rule, so their proxy passes every call untouched.
 
 ## What a definition file holds

@@ -1,5 +1,5 @@
 # Both environments start with a plain `gmq start`.
-environments: [shop, staging]
+environments: [checkout-test, staging]
 
 control:
   listen: 0.0.0.0:7092

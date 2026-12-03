@@ -23,8 +23,8 @@ spec:
           image: ghcr.io/cruxy-eu/gaslightmq:latest
           args:
             - start
+            - staging-proxy
             - --workspace=/workspace/gaslight
-            - --env=staging-proxy
           ports:
             - { name: kafka, containerPort: 9092 }
             - { name: control, containerPort: 7092 }

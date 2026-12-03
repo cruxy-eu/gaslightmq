@@ -9,13 +9,13 @@ Level: easy.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml` | A fake cluster with an `orders` topic of a hundred million records. |
+| `worlds/orders-world.yaml` | A fake cluster with an `orders` topic of a hundred million records. |
 | `templates/order.json` | What one order looks like. |
 
 ## Run
 
 ```sh
-gmq broker --world shop
+gmq start --simulated --world orders-world
 kcat -b localhost:9092 -C -t orders -p 0 -o 30000000 -c 3
 ```
 
@@ -25,6 +25,6 @@ kcat -b localhost:9092 -C -t orders -p 0 -o 30000000 -c 3
 - The consumer jumps to offset thirty million of partition 0 and prints three orders.
 - Every run prints the same three orders.
   A record follows from the world file, the partition and the offset, and from nothing else.
-- Change `seed` in `worlds/shop.yaml` and the orders change.
+- Change `seed` in `worlds/orders-world.yaml` and the orders change.
 
 *This example shows the target design. It does not run yet.*

@@ -9,13 +9,13 @@ Level: medium.
 | File | Holds |
 |---|---|
 | `schemas/order.avsc` | The Avro schema of an order. |
-| `worlds/shop.yaml` | A fake cluster whose `orders` topic uses that schema. |
-| `environments/shop.yaml` | The fake cluster, and a built-in schema registry next to it. |
+| `worlds/orders-world.yaml` | A fake cluster whose `orders` topic uses that schema. |
+| `environments/checkout-test.yaml` | The fake cluster, and a built-in schema registry next to it. |
 
 ## Run
 
 ```sh
-gmq start --env shop
+gmq start checkout-test
 curl http://localhost:8081/subjects
 kcat -b localhost:9092 -C -t orders -c 3 -s value=avro -r http://localhost:8081
 ```

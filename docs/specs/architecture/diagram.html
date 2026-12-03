@@ -310,12 +310,12 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
     <div class="panel shape">
       <h4>A proxy in front of a real cluster</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">→</span><span class="b io">backend_upstream</span><span class="a">TCP →</span><span class="b x">real cluster</span></div>
-      <p>Lie about real traffic. Wall clock. <code>gmq proxy --upstream kafka:9092</code></p>
+      <p>Lie about real traffic. Wall clock. <code>gmq start --upstream kafka:9092</code></p>
     </div>
     <div class="panel shape">
       <h4>A proxy in front of a broker</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">in memory →</span><span class="b sans">broker</span></div>
-      <p>A fake cluster, fully reproducible: truthful until someone arms a rule. Both state machines read one virtual clock. No broker runs alone. <code>gmq broker --world orders-sim</code></p>
+      <p>A fake cluster, fully reproducible: truthful until someone arms a rule. Both state machines read one virtual clock. No broker runs alone. <code>gmq start --simulated --world orders-world</code></p>
     </div>
   </div>
 
@@ -354,7 +354,7 @@ const LAYERS = [
 ];
 // name, layer, kind, wasm, build step, holds, deps
 const CRATES = [
-  ["gmq","Applications","app",0,5,"The binary: gmq proxy, gmq broker, gmq start, gmq run, gmq init, gmq health and gmq reload. Reads the flags, the variables and the files once. Makes the ID of the run. Writes the context of the workspace, and picks its stores there: files, or memory when there are none.",["host","control_server","control_client","control_api","workspace_fs","workspace","definition_api","environment","lie_api","lie_refusal"]],
+  ["gmq","Applications","app",0,5,"The binary: gmq start, gmq run, gmq init, gmq health and gmq reload. gmq start starts the saved environments that it names, or one without a file, with --upstream or --simulated. Reads the flags, the variables and the files once. Makes the ID of the run. Writes the context of the workspace, and picks its stores there: files, or memory when there are none.",["host","control_server","control_client","control_api","workspace_fs","workspace","definition_api","environment","lie_api","lie_refusal"]],
   ["gaslightmq","Applications","app",0,null,"The facade crate: Proxy, Broker and Host, and re-exports of what library users need. Depends on the public crates.",[]],
   ["test","Applications","app",0,5,"The test library: starts a proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process, on free ports, with a control plane on a free port of its own, and hands the test the addresses its clients connect to. Its workspace is in memory, unless the test hands over another context. The test then activates a scenario and asserts on the recording.",["host","control_server","control_client","workspace"]],
   ["testcontainers","Applications","app",0,5,"A container module: starts the GaslightMQ image next to a test, with the workspace the test hands over, waits until the instance is ready, and hands the test the addresses its clients connect to.",["control_client"]],

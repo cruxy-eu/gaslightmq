@@ -25,7 +25,7 @@ cp /path/to/ca.pem secrets/kafka-ca.pem
 ```
 
 ```sh
-gmq start --env staging --scenario lost-acknowledgements
+gmq start staging --scenario lost-acknowledgements
 ```
 
 Point your application at `localhost:9092` instead of the real cluster.
@@ -41,7 +41,7 @@ Point your application at `localhost:9092` instead of the real cluster.
 To try a proxy without any files:
 
 ```sh
-gmq proxy --upstream kafka-1.staging.internal:9092
+gmq start --upstream kafka-1.staging.internal:9092
 ```
 
 *This example shows the target design. It does not run yet.*

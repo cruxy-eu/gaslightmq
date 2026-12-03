@@ -471,7 +471,7 @@ Two checks keep it honest:
 - A scenario that only uses lies gives the same verdicts
   in front of a real cluster and in front of a broker.
 - A proxy reaches a broker over TCP as well.
-  `gmq proxy --upstream` can point at the listeners of `gmq broker`.
+  `gmq start --upstream` can point at the listeners of a `gmq start --simulated`.
   The verdicts match the ones from the function-call path.
 
 ## Schema registry

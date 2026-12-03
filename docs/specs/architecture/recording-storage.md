@@ -81,7 +81,7 @@ its rules are plain functions over bytes, and the one part that is async hands b
 
 The engine holds a storage and names no layout.
 Whoever puts a process together picks one: `gmq` picks the segment layout on files with Zstandard, under the
-`recordings.directory` of its workspace. A test, and `gmq proxy` without a workspace, keep the segment layout in
+`recordings.directory` of its workspace. A test, and `gmq start --upstream` without a workspace, keep the segment layout in
 memory, which the host holds when nobody hands it a storage.
 
 ## What a recording holds

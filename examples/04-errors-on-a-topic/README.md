@@ -9,15 +9,15 @@ Level: easy.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml` | The fake cluster: the data side. |
-| `environments/shop.yaml` | The fake cluster with a proxy in front of it. |
+| `worlds/orders-world.yaml` | The fake cluster: the data side. |
+| `environments/checkout-test.yaml` | The fake cluster with a proxy in front of it. |
 | `rules/orders.yaml` | The rule: which calls, which error, how often. |
 | `scenarios/flaky-orders.yaml` | The scenario that arms the rule. |
 
 ## Run
 
 ```sh
-gmq start --env shop --scenario flaky-orders
+gmq start checkout-test --scenario flaky-orders
 echo "hello" | kcat -b localhost:9092 -P -t orders
 ```
 

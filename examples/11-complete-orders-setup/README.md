@@ -28,7 +28,7 @@ The broker owns the data, and the proxy owns the lies.
 │   │   ├── orders-sim.yaml      # fake cluster + schema registry + proxy
 │   │   └── staging-proxy.yaml   # proxy in front of a real cluster
 │   ├── worlds/
-│   │   └── orders-sim.yaml      # the fake cluster: topics and their records
+│   │   └── orders-world.yaml    # the fake cluster: topics and their records
 │   ├── schemas/
 │   │   └── order.avsc           # what an order looks like
 │   ├── templates/
@@ -49,7 +49,7 @@ The broker owns the data, and the proxy owns the lies.
 
 ## Where the data comes from
 
-Open `gaslight/worlds/orders-sim.yaml`.
+Open `gaslight/worlds/orders-world.yaml`.
 Each topic says where its records come from.
 
 | Topic | Records |

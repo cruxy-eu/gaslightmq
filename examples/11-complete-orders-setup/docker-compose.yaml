@@ -4,8 +4,8 @@ services:
     image: ghcr.io/cruxy-eu/gaslightmq:latest
     command:
       - start
+      - orders-sim
       - --workspace=/workspace
-      - --env=orders-sim
       - --scenario=flaky-orders     # nothing is armed unless the command says so
     volumes:
       - ./gaslight:/workspace:ro    # read-only: the files in git stay the source of truth

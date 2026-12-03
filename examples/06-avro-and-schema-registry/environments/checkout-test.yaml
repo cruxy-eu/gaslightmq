@@ -1,8 +1,8 @@
 # A fake cluster and a schema registry. No proxy: nothing lies.
-name: shop
+name: checkout-test
 
 broker:
-  world: shop
+  world: orders-world
   listen:
     bootstrap: 0.0.0.0:9092
     brokers: 0.0.0.0:19092

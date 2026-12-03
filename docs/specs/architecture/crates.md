@@ -391,7 +391,7 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `environment` | [Environments](storage.md#environments), each a proxy in front of a real cluster or in front of a broker, with where their [brokers](storage.md#brokers) listen: a range of ports, a free port for each broker, or pins. Also the name of the world that the broker of an environment answers from, which is a name of its own here, and how much that broker stores. Also [secret references](storage.md#secrets), and the order in which flags, variables and files set a value. It never reads a secret. Also the settings of a workspace, as `gaslight.yaml` holds them. Also the [store trait](#the-store-seam) of the environments, with the store in memory behind a feature. | `kernel`, `resource`, `definition_api`, `definition_memory` |
+| `environment` | [Environments](storage.md#environments), each a proxy in front of a real cluster or in front of a broker, with where their [brokers](storage.md#brokers) listen: a range of ports, a free port for each broker, or pins. Also the name of the world that the broker of an environment answers from, when it names one, which is a name of its own here, and how much that broker stores. Also [secret references](storage.md#secrets), and the order in which flags, variables and files set a value. It never reads a secret. Also the settings of a workspace, as `gaslight.yaml` holds them. Also the [store trait](#the-store-seam) of the environments, with the store in memory behind a feature. | `kernel`, `resource`, `definition_api`, `definition_memory` |
 | `environment_conformance` | What a store of environments does, as a check that the tests of any store of environments run: the store contract with environments. This crate is [test support](#test-support-crates). | `environment`, `definition_conformance` |
 | `workspace` | The whole set of definitions as one model, over a store for each kind: cross-reference validation, and the [revision](identity.md#revision) of every definition it holds. It keeps the revision in memory, beside the definition: no definition holds one, and no store does. It holds the counter of the process, which gives the revision of every change. It loads the definitions of its stores once, and takes in what changed there on a [reload](storage.md#reloading). It names the stores of every kind as one context, and it knows no files. It checks that the world of every broker is there, and reads a world with its files into the start of a World before it takes the world in. Behind a feature, it has the stores of a workspace in memory and the context over them. See [the store seam](#the-store-seam). | `definition_api`, `definition_memory`, `resource`, `selector`, `rule`, `scenario`, `surface`, `world`, `environment` |
 | `workspace_fs` | The stores that keep definitions in the files of a [workspace](storage.md#workspace): the YAML layout, loading, reading again for a reload and [writing back](storage.md#writing-back). A [reading error](storage.md#reading) names the file and the path of the key that failed. A write changes the one definition that changed, in its one written form, and the store says which definitions hold a comment that a write would lose. Before a write, the store [checks](storage.md#the-check-before-a-write) that nobody changed the file since it read it, and it replaces the file in one step. A workspace that [writes on save](storage.md#saving) holds every edit in memory, and a save checks every file it would write before it writes one. A [read-only workspace](storage.md#read-only-workspaces) is read, read again, and never written. It keeps the selectors, the presets, the rules, the scenarios, the pad layouts and the environments. The worlds with the templates, schemas and data files they name, the settings in `gaslight.yaml`, the scratch file, and reading the files that secret references name come next. This crate does IO. | `definition_api`, `workspace`, `selector`, `rule`, `scenario`, `surface`, `environment`, `definition_text` |
@@ -421,7 +421,7 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 | `kafka_client_native` | Our own Kafka client behind those traits, as three types: a producer, a consumer and an admin. Every instance has its own connections, its own view of the cluster, its own configuration and its own `client.id`, so a fault or a lie reaches one role alone. The consumer is one member of each group it joins, and everything it says about a group travels on connections of its own, so a Fetch that waits never delays a Heartbeat. Each role follows partition leaders, negotiates API versions on every connection, and reports every failure as the `ClientError` of `kafka_client_api`. What a role decides is sans-IO code inside the crate, and the async part only owns sockets and timers. This crate does IO. | `kafka_client_api`, `wire`, `kernel`, `clock` |
 | `test_kafka` | A real Kafka cluster for the tests of this workspace: brokers of the version the workspace tests against, each with an address for the clients of a test, and with a listener of its own for the containers of a network that the test names. Its own handles create topics, write records, read them back and open transactions, with one request at a fixed version each. They share the codec with the client a test is about, and no decision of a client. It starts no GaslightMQ. This crate is [test support](#test-support-crates). This crate does IO. See [a real cluster in a test](#a-real-cluster-in-a-test). | `wire`, `kernel`, `clock` |
 | `gaslightmq` | The facade crate: `Proxy`, `Broker` and `Host`, and re-exports of what library users need. A `Broker` of the facade is a proxy with a broker behind it. This crate does IO. | The public crates |
-| `gmq` | The binary: `gmq proxy`, `gmq broker`, `gmq start`, `gmq run`, `gmq init`, `gmq health` and `gmq reload`. It reads the flags, the variables and the files once, and hands the host and the control server their configuration. It writes the context of the workspace, and picks its stores there: files, or memory when there are none. It picks the storage of the recordings the same way: the segment layout on files under `recordings.directory` of the workspace, or the host's in memory without one. It makes the [ID of the run](identity.md#run) from the randomness of the system, and hands it to the host. It names the lies of its build, one feature for each crate of a lie kind. It starts the environments of its start with the host, which keeps them for the [health](control-plane.md#health) of the process. `gmq proxy` in front of a real cluster, `gmq reload` and `gmq health` are there, with the [flags](storage.md#the-flags-of-gmq) that they take; `gmq broker`, `gmq start`, `gmq run` and `gmq init` come next, and so does reading `gaslight.yaml`. This crate does IO. | `host`, `engine`, `control_server`, `control_client`, `control_api`, `workspace_fs`, `workspace`, `definition_api`, `environment`, `recording_segments`, `recording_segments_fs`, `lie_api`, `lie_refusal` |
+| `gmq` | The binary: `gmq start`, `gmq run`, `gmq init`, `gmq health` and `gmq reload`. `gmq start` starts environments: the saved ones that it names, or one without a file, in front of a real cluster with `--upstream` or in front of a broker with `--simulated`. It reads the flags, the variables and the files once, and hands the host and the control server their configuration. It writes the context of the workspace, and picks its stores there: files, or memory when there are none. It picks the storage of the recordings the same way: the segment layout on files under `recordings.directory` of the workspace, or the host's in memory without one. It makes the [ID of the run](identity.md#run) from the randomness of the system, and hands it to the host. It names the lies of its build, one feature for each crate of a lie kind. It starts the environments of its start with the host, which keeps them for the [health](control-plane.md#health) of the process. A proxy in front of a real cluster from the flags is there, under its first name `gmq proxy`, and so are `gmq reload` and `gmq health`, with the [flags](storage.md#the-flags-of-gmq) that they take; the name `gmq start`, saved environments, `--simulated`, `gmq run` and `gmq init` come next, and so does reading `gaslight.yaml`. This crate does IO. | `host`, `engine`, `control_server`, `control_client`, `control_api`, `workspace_fs`, `workspace`, `definition_api`, `environment`, `recording_segments`, `recording_segments_fs`, `lie_api`, `lie_refusal` |
 
 ## The pipeline is sans-IO
 
@@ -786,7 +786,8 @@ A world is a definition like the others, and it [names files](../domains/world.m
 - **A store never writes a file that a world names.**
   People write templates, schemas and data files, and nothing of GaslightMQ changes them.
 - **An environment names its world, and the workspace checks the name.**
-  The world of every broker exists, and a world that an environment names is not deleted.
+  The world that a broker names exists, and a world that an environment names is not deleted.
+  A broker that names none starts from the [empty World](../domains/world.md).
   `environment` holds the name that a broker names, and `world` the name that a world has.
   `resource` writes each, and `workspace` compares them as text, so neither crate depends on the other.
 
@@ -863,7 +864,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
 
 - **The engine holds a storage, and names no layout.**
   Whoever puts a process together picks one, as it picks the stores of the workspace:
-  `gmq` picks the segment layout on files, and the host keeps the segment layout in memory when nobody hands it a storage: a test, and `gmq proxy` without a workspace.
+  `gmq` picks the segment layout on files, and the host keeps the segment layout in memory when nobody hands it a storage: a test, and `gmq start --upstream` without a workspace.
 - **Each contract holds its errors.**
   A storage returns the errors of `recording`, in the words of a recording, and none of them names a segment or a file.
   A backing returns the errors of `recording_segments`, and the layout turns each into one of `recording`.
@@ -895,7 +896,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
   behind it. Everything else starts at its default.
   Whoever starts the environment then sets what a flag, a variable or a file says, in the
   [order](storage.md#process-configuration) in which they win, and hands the configuration to the host.
-  The host does not care where the environment comes from: the workspace, or the flags of `gmq proxy`.
+  The host does not care where the environment comes from: the workspace, or the flags of `gmq start`.
 - **One start or stop at a time.**
   The host checks the listeners of an environment against those of the environments that run, and opens them,
   as one step. Two starts never claim one port, and a stop frees its addresses before the next start checks.
@@ -1011,6 +1012,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
 - **An environment with a broker starts both, on one clock.**
   The host asks the workspace for the world that the broker names, with its files, and starts the
   [task that drives the broker](#the-backend-seam) with the World that they give.
+  A broker that names no world starts from the empty World, and the host asks the workspace for nothing.
   The engine of the proxy gets the handle to that task as its backend, and the clock that the task moves.
   An environment whose world does not read as a World does not start, and the error says everything that does not fit.
   A stop ends the proxy first and then the task, and the World goes with it: the next start begins at the world definition again.
@@ -1162,7 +1164,7 @@ Two crates start GaslightMQ for a test.
 
 | A test needs | `test` | `testcontainers` |
 |---|---|---|
-| An instance | A proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process. | A container from the GaslightMQ image, at the version the test names: `gmq proxy` in front of the cluster the test names. It starts the [environments](storage.md#environments) the test names once `gmq start` exists. |
+| An instance | A proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process. | A container from the GaslightMQ image, at the version the test names: `gmq start --upstream` in front of the cluster the test names. It starts the [environments](storage.md#environments) the test names once `gmq start` reads them. |
 | Definitions | A workspace in memory, which the test fills through the control plane or hands over filled. A test that wants other stores hands over their context. | The files of the workspace the test hands over. The crate copies them into the container before the process starts, so what the process writes stays in the container. Without one, a workspace in memory. |
 | A control plane | A control server on a free port, in the test's process. The test reaches the instance through it, as it would reach a container. | The control plane of the container, under the address the crate hands out. |
 | An address | Every listener takes a free port, so tests run side by side. The crate hands out the addresses the test's clients connect to. | The container publishes every listener on a free port of the machine, so tests run side by side, and the proxy advertises its brokers under the published ports. The crate hands out the addresses under which the test reaches the Kafka endpoints and the control plane. |
@@ -1221,7 +1223,7 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   The proxy listens on the ports that the image exposes: the bootstrap listener, a listener for each of as many brokers
   as the test asks for, and the control plane. The container publishes each on a free port of the machine, and the
   proxy names each broker to its clients under the host of the containers and its published port: the
-  [advertised listeners](storage.md#the-flags-of-gmq) of `gmq proxy`, as a broker of Kafka has them.
+  [advertised listeners](storage.md#the-flags-of-gmq) of `gmq start`, as a broker of Kafka has them.
   Nobody knows the published ports before the container runs, so the process waits for them on its standard input,
   and the crate writes them there once the container runs. The image holds no shell to wait in, so the binary waits.
 - **No client in another container yet.**
@@ -1229,7 +1231,7 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   the alias of the container, as Kafka's own containers have one for each network.
   That needs a proxy with several listeners, each answering Metadata with the addresses of its own, and arrives with it.
 - **The process says when it is ready.**
-  The crate reads the lines that `gmq proxy` prints: its run, and `ready` last.
+  The crate reads the lines that `gmq start` prints: its run, and `ready` last.
   It then asks the control plane for its health, where the container publishes it.
 - **The files of the workspace are copied in.**
   The process runs as the owner of the copied files, so it writes its definitions and its recordings below them,
@@ -1391,7 +1393,7 @@ the [check before a write](storage.md#the-check-before-a-write), and the [reload
 Nothing in step 5 watches a file.
 
 In step 5, `gmq` runs a proxy in front of a real cluster, as [example 09](../../../examples/09-proxy-in-front-of-real-kafka/README.md) does.
-`gmq proxy --upstream` runs it from its flags, over the files of a workspace or over memory, and its test arms the rule of the example.
+`gmq proxy --upstream`, the first name of `gmq start --upstream`, runs it from its flags, over the files of a workspace or over memory, and its test arms the rule of the example.
 Starting the environment of the example by its name, with `gmq start`, comes with that command, and its TLS and SASL with the backend that speaks them.
 The stores of files read the definitions of every example: the selectors, presets, rules, scenarios, layouts and environments.
 The worlds, templates, schemas and data files of the examples wait for step 6.

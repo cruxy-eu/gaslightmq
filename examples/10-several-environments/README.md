@@ -10,9 +10,9 @@ Level: complex.
 | File | Holds |
 |---|---|
 | `gaslight.yaml` | The environments that start together. |
-| `environments/shop.yaml` | A fake cluster with a proxy, on ports 29092 and up. |
+| `environments/checkout-test.yaml` | A fake cluster with a proxy, on ports 29092 and up. |
 | `environments/staging.yaml` | A proxy in front of a real cluster, on ports 9092 and up. |
-| `worlds/shop.yaml`, `templates/order.json` | The data of the fake cluster. |
+| `worlds/orders-world.yaml`, `templates/order.json` | The data of the fake cluster. |
 | `rules/orders.yaml`, `scenarios/flaky-orders.yaml` | One rule and one scenario, shared by both. |
 
 ## Run
@@ -30,7 +30,7 @@ gmq start
   Switching changes what you look at. Nothing restarts.
 - The rule and the scenario exist once, and both environments can use them.
 - Each environment has its own state.
-  Activate `flaky-orders` in `shop`, and `staging` still answers truthfully.
-- The World view only appears for `shop`, because only `shop` has a fake cluster.
+  Activate `flaky-orders` in `checkout-test`, and `staging` still answers truthfully.
+- The World view only appears for `checkout-test`, because only `checkout-test` has a fake cluster.
 
 *This example shows the target design. It does not run yet.*

@@ -1,6 +1,6 @@
 # Workspace settings.
 
-# The environments that `gmq start` starts when no --env is given.
+# The environments that `gmq start` starts when it names none.
 environments: [orders-sim]
 
 # The seed for dice when no scenario is active.

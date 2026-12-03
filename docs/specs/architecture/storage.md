@@ -273,7 +273,7 @@ The engine validates the whole workspace when it loads it, when it [reloads](#re
 
 - every reference resolves: the selector and the preset of a rule, the rules of a scenario and of its steps,
   the selectors and presets of the rules a scenario owns, the selector of a step that ends on calls,
-  the rows and columns of a pad layout, and the world of the broker of an environment,
+  the rows and columns of a pad layout, and the world that the broker of an environment names,
 - every world reads as the start of a World: the templates, the schemas and the data files that it names are there,
   and they fit each other, as [schemas](../domains/world.md#schemas) says;
   the engine reads the files of a world for that when it loads, when it reloads, and when someone changes that world,
@@ -507,6 +507,9 @@ proxy:
     brokers: 0.0.0.0:29093-29192
     advertise: localhost
 ```
+
+A broker needs no world.
+`broker: {}` starts from the [empty World](../domains/world.md): one broker node, no topic, and Kafka's defaults.
 
 A broker never stands alone: clients reach it through its proxy.
 An environment with a `broker` and no `proxy` does not read, and neither does a `broker` with a `listen` of its own.

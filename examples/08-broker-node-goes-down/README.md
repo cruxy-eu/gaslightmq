@@ -9,15 +9,15 @@ Level: medium.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml`, `templates/order.json` | A fake cluster with three nodes and six partitions. |
-| `environments/shop.yaml` | The fake cluster with a proxy in front of it. |
+| `worlds/orders-world.yaml`, `templates/order.json` | A fake cluster with three nodes and six partitions. |
+| `environments/checkout-test.yaml` | The fake cluster with a proxy in front of it. |
 | `rules/nodes.yaml` | The rule that causes the incident. |
 | `scenarios/node-failure.yaml` | The scenario that arms the rule. |
 
 ## Run
 
 ```sh
-gmq start --env shop --scenario node-failure
+gmq start checkout-test --scenario node-failure
 kcat -b localhost:9092 -C -t orders
 kcat -b localhost:9092 -L
 ```
