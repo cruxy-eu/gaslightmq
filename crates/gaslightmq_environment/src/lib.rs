@@ -114,7 +114,8 @@
 //! | [`EffectiveSetting`] | A map with `value` and `source`. |
 //!
 //! The `proxy` block has `listen`, and `upstream` and `recording` when the proxy has them.
-//! The `broker` block has `world`, and no `listen`: clients reach a broker through its proxy.
+//! The `broker` block has `world` when the broker names one, and no `listen`: clients reach a broker through its proxy.
+//! `broker: {}` starts from the empty World: one broker node, no topic, and Kafka's defaults.
 //! Reading checks that the blocks make one of the two shapes, and refuses a key it does not know.
 //!
 //! ```yaml

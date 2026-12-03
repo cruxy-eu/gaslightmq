@@ -62,7 +62,10 @@ impl ProxyDefinition {
     }
 }
 
-/// The broker of an environment: the world it answers from.
+/// The broker of an environment: the world it starts from.
+///
+/// A broker names a world of the workspace, or none and starts from the empty World:
+/// one broker node, no topic, and Kafka's defaults, so that clients create the topics they name.
 ///
 /// A broker has no listeners, because clients reach it through the proxy of its environment, and through nothing else.
 ///
@@ -70,23 +73,31 @@ impl ProxyDefinition {
 /// use gaslightmq_environment::prelude::*;
 ///
 /// let broker = BrokerDefinition::new("orders-world".parse()?);
-/// assert_eq!(broker.world(), &WorldName::new("orders-world")?);
+/// assert_eq!(broker.world(), Some(&WorldName::new("orders-world")?));
+///
+/// let empty = BrokerDefinition::empty();
+/// assert_eq!(empty.world(), None);
 /// # Ok::<(), WorldNameError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokerDefinition {
-    world: WorldName,
+    world: Option<WorldName>,
 }
 
 impl BrokerDefinition {
-    /// A broker that answers from the world of this name.
+    /// A broker that starts from the world of this name.
     pub fn new(world: WorldName) -> Self {
-        Self { world }
+        Self { world: Some(world) }
     }
 
-    /// The name of the world the broker answers from.
-    pub fn world(&self) -> &WorldName {
-        &self.world
+    /// A broker that starts from the empty World: one broker node, no topic, and Kafka's defaults.
+    pub fn empty() -> Self {
+        Self { world: None }
+    }
+
+    /// The name of the world the broker starts from, or `None` when it starts from the empty World.
+    pub fn world(&self) -> Option<&WorldName> {
+        self.world.as_ref()
     }
 }
 
@@ -339,9 +350,11 @@ impl Environment {
         self.instances.listeners()
     }
 
-    /// The name of the world the broker answers from, when the environment has a broker.
+    /// The name of the world the broker starts from.
+    ///
+    /// `None` when the environment has no broker, or a broker that starts from the empty World.
     pub fn world(&self) -> Option<&WorldName> {
-        self.instances.broker().map(BrokerDefinition::world)
+        self.instances.broker().and_then(BrokerDefinition::world)
     }
 
     /// The recording mode that the environment names, or `None` when it leaves the mode to another
