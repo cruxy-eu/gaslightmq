@@ -9,11 +9,11 @@ use gaslightmq_environment::{AdvertisedListenersError, EnvironmentName, Listener
 use gaslightmq_host::EnvironmentStartError;
 use gaslightmq_workspace_fs::OpenError;
 
-/// Why `gmq proxy` did not start, or did not wait for its stop.
+/// Why `gmq start --upstream` did not start, or did not wait for its stop.
 ///
 /// Nothing of it runs then: whatever had started stopped again.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum ProxyError {
+pub(crate) enum StartError {
     /// The bootstrap listener of the flags takes a port of the brokers.
     #[error("{error}")]
     ListenersMeet { error: ListenersError },

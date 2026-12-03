@@ -1,5 +1,5 @@
-//! `gmq proxy --advertised-listeners -`: the proxy reads where its brokers are published from its standard input,
-//! before it starts.
+//! `gmq start --upstream … --advertised-listeners -`: the proxy reads where its brokers are published from its standard
+//! input, before it starts.
 //!
 //! The input is read before the proxy reaches for its cluster, so these tests need none.
 
@@ -18,7 +18,7 @@ const NO_CLUSTER: &str = "127.0.0.1:9";
 async fn a_proxy_whose_input_ends_before_it_names_the_advertised_listeners_starts_nothing() -> anyhow::Result<()> {
     let gmq = Command::new(GMQ)
         .args([
-            "proxy",
+            "start",
             "--upstream",
             NO_CLUSTER,
             "--no-control",
@@ -41,7 +41,7 @@ async fn a_proxy_whose_input_ends_before_it_names_the_advertised_listeners_start
 async fn a_proxy_reads_the_advertised_listeners_of_the_first_line_of_its_input() -> anyhow::Result<()> {
     let mut gmq = Command::new(GMQ)
         .args([
-            "proxy",
+            "start",
             "--upstream",
             NO_CLUSTER,
             "--no-control",

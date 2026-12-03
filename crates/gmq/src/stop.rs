@@ -1,6 +1,6 @@
 //! The signals that stop a process: Ctrl-C, and the stop of a container or of a service manager.
 
-use crate::error::ProxyError;
+use crate::error::StartError;
 
 /// The signals that stop a process, which it listens for from the moment it starts.
 ///
@@ -18,13 +18,13 @@ impl StopSignals {
     ///
     /// # Errors
     ///
-    /// [`ProxyError::NoStopSignal`] when the system lets the process listen for none.
-    pub(crate) fn listen() -> Result<Self, ProxyError> {
+    /// [`StartError::NoStopSignal`] when the system lets the process listen for none.
+    pub(crate) fn listen() -> Result<Self, StartError> {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
 
-            let unheard = |error: std::io::Error| ProxyError::NoStopSignal {
+            let unheard = |error: std::io::Error| StartError::NoStopSignal {
                 reason: error.to_string(),
             };
             Ok(Self {

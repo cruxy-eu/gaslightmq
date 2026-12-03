@@ -48,11 +48,12 @@ pub(crate) enum LogLevel {
 /// What `gmq` does.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Run a proxy in front of a real Kafka cluster, with the control plane and the UI in front of it.
+    /// Start a proxy in front of a real Kafka cluster, whose bootstrap server `--upstream` names, with the control
+    /// plane and the UI in front of it.
     ///
     /// The flags describe the environment of the proxy, without a file.
     /// Without `--workspace`, every definition lives in memory, and nothing is written to disk.
-    Proxy(ProxyFlags),
+    Start(StartFlags),
     /// Ask a process that runs to read the files of its workspace again, and print what changed.
     ///
     /// It fails with every error when the files do not read, or do not fit each other, and the process then
@@ -65,9 +66,9 @@ pub(crate) enum Command {
     Health(ControlFlags),
 }
 
-/// The flags of `gmq proxy`.
+/// The flags of `gmq start --upstream`.
 #[derive(Debug, Args)]
-pub(crate) struct ProxyFlags {
+pub(crate) struct StartFlags {
     /// The bootstrap server of the real cluster: a host and a port.
     #[arg(long, env = "GMQ_UPSTREAM", value_name = "HOST:PORT")]
     pub(crate) upstream: ServerAddress,
@@ -110,7 +111,7 @@ pub(crate) struct ProxyFlags {
     pub(crate) control: ControlPlaneFlags,
 }
 
-impl ProxyFlags {
+impl StartFlags {
     /// The environment that the flags describe: a proxy in front of the real cluster.
     /// Its brokers are advertised under the listeners that the flag names, and under none when it names the input.
     ///
@@ -247,16 +248,16 @@ mod tests {
         let gmq = Gmq::try_parse_from(["gmq", "reload"]).unwrap();
         assert_eq!(gmq.log, LogLevel::Warn);
 
-        let gmq = Gmq::try_parse_from(["gmq", "proxy", "--upstream", "kafka:9092", "--log", "debug"]).unwrap();
+        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--log", "debug"]).unwrap();
         assert_eq!(gmq.log, LogLevel::Debug);
     }
 
     #[test]
     fn a_proxy_needs_its_upstream_alone() {
-        let gmq = Gmq::try_parse_from(["gmq", "proxy", "--upstream", "kafka:9092"]).unwrap();
+        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092"]).unwrap();
 
-        let Command::Proxy(flags) = gmq.command else {
-            panic!("gmq proxy is the proxy");
+        let Command::Start(flags) = gmq.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         let environment = flags.environment().unwrap();
         assert_eq!(environment.name().as_str(), "proxy");
@@ -277,7 +278,7 @@ mod tests {
     fn a_proxy_whose_ports_are_published_advertises_the_published_ones() {
         let gmq = Gmq::try_parse_from([
             "gmq",
-            "proxy",
+            "start",
             "--upstream",
             "kafka:9092",
             "--brokers",
@@ -287,8 +288,8 @@ mod tests {
         ])
         .unwrap();
 
-        let Command::Proxy(flags) = gmq.command else {
-            panic!("gmq proxy is the proxy");
+        let Command::Start(flags) = gmq.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         let environment = flags.environment().unwrap();
         assert_eq!(
@@ -299,12 +300,12 @@ mod tests {
 
     #[test]
     fn a_read_only_workspace_names_its_directory() {
-        let without = Gmq::try_parse_from(["gmq", "proxy", "--upstream", "kafka:9092", "--read-only"]);
+        let without = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--read-only"]);
         assert!(without.is_err());
 
         let gmq = Gmq::try_parse_from([
             "gmq",
-            "proxy",
+            "start",
             "--upstream",
             "kafka:9092",
             "--workspace",
@@ -312,24 +313,24 @@ mod tests {
             "--read-only",
         ])
         .unwrap();
-        let Command::Proxy(flags) = gmq.command else {
-            panic!("gmq proxy is the proxy");
+        let Command::Start(flags) = gmq.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         assert_eq!(flags.workspace.access(), Access::ReadOnly);
     }
 
     #[test]
     fn a_workspace_writes_each_change_until_the_flags_say_on_save() {
-        let proxy = ["gmq", "proxy", "--upstream", "kafka:9092", "--workspace", "gaslight"];
+        let proxy = ["gmq", "start", "--upstream", "kafka:9092", "--workspace", "gaslight"];
         let on_save = Gmq::try_parse_from(proxy.iter().chain(&["--write-back", "on-save"])).unwrap();
-        let Command::Proxy(flags) = on_save.command else {
-            panic!("gmq proxy is the proxy");
+        let Command::Start(flags) = on_save.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         assert_eq!(flags.workspace.access(), Access::WriteOnSave);
 
         let each_change = Gmq::try_parse_from(proxy.iter().chain(&["--write-back", "each-change"])).unwrap();
-        let Command::Proxy(flags) = each_change.command else {
-            panic!("gmq proxy is the proxy");
+        let Command::Start(flags) = each_change.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         assert_eq!(flags.workspace.access(), Access::ReadWrite);
 
@@ -340,15 +341,15 @@ mod tests {
 
     #[test]
     fn a_process_without_a_control_plane_names_no_address_for_it() {
-        let gmq = Gmq::try_parse_from(["gmq", "proxy", "--upstream", "kafka:9092", "--no-control"]).unwrap();
-        let Command::Proxy(flags) = gmq.command else {
-            panic!("gmq proxy is the proxy");
+        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--no-control"]).unwrap();
+        let Command::Start(flags) = gmq.command else {
+            panic!("gmq start --upstream starts a proxy");
         };
         assert_eq!(flags.control.configuration(), None);
 
         let both = Gmq::try_parse_from([
             "gmq",
-            "proxy",
+            "start",
             "--upstream",
             "kafka:9092",
             "--no-control",

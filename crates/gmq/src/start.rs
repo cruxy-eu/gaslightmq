@@ -1,4 +1,4 @@
-//! `gmq proxy`: a proxy in front of a real cluster, with the control plane and the UI in front of it.
+//! `gmq start --upstream`: a proxy in front of a real cluster, with the control plane and the UI in front of it.
 
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use gaslightmq_workspace_fs::{FileContext, FileStores};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::advertised::AdvertisedListenersFlag;
-use crate::cli::ProxyFlags;
-use crate::error::ProxyError;
+use crate::cli::StartFlags;
+use crate::error::StartError;
 use crate::report::{Holding, Running};
 use crate::stop::StopSignals;
 
@@ -31,11 +31,11 @@ use crate::stop::StopSignals;
 ///
 /// # Errors
 ///
-/// [`ProxyError`] when something did not start. Nothing runs then.
-pub(crate) async fn proxy(flags: ProxyFlags) -> Result<(), ProxyError> {
+/// [`StartError`] when something did not start. Nothing runs then.
+pub(crate) async fn start(flags: StartFlags) -> Result<(), StartError> {
     let environment = flags
         .environment()
-        .map_err(|error| ProxyError::ListenersMeet { error })?;
+        .map_err(|error| StartError::ListenersMeet { error })?;
     let environment = match flags.advertised_listeners {
         AdvertisedListenersFlag::Given(_) => environment,
         AdvertisedListenersFlag::FromTheInput => {
@@ -49,7 +49,7 @@ pub(crate) async fn proxy(flags: ProxyFlags) -> Result<(), ProxyError> {
             let stores =
                 FileStores::open(directory.clone(), access)
                     .await
-                    .map_err(|error| ProxyError::WorkspaceUnreadable {
+                    .map_err(|error| StartError::WorkspaceUnreadable {
                         directory: directory.clone(),
                         error,
                     })?;
@@ -79,18 +79,18 @@ async fn serve<C: WorkspaceContext + 'static>(
     holding: Holding,
     environment: &Environment,
     control: Option<ControlServerConfiguration>,
-) -> Result<(), ProxyError> {
+) -> Result<(), StartError> {
     // The environment of the flags is no definition of the workspace, so the workspace holds none of its name.
     let held = context.stores().environments().get(environment.name()).await;
     match held {
         Ok(None) => {}
         Ok(Some(_)) => {
-            return Err(ProxyError::NameTaken {
+            return Err(StartError::NameTaken {
                 name: environment.name().clone(),
             });
         }
         Err(error) => {
-            return Err(ProxyError::WorkspaceNotRead {
+            return Err(StartError::WorkspaceNotRead {
                 reason: error.to_string(),
             });
         }
@@ -108,13 +108,13 @@ async fn serve<C: WorkspaceContext + 'static>(
     // The environment of the flags is the one that the process starts with: it is healthy while it runs.
     host.start_with([configuration])
         .await
-        .map_err(|error| ProxyError::ProxyNotStarted { error })?;
+        .map_err(|error| StartError::ProxyNotStarted { error })?;
     let server = match control {
         Some(configuration) => match ControlServer::start(configuration, Arc::clone(&host)).await {
             Ok(server) => Some(server),
             Err(error) => {
                 host.stop_all().await;
-                return Err(ProxyError::ControlPlaneNotStarted { error });
+                return Err(StartError::ControlPlaneNotStarted { error });
             }
         },
         None => None,
@@ -156,28 +156,28 @@ async fn serve<C: WorkspaceContext + 'static>(
 }
 
 /// The advertised listeners that the first line of the standard input names.
-async fn advertised_of_the_input() -> Result<AdvertisedListeners, ProxyError> {
+async fn advertised_of_the_input() -> Result<AdvertisedListeners, StartError> {
     let mut line = String::new();
     let read = BufReader::new(tokio::io::stdin())
         .read_line(&mut line)
         .await
-        .map_err(|error| ProxyError::AdvertisedListenersUnread {
+        .map_err(|error| StartError::AdvertisedListenersUnread {
             reason: error.to_string(),
         })?;
     if read == 0 {
-        return Err(ProxyError::AdvertisedListenersUnread {
+        return Err(StartError::AdvertisedListenersUnread {
             reason: "it ended before its first line".to_owned(),
         });
     }
     line.trim()
         .parse()
-        .map_err(|error| ProxyError::InvalidAdvertisedListeners { error })
+        .map_err(|error| StartError::InvalidAdvertisedListeners { error })
 }
 
 /// A run ID from the randomness of the system.
-fn random_run() -> Result<RunId, ProxyError> {
+fn random_run() -> Result<RunId, StartError> {
     let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|error| ProxyError::NoRandomness {
+    getrandom::fill(&mut random).map_err(|error| StartError::NoRandomness {
         reason: error.to_string(),
     })?;
     Ok(RunId::from_random_bits(u128::from_be_bytes(random)))

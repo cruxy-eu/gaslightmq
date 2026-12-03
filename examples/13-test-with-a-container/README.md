@@ -36,8 +36,8 @@ In this repository, `just test-image` builds that image and runs these tests aga
 ## What happens
 
 - The test makes a network of containers, and starts the cluster on it under an alias, such as `kafka-4711-1:19092`.
-- `GaslightMqContainer::proxy_in_front_of(alias).with_network(network).start()` starts the image on the same
-  network, in front of the cluster as the containers there reach it.
+- `GaslightMqContainer::proxy_in_front_of(alias).with_network(network).start()` starts the image, which runs
+  `gmq start --upstream` on the same network, in front of the cluster as the containers there reach it.
   It returns once the process said that it is ready, and its control plane says that the proxy runs.
 - The container publishes the proxy and its control plane on free ports of the machine.
   The test hands the service `gaslight.bootstrap()`, and the proxy names its brokers to the service under the

@@ -37,7 +37,7 @@ const ANY_HOST_PORT: u16 = 0;
 /// process writes its definitions and its recordings there. The image itself runs as nobody.
 const OWNER_OF_THE_WORKSPACE: &str = "0:0";
 
-/// GaslightMQ in a container next to a test: `gmq proxy` in front of a real cluster, with its control plane.
+/// GaslightMQ in a container next to a test: `gmq start --upstream` in front of a real cluster, with its control plane.
 ///
 /// It runs from [`start`](GaslightMqContainerConfiguration::start) until the test [stops](Self::stop) it.
 /// It runs the [image](GaslightMqContainerConfiguration::image) of GaslightMQ, and the test holds it once the process
