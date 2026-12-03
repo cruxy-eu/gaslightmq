@@ -539,7 +539,7 @@ The engine keeps its recent entries in memory, and the control plane hands them 
 | `definition-created`, `definition-changed`, `definition-deleted` | `definition`: the kind and the name, such as `{ "rule": "slow-order-producers" }`. |
 | `scenario-activated`, `scenario-deactivated` | `scenario`: the name of the scenario, and `step`: the step it starts at or stood at, when a step runs. |
 | `step-advanced` | `scenario`, and `step`: the step that starts, which the key leaves out after the last step. |
-| `incident-applied`, `incident-emulated` | `incident`: the incident, with its `consequences`. |
+| `incident-applied` | `incident`: the incident, with its `consequences`. |
 | `recording-stopped` | `why`: `fell-behind` or `could-not-write`. The recording of the environment stopped, and nobody stopped it. It has the surface of the start of the recording, and no revision. |
 | `capture-started`, `capture-stopped` | None. Someone started or stopped the [capture](#capture) of the environment. Neither has a revision. |
 
@@ -643,7 +643,7 @@ The WebSocket streams:
 | **Workspace changed** | What waits for a [save](#saving) changed: an edit of a workspace that writes on save, a save, or a reload. It holds the workspace as the snapshot does. |
 | **Scenario changed** | The active scenario changed, or advanced a step, with its revision: `{ "active": { "scenario": "leader-election", "step": "warm-up" }, "revision": 12 }`, which leaves `active` out while no scenario is active. |
 | **Recording started, stopped** | A recording of an environment began or ended, and why it ended when nobody stopped it. |
-| **World changed** | An incident changed the World, or the Upstream backend's overlay. |
+| **World changed** | Something changed in the cluster of an environment that is no offset: an incident changed the World, a client changed a topic or a group, or someone changed the clock of the broker. It names the environment, and the client asks for the World. |
 | **Session opened, identified, software named, closed** | Session lifecycle. The client software comes with the identification, or later with the first `ApiVersions` request that names it. |
 | **Journal entry** | Something changed in an environment: the [entry](#the-journal) of its journal, with its ID, the time, the revision that the change left, and the surface and the cause that it came from. |
 | **Environment started, stopped** | An environment came up, with its backend, its rules and its sessions, or went down. |
@@ -803,7 +803,7 @@ environment. See [capture](#capture).
 
 Of a recording, the journal records the stop that nobody asked for, and neither a start nor a stop by request:
 what was recorded has happened, and the live stream tells both.
-No backend applies or emulates an incident yet, so no journal has an entry of one, and a scenario whose rules fire
+No backend applies an incident yet, so no journal has an entry of one, and a scenario whose rules fire
 one activates nowhere.
 
 The UI sends no `expects` yet.

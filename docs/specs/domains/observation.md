@@ -30,7 +30,7 @@ The UI can show the two side by side.
 Some lies leave them equal: a delay changes when the answer arrives, not what it says.
 
 The overlay is not a lie.
-Address translation and emulated incidents are part of the truth,
+Address translation is part of the truth,
 so a Metadata call that no rule touched has the verdict Pass.
 
 ## Verdict
@@ -105,7 +105,7 @@ Each environment has a journal of its own.
 | Live rule made, changed, kept or deleted | The rule. *Changed* is an update that replaces the definition as a whole. A rule that is made armed has two entries with one revision: made, and armed. An armed rule that is deleted has two as well: disarmed, and deleted. |
 | Definition created, changed or deleted | The definition and its kind. |
 | Scenario activated or deactivated, step advanced | The scenario, and the step by its name. |
-| Incident applied or emulated | The incident and its consequences. |
+| Incident applied | The incident and its consequences. |
 | Recording stopped by itself | Why: the recorder could not keep up, or it could not write. |
 | Capture started or stopped | Nothing more. |
 
@@ -153,7 +153,7 @@ The revision orders the entries of every environment of one run, because one cou
 - **A recording that stops by itself has an entry; its start and its stop by request have none.**
   The entry says why: the recorder could not keep up, or it could not write.
   It names the surface of the start of the recording, because nobody asked for the stop.
-  No backend applies or emulates an incident yet either, so no journal has such an entry so far.
+  No backend applies an incident yet either, so no journal has such an entry so far.
 - **The start and the stop of a [capture](scenarios.md#capture) are entries, without a revision.**
   A capture changes nothing that someone set, and its entries tell every client, and every recording, where it ran.
 

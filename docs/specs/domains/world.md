@@ -36,8 +36,28 @@ which is the point.
 The World does not react to an incident by itself.
 A broker node that goes down leaves its partitions without a leader,
 until a "leader moves" incident gives them one.
-A backend adds such [consequences](lies-and-incidents.md#consequences) to the incident,
-the same way for both backends.
+The broker adds such [consequences](lies-and-incidents.md#consequences) to the incident.
+
+### What each incident does
+
+| Incident | The World afterwards | Cannot happen when |
+|---|---|---|
+| Leader moves | The broker that the incident names leads the partition, or, when it names none, the first in-sync replica that is live and does not lead it. The leader epoch is one higher. | The named broker is no live replica of the partition, or no other in-sync replica is live. |
+| Broker goes down | The node is down, and its endpoint is closed. It is in sync for no partition. Every partition that it led has no leader, and a leader epoch one higher. Every group that it coordinates has no coordinator while it is down. With `failover: true`, each of those partitions and groups moves instead, as its own incident says. | The node is down already. |
+| Broker goes unresponsive | The node takes requests and never answers. It keeps its partitions and its groups. | The node is not live. |
+| Broker comes back | The node is live, and in sync for its partitions again. Leaders and coordinators stay where they are, and a partition without a leader stays without one. | The node is live. |
+| Rebalance | In the classic protocol, every member is told to join again, and the group gets its next generation once they have. In the consumer protocol, the group epoch is one higher, and every member takes it with its next heartbeat. | The group has no member. |
+| Coordinator moves | The broker that the incident names coordinates the group, or, when it names none, the next live node after the coordinator, in the order of the IDs. A member learns it when the old coordinator answers `NOT_COORDINATOR`. | The named broker is not live, or no other node is live. |
+| Partition added | The topic has `count` more partitions. Each is empty, with its replicas placed as at the start of a World. | — |
+| Topic deleted | The topic is gone, with its logs and with the offsets that groups committed on it. | — |
+| Records appended | `count` records are there at once, made up as the topic's arriving [virtual records](#virtual-records) are. | The topic has no template and no schema. |
+| Records expired | The log of the partition starts at the offset that the incident names. | The offset lies before the log start, or behind the end. |
+| Log truncated | The log of the partition ends at the offset that the incident names, and the leader epoch is one higher. | The offset lies before the log start, or behind the end. |
+| Committed offset reset | The group has the offset that the incident names as its committed offset on the partition. | — |
+| Producer fenced | Nothing yet: it arrives with [transactions](../README.md#first-version). | Always. |
+
+An incident also cannot happen when it names something that the World does not have: a broker, a topic, a partition or a group.
+The backend [rejects](../architecture/backends.md#incidents) an incident that cannot happen, and the World stays as it was.
 
 ## The World never lies
 
@@ -46,7 +66,8 @@ Lies come from the proxy in front of the broker, exactly as they do in front of 
 A rule can make that proxy refuse a Produce
 even though the World would accept it.
 
-A broker that runs alone is a truthful fake Kafka.
+A broker always stands behind a proxy.
+With no rule armed, that proxy passes every call untouched, and the cluster is a truthful fake Kafka.
 Incidents still change its World.
 
 ## Records

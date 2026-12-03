@@ -3,7 +3,7 @@ name: orders-sim
 
 # The broker owns the data. It answers truthfully from its World.
 broker:
-  world: orders-sim
+  world: orders-world
 
 # A built-in registry that serves the files in schemas/.
 schema_registry:

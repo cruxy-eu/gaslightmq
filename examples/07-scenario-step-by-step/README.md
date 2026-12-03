@@ -9,15 +9,15 @@ Level: medium.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml`, `templates/order.json` | A fake cluster with a million orders. |
-| `environments/shop.yaml` | The fake cluster with a proxy in front of it. |
+| `worlds/orders-world.yaml`, `templates/order.json` | A fake cluster with a million orders. |
+| `environments/checkout-test.yaml` | The fake cluster with a proxy in front of it. |
 | `selectors.yaml`, `rules/orders.yaml` | The rule that refuses order fetches. |
 | `scenarios/consumer-survives-leader-churn.yaml` | The three steps, and what ends each one. |
 
 ## Run
 
 ```sh
-gmq run consumer-survives-leader-churn --env shop &
+gmq run checkout-test --scenario consumer-survives-leader-churn &
 kcat -b localhost:9092 -C -t orders
 ```
 

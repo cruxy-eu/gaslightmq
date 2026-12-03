@@ -256,7 +256,7 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
           <div class="card io">
             <h4>Upstream <span class="tag io">backend_upstream · async</span></h4>
             <p>Connections to the real cluster.</p>
-            <div class="inner"><b>overlay</b> <span class="tag sans">sans-IO</span><p>Address translation, emulated incidents and sessionless Fetch.</p></div>
+            <div class="inner"><b>overlay</b> <span class="tag sans">sans-IO</span><p>Address translation and sessionless Fetch.</p></div>
             <div class="out">→ TCP → real Kafka cluster</div>
           </div>
           <div class="card io">
@@ -304,23 +304,18 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
 <!-- ───────────────────────── 4 · shapes ───────────────────────── -->
 <section id="shapes">
   <h2>Shapes and drivers</h2>
-  <p class="lead">Proxies and brokers combine into three shapes. One process hosts any number of them, behind one control plane.</p>
+  <p class="lead">A proxy stands in front of a real cluster or in front of a broker: two shapes. One process hosts any number of them, behind one control plane.</p>
 
-  <div class="grid3">
+  <div class="grid3" style="grid-template-columns:repeat(2,minmax(0,1fr))">
     <div class="panel shape">
       <h4>A proxy in front of a real cluster</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">→</span><span class="b io">backend_upstream</span><span class="a">TCP →</span><span class="b x">real cluster</span></div>
-      <p>Lie about real traffic. Wall clock. <code>gmq proxy --upstream kafka:9092</code></p>
+      <p>Lie about real traffic. Wall clock. <code>gmq start --upstream kafka:9092</code></p>
     </div>
     <div class="panel shape">
       <h4>A proxy in front of a broker</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">in memory →</span><span class="b sans">broker</span></div>
-      <p>A fake cluster that lies, fully reproducible. Both state machines read one virtual clock. <code>gmq proxy --world orders-sim</code></p>
-    </div>
-    <div class="panel shape">
-      <h4>A broker alone</h4>
-      <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="a">→</span><span class="b sans">broker</span></div>
-      <p>A truthful fake Kafka. No engine, no rules. <code>gmq broker --world orders-sim</code></p>
+      <p>A fake cluster, fully reproducible: truthful until someone arms a rule. Both state machines read one virtual clock. No broker runs alone. <code>gmq start --simulated --world orders-world</code></p>
     </div>
   </div>
 
@@ -359,9 +354,9 @@ const LAYERS = [
 ];
 // name, layer, kind, wasm, build step, holds, deps
 const CRATES = [
-  ["gmq","Applications","app",0,5,"The binary: gmq proxy, gmq broker, gmq start, gmq run, gmq init, gmq health and gmq reload. Reads the flags, the variables and the files once. Makes the ID of the run. Writes the context of the workspace, and picks its stores there: files, or memory when there are none.",["host","control_server","control_client","control_api","workspace_fs","workspace","definition_api","environment","lie_api","lie_refusal"]],
+  ["gmq","Applications","app",0,5,"The binary: gmq start, gmq run, gmq init, gmq health and gmq reload. gmq start starts the saved environments that it names, or one without a file, with --upstream or --simulated. Reads the flags, the variables and the files once. Makes the ID of the run. Writes the context of the workspace, and picks its stores there: files, or memory when there are none.",["host","control_server","control_client","control_api","workspace_fs","workspace","definition_api","environment","lie_api","lie_refusal"]],
   ["gaslightmq","Applications","app",0,null,"The facade crate: Proxy, Broker and Host, and re-exports of what library users need. Depends on the public crates.",[]],
-  ["test","Applications","app",0,5,"The test library: starts a proxy, a broker, or a proxy in front of a broker inside the test's own process, on free ports, with a control plane on a free port of its own, and hands the test the addresses its clients connect to. Its workspace is in memory, unless the test hands over another context. The test then activates a scenario and asserts on the recording.",["host","control_server","control_client","workspace"]],
+  ["test","Applications","app",0,5,"The test library: starts a proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process, on free ports, with a control plane on a free port of its own, and hands the test the addresses its clients connect to. Its workspace is in memory, unless the test hands over another context. The test then activates a scenario and asserts on the recording.",["host","control_server","control_client","workspace"]],
   ["testcontainers","Applications","app",0,5,"A container module: starts the GaslightMQ image next to a test, with the workspace the test hands over, waits until the instance is ready, and hands the test the addresses its clients connect to.",["control_client"]],
   ["kafka_client_api","Applications","app",0,null,"What a Kafka client offers to a test, whichever client it is: producer, consumer and admin traits, one trait per protocol API, and a raw client that sends one request at a fixed version. Every call returns one error, ClientError: a refusal of the broker holds its error code, and a failure of the client holds none.",["wire","kernel"]],
   ["kafka_client_native","Applications","app",0,null,"Our own Kafka client behind those traits, as three types: a producer, a consumer and an admin. Every instance has its own connections, view of the cluster, configuration and client.id. Each follows partition leaders, negotiates API versions, and reports every failure as the ClientError of kafka_client_api.",["kafka_client_api","wire","kernel","clock"]],
@@ -390,14 +385,14 @@ const CRATES = [
   ["scenario_conformance","Scenarios","sans",0,5,"Test support. What a store of scenarios does, as a check that the tests of any store of scenarios run: the store contract with scenarios, and which scenarios name a rule.",["scenario","definition_conformance","rule"]],
 
   ["backend","World and backends","sig",0,3,"The backend contract: the request and answer messages, and the one async trait through which the engine reaches a backend. No logic, no runtime.",["wire","incident","call","field"]],
-  ["broker","World and backends","sans",0,6,"The broker instance as a state machine: routes each request to a sim_* crate, applies incidents to the World and owns the virtual clock.",["backend","world","sim_log","sim_group","clock"]],
-  ["sim_log","World and backends","sans",0,6,"Produce, Fetch, offsets and idempotent producers against the World.",["world","wire"]],
-  ["sim_group","World and backends","sans",0,6,"Group coordination against the World, for the classic and the consumer protocol.",["world","wire","clock"]],
-  ["world","World and backends","sans",0,6,"The World: its state, world definitions, how each incident changes it, and where each topic's records come from.",["wire","incident","clock","virtual_log"]],
-  ["world_seed","World and backends","sans",0,6,"Seeding a world definition from a recording.",["world","index","recording"]],
-  ["virtual_log","World and backends","sans",0,6,"Virtual records: the record at a partition and offset as a pure function of the definition.",["wire","clock","schema"]],
-  ["overlay","World and backends","sans",0,3,"The Upstream overlay: address translation, emulated incidents and sessionless Fetch. Rewrites requests and responses, opens no connection.",["backend","wire","wire_edit","incident","field","kernel"]],
-  ["schema","World and backends","sans",0,6,"Record formats and schemas: encode and decode JSON, Avro and Protobuf, one feature per format.",[]],
+  ["broker","World and backends","sans",0,6,"The broker as a state machine: answers what a client asks about the cluster and its topics, routes every other request to a sim_* crate, keeps the calls that wait, applies incidents to the World, tells the endpoints of its nodes and owns the virtual clock. It always stands behind a proxy.",["backend","world","sim_log","sim_group","incident","call","wire","field","kernel","clock"]],
+  ["sim_log","World and backends","sans",0,6,"The log of a simulated cluster: Produce, Fetch, offsets and idempotent producers against the World.",["world","wire","clock","kernel"]],
+  ["sim_group","World and backends","sans",0,6,"Group coordination against the World, for the classic and the consumer protocol.",["world","wire","clock","kernel"]],
+  ["world","World and backends","sans",0,6,"The World: its state, world definitions with their store trait, how each incident changes it, and where each topic's records come from. Reads a definition with the files it names into the start of a World.",["wire","incident","clock","virtual_log","schema","kernel","resource","definition_api","definition_memory"]],
+  ["world_seed","World and backends","sans",0,6,"Seeding a world definition from a recording, and the records of a recording as the source of a topic.",["world","index","recording","wire","kernel"]],
+  ["virtual_log","World and backends","sans",0,6,"Virtual records: where the records of a topic come from, the template, the record at a partition and offset as a pure function of the definition, stable batches, and offsets and time.",["wire","clock","schema","kernel"]],
+  ["overlay","World and backends","sans",0,3,"The Upstream overlay: address translation and sessionless Fetch. Rewrites requests and responses, opens no connection.",["backend","wire","wire_edit","incident","field","kernel"]],
+  ["schema","World and backends","sans",0,6,"Record formats and schemas: encode and decode JSON, Avro and Protobuf, one feature per format. Also the framing of a schema registry, and the subjects of a World with their IDs.",[]],
 
   ["traffic","Observation","sans",0,4,"The live window of recent calls, subscriptions by selector, statistics per rule and per API, and the topics, groups and clients that the calls named. It takes the record of each call and says which subscriptions it goes to, and it sends nothing itself.",["call","selector","rule","field","kernel"]],
   ["index","Observation","sans",0,4,"The index: facets, counts under the active filters, suggested patterns.",["call","selector","field"]],
@@ -439,7 +434,7 @@ const CRATES = [
   ["call","Vocabulary","sans",1,2,"The call record: identity, request summary, truth, delivered response, verdict, explanation and timing.",["field","lie","incident","kernel","resource","clock"]],
 ].map(([name,layer,kind,wasm,step,holds,deps]) => ({name,layer,kind,wasm:!!wasm,step,holds,deps}));
 
-const STEPS = ["Rules evaluate against hand-written calls in tests.","The pipeline runs in tests, with partial refusals and explanations.","A proxy that lies.","The UI with live traffic, rules, pads and ⌘K. Definitions live in stores in memory.","Definitions and scenarios in files, recordings, and tests in CI.","The broker, alone and behind a proxy.","The remaining lies and transactions."];
+const STEPS = ["Rules evaluate against hand-written calls in tests.","The pipeline runs in tests, with partial refusals and explanations.","A proxy that lies.","The UI with live traffic, rules, pads and ⌘K. Definitions live in stores in memory.","Definitions and scenarios in files, recordings, and tests in CI.","The broker behind a proxy, and the facade for library users.","The remaining lies and transactions."];
 const KIND = {sans:"sans-IO", io:"IO edge · async", sig:"async signature only", app:"application"};
 
 const STAGES = [

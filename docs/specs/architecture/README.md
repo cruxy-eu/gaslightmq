@@ -6,10 +6,10 @@ GaslightMQ is built from two kinds of instances.
   It hosts sessions, evaluates rules, runs scenarios and lies.
 - A **broker** is a simulated Kafka cluster.
   It holds a [World](../domains/world.md) and answers calls truthfully from it.
-  A broker never lies.
+  A broker never lies, and it always stands behind a proxy.
 
 A proxy's backend is a real cluster, or a broker in the same process.
-One process hosts any number of proxies and brokers,
+One process hosts any number of proxies, each with its backend,
 and a single web UI controls all of them.
 
 These documents call the runtime of one proxy the **engine**.
@@ -17,7 +17,7 @@ These documents call the runtime of one proxy the **engine**.
 | Document | What it covers |
 |---|---|
 | [Request pipeline](request-pipeline.md) | What happens to one call, stage by stage. |
-| [Backends](backends.md) | Upstream and Simulated, their capabilities, the overlay and incident emulation. |
+| [Backends](backends.md) | Upstream and Simulated, their capabilities and the overlay. |
 | [Storage and configuration](storage.md) | The workspace, environments, secrets, live state and recordings. |
 | [Recording storage](recording-storage.md) | The contract that keeps a recording, the layout of segments, index chunks and a manifest behind it, and the place of its bytes. |
 | [Identity](identity.md) | Every entity per district, and how GaslightMQ identifies it: names and IDs, with the revision and the run beside them. |
@@ -64,7 +64,7 @@ flowchart LR
 | **Listeners** | Accept connections on the bootstrap endpoint and one endpoint per broker. Refuse connections when a broker is down. |
 | **Sessions** | Run one connection each. A session is a transport and a pipeline: the transport reads and writes the client's bytes, and the pipeline decides. Share a client context with the other connections of the same client. |
 | **Pipeline** | Hold the state of one session: identity, the rule snapshot, per-session counters and in-flight calls. Take each call through the stages in [request pipeline](request-pipeline.md). |
-| **Backend** | Answer a call with the truth, from a real cluster or from the World. Expand incidents into their consequences, and apply or emulate them. |
+| **Backend** | Answer a call with the truth, from a real cluster or from the World. Expand incidents into their consequences, and apply them: a broker does, and a real cluster takes none. |
 | **Armed rules** | Hold the rules that are armed, workspace rules and live rules alike. Publish an immutable snapshot of them in priority order on every change. Hold each armed rule's shared counter and budget as atomics. |
 | **Scenario runner** | Run the active scenario and the live set: turn the mode into a priority order, advance steps, and hand incidents to the backend. |
 | **Clock** | Tell the time for triggers, lifetimes, steps, arriving records and timeouts. |
@@ -137,19 +137,17 @@ Time triggers, duration lifetimes, step endings, arriving records and the World'
 
 ## Instances and processes
 
-Proxies and brokers combine into three shapes.
+A proxy stands in front of one of two things, so an environment has one of two shapes.
 
 | Shape | Instances | Use |
 |---|---|---|
 | A proxy in front of a real cluster | One proxy | Lie about real traffic. |
-| A proxy in front of a broker | One proxy, one broker | A fake cluster that lies, fully reproducible. |
-| A broker alone | One broker | A truthful fake Kafka, for tests that need no lies. |
+| A proxy in front of a broker | One proxy, one broker | A fake cluster, fully reproducible. It answers truthfully until someone arms a rule. |
 
 ```mermaid
 flowchart LR
   c1["Kafka clients"] --> p1
   c2["Kafka clients"] --> p2
-  c3["Kafka clients"] --> b2
 
   subgraph process["One process"]
     subgraph e1["Environment: staging-proxy"]
@@ -158,12 +156,8 @@ flowchart LR
     subgraph e2["Environment: orders-sim"]
       p2["Proxy"] -->|in memory| b1["Broker"]
     end
-    subgraph e3["Environment: plain-kafka"]
-      b2["Broker"]
-    end
     cp["Control plane"] --- e1
     cp --- e2
-    cp --- e3
     ws["Workspace"] --- cp
   end
 
@@ -171,6 +165,10 @@ flowchart LR
   cp <--> ui["Web UI"]
 ```
 
+- **No broker runs alone.**
+  Clients reach a broker through its proxy, and through nothing else.
+  A fake cluster that nobody lies about is a proxy with no rule armed, in front of a broker:
+  every call passes untouched, and the rules are there for whoever wants one.
 - **A proxy reaches its broker without a socket.**
   The pipeline and the broker are both sans-IO state machines.
   The engine hands the request that the pipeline forwards to the broker in memory,
@@ -182,40 +180,52 @@ flowchart LR
   Environments share the workspace and the control plane.
 - **Lies happen in one place.**
   A proxy lies, and a broker does not.
-  A fake cluster that lies is a proxy in front of a broker.
+  A fake cluster that lies is a proxy in front of a broker, with a rule armed.
 - **A process can run without a control plane.**
-  It is then one proxy or one broker, set up by flags and files alone.
+  Its environments are then set up by flags and files alone.
 
-A library user creates the same instances in a test:
+A library user creates the same two shapes in a program of their own:
 
 ```rust
-let broker = gmq::Broker::new(world);
-let proxy = gmq::Proxy::builder()
-    .backend(&broker)
-    .workspace(workspace)
-    .build();
+let staging = gaslightmq::Proxy::in_front_of(cluster).start().await?;
+let fake = gaslightmq::Broker::of(world).start().await?;
 ```
 
+A `Broker` of the facade is a proxy with a broker behind it, as `gmq start --simulated` starts one.
 The sketch shows the shape of the interface, not its final names.
 
 ## Deployment shapes
 
 | Command | Starts | Use |
 |---|---|---|
-| `gmq proxy --upstream kafka:9092` | A proxy in front of a real cluster | Explore with the UI. Needs no workspace. |
-| `gmq proxy --world orders-sim` | A proxy in front of a broker | A fake cluster that lies. Explore with the UI. |
-| `gmq broker --world orders-sim` | A broker alone | A truthful fake Kafka. |
-| `gmq start --env <environment> …` | One or more [environments](storage.md#environments) from the workspace | Several proxies and brokers in one process, with one UI. |
-| `gmq run <scenario> --env <environment>` | One environment | Run a scenario without the UI, for example in CI. Exit when the last step ends, or when stopped. |
+| `gmq start --upstream kafka:9092` | A proxy in front of a real cluster | Explore with the UI. Needs no workspace. |
+| `gmq start --simulated` | A proxy in front of a broker that starts empty | A fake cluster: a truthful fake Kafka until someone arms a rule. Needs no workspace. |
+| `gmq start --simulated --world orders-world` | A proxy in front of a broker that starts from a world | A fake cluster with its topics and its records. Explore with the UI. |
+| `gmq start <environment> …` | One or more saved [environments](storage.md#environments) of the workspace | Several proxies in one process, each in front of its cluster or its broker, with one UI. |
+| `gmq run <environment> --scenario <scenario>` | One environment | Run a scenario without the UI, for example in CI. Exit when the last step ends, or when stopped. |
 | `gmq health` | Nothing | Ask a process that runs whether every environment it was started with runs. The health check of a container. |
 | `gmq reload` | Nothing | Ask a process that runs to [read the files of its workspace again](storage.md#reloading), after someone edited them. |
-| Library and testcontainers | Instances in a test | Create a proxy or a broker from a test, drive it through the control plane, assert on explanations. |
+| Library and testcontainers | Instances in a test | Create a proxy in front of a real cluster or of a broker from a test, drive it through the control plane, assert on explanations. |
+
+One command starts environments: `gmq start`.
+It has two forms, and they do not mix.
+
+- **A name is a saved environment.**
+  `gmq start checkout-test` starts the environment that the file of `checkout-test` describes.
+- **Without a name, one flag says what stands behind the proxy.**
+  `--upstream <cluster>` is a real cluster, and `--simulated` is a broker.
+  `--world` belongs to `--simulated`: it names the world that the broker starts from, and without it the broker starts [empty](../domains/world.md).
+  Such an environment has no file, and it is called `proxy` or `broker`.
+
+A saved environment says what stands behind its proxy in its file, so no flag says it again:
+`gmq start checkout-test --upstream …` is refused.
+`gmq run` has the two forms of `gmq start`, for one environment, and needs `--scenario`.
+See [the flags of gmq](storage.md#the-flags-of-gmq).
 
 Every command that starts an instance takes `--no-control` to run without a control plane.
 It takes its [workspace](storage.md#workspace) from `--workspace`, and from the directory it runs in when the flag is not there.
 
 `gmq init` creates a new workspace.
-The flags of `gmq proxy` and `gmq broker` describe an environment without a file.
 
 `gmq health` asks the [control plane](control-plane.md#resources) of the process, and exits with a failure when an environment does not run or nothing answers.
 `gmq reload` asks it too, and exits with a failure and every error when the files do not fit.

@@ -1,7 +1,7 @@
-name: shop
+name: orders-world
 seed: 7
 start: 2026-01-01T00:00:00Z
-brokers: 3
+brokers: 1
 lists:
   customers: [acme, globex, initech]
 topics:
@@ -9,5 +9,5 @@ topics:
     partitions: 3
     records:
       template: templates/order.json
-      existing: 1000000
-      arriving: 5/s
+      key: "order-{{seq}}"
+      existing: 100000000            # already in the topic when the cluster starts

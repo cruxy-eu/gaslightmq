@@ -8,13 +8,13 @@ Level: easy.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml` | A fake cluster with an `orders` topic that grows by five orders per second. |
+| `worlds/orders-world.yaml` | A fake cluster with an `orders` topic that grows by five orders per second. |
 | `templates/order.json` | What one order looks like. |
 
 ## Run
 
 ```sh
-gmq broker --world shop
+gmq start --simulated --world orders-world
 kcat -b localhost:9092 -C -t orders -o end
 ```
 

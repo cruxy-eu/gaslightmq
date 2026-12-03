@@ -1,5 +1,5 @@
 # The fake cluster: its broker nodes, its topics and where their records come from.
-name: orders-sim
+name: orders-world
 
 # The seed and the start time make the data the same in every run.
 seed: 7

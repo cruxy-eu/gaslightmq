@@ -139,6 +139,8 @@ The workspace's own checks are tooling, and not product code: they live in `xtas
   `request_timeout` is `request.timeout.ms`.
   A property that Kafka does not have is added only when the client needs it, and its doc comment says that it is ours.
   No property exists for behaviour that the client does not have.
+  The broker follows the same rule with the properties of a broker of Kafka:
+  see [the configuration of a simulated cluster](backends.md#the-configuration-of-a-simulated-cluster).
 
 The workspace rules apply to every crate:
 Rust edition 2024, native async traits and workspace dependency versions.
@@ -263,7 +265,7 @@ flowchart BT
   P["Session and pipeline<br/>session · pipeline"]
   S["Scenarios<br/>scenario · scenario_conformance"]
   O["Observation<br/>journal · traffic · index · recording · recording_compression · recording_segments"]
-  W["World and backends<br/>backend · virtual_log · world · sim_* · broker · overlay"]
+  W["World and backends<br/>backend · schema · virtual_log · world · world_seed · sim_* · broker · overlay"]
   F["Workspace<br/>environment · environment_conformance · workspace"]
   C["Control<br/>surface · surface_conformance · quick_inject · control_api"]
   IO["IO edge<br/>clock_waitable · listener · engine · host · backend_upstream · schema_registry<br/>workspace_fs · recording_segments_fs · control_server · control_client"]
@@ -372,15 +374,15 @@ Every other crate speaks in them.
 | Crate | Holds | Depends on |
 |---|---|---|
 | `backend` | The [backend contract](backends.md#contract): the request and answer messages, and the one async trait through which the engine reaches a backend. It holds no logic and needs no runtime. See [the backend seam](#the-backend-seam). | `wire`, `incident`, `call`, `field` |
-| `schema` | Record [formats and schemas](../domains/world.md#schemas): encode and decode JSON, Avro and Protobuf, one feature per format. | — |
-| `virtual_log` | [Virtual records](../domains/world.md#virtual-records): the record at a partition and offset as a pure function of the definition, templates, stable batches, and the mapping between offsets and time. | `wire`, `clock`, `schema` |
-| `schema_registry` | The built-in [schema registry](backends.md#schema-registry) and a client for a real one. This crate does IO. | `schema` |
-| `world` | The [World](../domains/world.md): its state, world definitions, how each incident changes it, and where each topic's records come from. | `wire`, `incident`, `clock`, `virtual_log` |
-| `world_seed` | Seeding a world definition from a recording. | `world`, `index`, `recording` |
-| `sim_log` | Produce, Fetch, offsets and idempotent producers against the World. | `world`, `wire` |
-| `sim_group` | Group coordination against the World, for the classic and the consumer protocol. | `world`, `wire`, `clock` |
-| `overlay` | The Upstream [overlay](backends.md#overlay): address translation, emulated incidents and sessionless Fetch. It rewrites requests and responses, and it opens no connection. | `backend`, `wire`, `wire_edit`, `incident`, `field`, `kernel` |
-| `broker` | The broker instance as a [state machine](#the-broker-is-a-state-machine-too): it routes each request to a `sim_*` crate, applies incidents to the World and owns the virtual clock. It speaks the messages of the backend contract, so a proxy reaches it without a socket. | `backend`, `world`, `sim_log`, `sim_group`, `clock` |
+| `schema` | Record [formats and schemas](../domains/world.md#schemas): a schema of JSON Schema, Avro or Protobuf, read from its text, one feature per format, and the value of a record as one tree that every format shares. It encodes a value with a schema, decodes bytes back into a value, and says where a value does not fit its schema. Also the framing that the clients of a schema registry expect around a record, and the subjects of a World, each with its schema and the ID of that schema. It reads no file and asks no registry. | — |
+| `virtual_log` | [Virtual records](../domains/world.md#virtual-records): where the records of a topic come from, as a world definition writes it, with its `serde` mapping; the [template](../domains/world.md#templates), read from its text; the record at a partition and offset as a pure function of the definition; the batch that an offset lies in; and the mapping between offsets and time. It builds the record batches that a Fetch answers with. It holds no state: every answer follows from the definition, the partition, the offset and the instant that it is asked at. | `wire`, `clock`, `schema`, `kernel` |
+| `schema_registry` | The [built-in schema registry](backends.md#the-built-in-registry): the HTTP server that answers from the subjects it is handed, on the address it is handed. What it answers to a request is sans-IO code, and the server around it does the IO. Also a client for a real registry. This crate does IO. | `schema` |
+| `world` | The [World](../domains/world.md): the state of a simulated cluster, the start of that state as a world definition gives it, how each incident changes it, and where each topic's records come from. It answers the [topology](../domains/lies-and-incidents.md#consequences) that an incident expands with. Also the world definition, with its name, its title and its `serde` mapping, and the [store trait](#the-store-seam) of the worlds, with the store in memory behind a feature. A world definition names files, and a store hands them out: `world` reads a definition with the texts of its files into the start of a World, and says everything that does not fit. | `wire`, `incident`, `clock`, `virtual_log`, `schema`, `kernel`, `resource`, `definition_api`, `definition_memory` |
+| `world_seed` | [Seeding](../domains/world.md#seeding) a world definition from a recording: the topics, the partitions, the groups and the offsets that its calls show. Also the records of a recording as the source of a topic: it reads the frames of the Produce and Fetch calls, and gives the batches of a partition at their offsets. It reads a recording through its [reader](#the-recording-seam), and the facets of its index. | `world`, `index`, `recording`, `wire`, `kernel` |
+| `sim_log` | The log of a simulated cluster, against the World: Produce, Fetch, `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords` and `InitProducerId`, with the sequence numbers of idempotent producers. A Fetch that has to wait says what it waits for and until when, and the broker asks again then. | `world`, `wire`, `clock`, `kernel` |
+| `sim_group` | Group coordination against the World, for the classic and the consumer protocol: members, generations and epochs, assignments, committed offsets, and the timeouts of a session and of a rebalance. A call that has to wait says what it waits for and until when. | `world`, `wire`, `clock`, `kernel` |
+| `overlay` | The Upstream [overlay](backends.md#overlay): address translation and sessionless Fetch. It rewrites requests and responses, and it opens no connection. | `backend`, `wire`, `wire_edit`, `incident`, `field`, `kernel` |
+| `broker` | The broker as a [state machine](#the-broker-is-a-state-machine-too): it answers what a client asks about the cluster and its topics itself, routes every other request to a `sim_*` crate, keeps the calls that wait, applies incidents with their consequences to the World, tells the endpoints of its nodes, and owns the virtual clock. It speaks the messages of the backend contract, so a proxy reaches it without a socket. See [what the broker speaks](backends.md#what-the-broker-speaks). | `backend`, `world`, `sim_log`, `sim_group`, `incident`, `call`, `wire`, `field`, `kernel`, `clock` |
 | `backend_upstream` | The Upstream backend: the discovery of the brokers, and one connection to the real cluster for each connection of a client, with the overlay around them. This crate does IO. | `backend`, `overlay`, `environment`, `wire`, `field`, `kernel`, `incident`, `clock` |
 
 Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
@@ -389,9 +391,9 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `environment` | [Environments](storage.md#environments) with where their [brokers](storage.md#brokers) listen: a range of ports, a free port for each broker, or pins. Also [secret references](storage.md#secrets), and the order in which flags, variables and files set a value. It never reads a secret. Also the settings of a workspace, as `gaslight.yaml` holds them. Also the [store trait](#the-store-seam) of the environments, with the store in memory behind a feature. | `kernel`, `resource`, `definition_api`, `definition_memory` |
+| `environment` | [Environments](storage.md#environments), each a proxy in front of a real cluster or in front of a broker, with where their [brokers](storage.md#brokers) listen: a range of ports, a free port for each broker, or pins. Also the name of the world that the broker of an environment answers from, when it names one, which is a name of its own here, and how much that broker stores. Also [secret references](storage.md#secrets), and the order in which flags, variables and files set a value. It never reads a secret. Also the settings of a workspace, as `gaslight.yaml` holds them. Also the [store trait](#the-store-seam) of the environments, with the store in memory behind a feature. | `kernel`, `resource`, `definition_api`, `definition_memory` |
 | `environment_conformance` | What a store of environments does, as a check that the tests of any store of environments run: the store contract with environments. This crate is [test support](#test-support-crates). | `environment`, `definition_conformance` |
-| `workspace` | The whole set of definitions as one model, over a store for each kind: cross-reference validation, and the [revision](identity.md#revision) of every definition it holds. It keeps the revision in memory, beside the definition: no definition holds one, and no store does. It holds the counter of the process, which gives the revision of every change. It loads the definitions of its stores once, and takes in what changed there on a [reload](storage.md#reloading). It names the stores of every kind as one context, and it knows no files. Behind a feature, it has the stores of a workspace in memory and the context over them. See [the store seam](#the-store-seam). | `definition_api`, `definition_memory`, `resource`, `selector`, `rule`, `scenario`, `surface`, `world`, `environment` |
+| `workspace` | The whole set of definitions as one model, over a store for each kind: cross-reference validation, and the [revision](identity.md#revision) of every definition it holds. It keeps the revision in memory, beside the definition: no definition holds one, and no store does. It holds the counter of the process, which gives the revision of every change. It loads the definitions of its stores once, and takes in what changed there on a [reload](storage.md#reloading). It names the stores of every kind as one context, and it knows no files. It checks that the world of every broker is there, and reads a world with its files into the start of a World before it takes the world in. Behind a feature, it has the stores of a workspace in memory and the context over them. See [the store seam](#the-store-seam). | `definition_api`, `definition_memory`, `resource`, `selector`, `rule`, `scenario`, `surface`, `world`, `environment` |
 | `workspace_fs` | The stores that keep definitions in the files of a [workspace](storage.md#workspace): the YAML layout, loading, reading again for a reload and [writing back](storage.md#writing-back). A [reading error](storage.md#reading) names the file and the path of the key that failed. A write changes the one definition that changed, in its one written form, and the store says which definitions hold a comment that a write would lose. Before a write, the store [checks](storage.md#the-check-before-a-write) that nobody changed the file since it read it, and it replaces the file in one step. A workspace that [writes on save](storage.md#saving) holds every edit in memory, and a save checks every file it would write before it writes one. A [read-only workspace](storage.md#read-only-workspaces) is read, read again, and never written. It keeps the selectors, the presets, the rules, the scenarios, the pad layouts and the environments. The worlds with the templates, schemas and data files they name, the settings in `gaslight.yaml`, the scratch file, and reading the files that secret references name come next. This crate does IO. | `definition_api`, `workspace`, `selector`, `rule`, `scenario`, `surface`, `environment`, `definition_text` |
 
 ### Control
@@ -411,9 +413,9 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 |---|---|---|
 | `engine` | The runtime of one proxy: one task per session that owns the transport and drives the pipeline, a listener for every endpoint of the backend, the armed rules, the sessions that are open, the scenario runner, the event bus, the journal, the recorder and the indexer. It keeps the recent [journal](../domains/observation.md#the-journal-only-grows) of its environment: it numbers the entries that whoever changes the environment records, tells their time on its clock, and hands each one over with its events. It holds a [storage of recordings](#the-recording-seam) and names no layout, and its recorder writes the recording that runs on a thread of its own, behind a queue with bounds: the sessions hand it the calls with [their frames](recording-storage.md#handing-frames-to-the-recorder), the events of the sessions and the entries of the journal, and never wait for it. It lists and opens the recordings of its storage, and commits a recording that runs before someone reads it. It [queries](control-plane.md#querying-a-recording) a recording with a selector: it streams the stretches whose summaries the check of `selector` leaves, reads no frame, decides every call with the selector, and copies out the calls of one page as their type. Its indexer builds the index of a recording when someone first asks for it, and reads on from there with every ask. It keeps the recordings that someone read last open, as many as `recordings.open_recordings` says, each with its reader and its index, so the description of a storage, such as the manifest of the segment layout, stays in memory while they are open. A reading that finds no room in the budget of the readers is refused, and waits for nothing. Its armed rules are the live set above the scenario that is active, and it drives the run of that scenario: a session hands every call that it records to the armed rules before it takes its next frame, so a step ends on the call that ends it, a step that ends after firings hands its rule a budget of them, and a step that ends after a time ends on the clock of the engine. A step that ends by itself waits in the armed rules until whoever counts the changes of the environment takes it. Its journal runs the [capture](../domains/scenarios.md#capture) of the environment under the lock of its entries, so every entry reaches the capture in the order of the IDs, whoever records it; whoever arms a live rule by hand records the arming with the definition it arms with. This crate does IO. | `pipeline`, `session`, `rule`, `scenario`, `trigger`, `lie_api`, `call`, `incident`, `field`, `wire`, `journal`, `recording`, `index`, `selector`, `backend`, `listener`, `environment`, `kernel`, `clock`, `clock_waitable` |
 | `ui` | The web UI, a Dioxus application compiled to WebAssembly. It reaches the engine only through the control plane: it applies every message of the live stream to the snapshot, follows the calls of the environment it shows with its filter as the selector, and sends operations and the intents of pads, each as a request of the surface that sends it: a view, the pads or ⌘K. It is one [presence](control-plane.md#presence) of the control plane: every request names it, a stream that opens again comes back as it, and a release that did not arrive goes out again until it does. It keeps the [undo history](../domains/control-surfaces.md#undo-and-redo) of its tab, and reads the inverse of every change from what the control plane answered. What it knows and decides is sans-IO code that the tests drive without a browser, and the components and the connection around it run in the browser. The control server serves its files. It styles with Tailwind and the tokens of its theme, each named by its role, in OKLCH, with a dark and a light value. This crate does IO. | `control_api`, `control_client`, `surface` |
-| `listener` | Kafka on a socket: accept connections, frame bytes, and run whatever [handles a connection](#the-connection-handler). A proxy's pipeline and a broker alone both sit behind it. This crate does IO. | `wire`, `field`, `clock` |
-| `host` | One process with several [environments](storage.md#several-environments-in-one-process): it starts and stops proxies and brokers, runs the task that drives each broker, and shares the workspace and the control plane between them. It holds the workspace over the context it is handed, whichever stores that names, resolves the rules it arms against that workspace, and reads ⌘K sentences with its names. It holds the live rules of every environment and keeps every rule name unique, among the rules of the workspace, the live rules and the rules that scenarios own, acts on what someone does at a pad, counts the traffic of every environment and hands its calls to whoever follows them, holds the [ID of its run](identity.md#run), keeps the environments that the process started with, for its [health](control-plane.md#health), activates, deactivates and steps the scenario of an environment, after its backend said that it supports the incidents of the scenario, gives every rule of an environment and the scenario of every environment its [revision](identity.md#revision), refuses a change that expects another revision or another run, counts the holds of a rule, ends the holds of a [presence](control-plane.md#presence) that whoever lets clients connect ended, takes [where every change comes from](control-plane.md#where-a-request-comes-from) and records the change in the [journal](../domains/observation.md#journal) of its environment, a change of a definition in the journal of every environment that runs, and tells every change of the process to whoever follows it. It starts and stops the recording of an environment, names it by the instant of the clock in UTC that it is handed, the wall clock unless a test hands another, keeps every recording of the process in the one storage that it is handed, and the segment layout in memory when it is handed none. It queries a recording with a selector of the workspace, inline conditions or a draft that stands in for the selector of its name, and gives its index under a filter, each resolved against the selectors of the workspace. It starts and stops the [capture](../domains/scenarios.md#capture) of an environment with the live set as it stands, keeps what the last capture captured, and saves it as a scenario with the seed of the proxy, keeping the live rules that the scenario uses under one hold of the workspace. See [the host](#the-host). This crate does IO. | `engine`, `broker`, `backend`, `backend_upstream`, `call`, `journal`, `recording`, `recording_segments`, `workspace`, `scenario`, `environment`, `quick_inject`, `surface`, `traffic`, `clock`, `clock_waitable`, `lie`, `lie_api`, `rule`, `trigger`, `selector`, `field`, `incident`, `definition_api`, `resource` |
-| `test` | The test library: it starts a proxy, a broker, or a proxy in front of a broker inside the test's own process, on free ports, with a control plane on a free port of its own, and hands the test the addresses its clients connect to. A proxy gives a free port to each broker that it finds in the cluster, so a test names no broker. It holds the workspace over the context it is handed, as the host does, and over stores in memory when the test hands none. A test that names the files of a workspace gets their definitions in that workspace: the crate reads the files once, and never writes them. The proxy tells every lie that GaslightMQ has: the lies of every build, and the refusal, so a test arms whatever lie it needs without naming the lies of its build. The test reaches the instance through the control plane, and speaks its words, so the crate takes the vocabulary it names, such as an environment and a broker ID, through the re-exports of `control_api` and depends on no crate of it alone. The test arms rules there, creates and activates scenarios, and starts, stops, opens and queries recordings, which its host keeps in the segment layout in memory, and asserts on the verdicts and the explanations of the calls that a query answers with. This crate does IO. See [instances in a test](#instances-in-a-test). | `control_api`, `control_client`, `control_server`, `host`, `lie_api`, `lie_refusal`, `workspace`, `workspace_fs`, `definition_api` |
+| `listener` | Kafka on a socket: accept connections, frame bytes, and run whatever [handles a connection](#the-connection-handler). The session of a proxy sits behind it, whatever the proxy stands in front of. This crate does IO. | `wire`, `field`, `clock` |
+| `host` | One process with several [environments](storage.md#several-environments-in-one-process): it starts and stops the proxy of each, and the broker behind it when the environment has one, runs the task that drives each broker and moves its clock, and shares the workspace and the control plane between them. It holds the workspace over the context it is handed, whichever stores that names, resolves the rules it arms against that workspace, and reads ⌘K sentences with its names. It holds the live rules of every environment and keeps every rule name unique, among the rules of the workspace, the live rules and the rules that scenarios own, acts on what someone does at a pad, counts the traffic of every environment and hands its calls to whoever follows them, holds the [ID of its run](identity.md#run), keeps the environments that the process started with, for its [health](control-plane.md#health), activates, deactivates and steps the scenario of an environment, after its backend said that it supports the incidents of the scenario, gives every rule of an environment and the scenario of every environment its [revision](identity.md#revision), refuses a change that expects another revision or another run, counts the holds of a rule, ends the holds of a [presence](control-plane.md#presence) that whoever lets clients connect ended, takes [where every change comes from](control-plane.md#where-a-request-comes-from) and records the change in the [journal](../domains/observation.md#journal) of its environment, a change of a definition in the journal of every environment that runs, and tells every change of the process to whoever follows it. It starts and stops the recording of an environment, names it by the instant of the clock in UTC that it is handed, the wall clock unless a test hands another, keeps every recording of the process in the one storage that it is handed, and the segment layout in memory when it is handed none. It queries a recording with a selector of the workspace, inline conditions or a draft that stands in for the selector of its name, and gives its index under a filter, each resolved against the selectors of the workspace. It starts and stops the [capture](../domains/scenarios.md#capture) of an environment with the live set as it stands, keeps what the last capture captured, and saves it as a scenario with the seed of the proxy, keeping the live rules that the scenario uses under one hold of the workspace. See [the host](#the-host). This crate does IO. | `engine`, `broker`, `backend`, `backend_upstream`, `call`, `journal`, `recording`, `recording_segments`, `workspace`, `scenario`, `environment`, `quick_inject`, `surface`, `traffic`, `clock`, `clock_waitable`, `lie`, `lie_api`, `rule`, `trigger`, `selector`, `field`, `incident`, `definition_api`, `resource` |
+| `test` | The test library: it starts a proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process, on free ports, with a control plane on a free port of its own, and hands the test the addresses its clients connect to. A proxy gives a free port to each broker that it finds in the cluster, so a test names no broker. It holds the workspace over the context it is handed, as the host does, and over stores in memory when the test hands none. A test that names the files of a workspace gets their definitions in that workspace: the crate reads the files once, and never writes them. The proxy tells every lie that GaslightMQ has: the lies of every build, and the refusal, so a test arms whatever lie it needs without naming the lies of its build. The test reaches the instance through the control plane, and speaks its words, so the crate takes the vocabulary it names, such as an environment and a broker ID, through the re-exports of `control_api` and depends on no crate of it alone. The test arms rules there, creates and activates scenarios, and starts, stops, opens and queries recordings, which its host keeps in the segment layout in memory, and asserts on the verdicts and the explanations of the calls that a query answers with. This crate does IO. See [instances in a test](#instances-in-a-test). | `control_api`, `control_client`, `control_server`, `host`, `lie_api`, `lie_refusal`, `workspace`, `workspace_fs`, `definition_api` |
 | `testcontainers` | A container module: it starts the GaslightMQ image next to a test, with the workspace the test hands over, waits until the instance is ready, and hands the test the addresses its clients connect to. The container joins the network of containers that the test names, and publishes every listener on a free port; the proxy advertises its brokers under the published ports, which the crate hands it once the container runs. The instance is ready once it printed `ready`, and its control plane says that its environment runs. The test reaches the instance through the control plane, and speaks its words, so the crate takes the vocabulary it names, such as an environment and a server address, through the re-exports of `control_api`. This crate does IO. See [instances in a test](#instances-in-a-test). | `control_client`, `control_api` |
 | `kafka_client_api` | What a Kafka client offers to a test, whichever client it is: the producer, consumer and admin traits, one trait per protocol API, and a raw client that sends one request at a fixed version. Every call of a client returns one error, `ClientError`. A broker that refuses a call is the variant that holds the broker's error code, and a failure of the client holds no error code, so a test never takes one for the other. This crate does IO. | `wire`, `kernel` |
 | `kafka_client_native` | Our own Kafka client behind those traits, as three types: a producer, a consumer and an admin. Every instance has its own connections, its own view of the cluster, its own configuration and its own `client.id`, so a fault or a lie reaches one role alone. The consumer is one member of each group it joins, and everything it says about a group travels on connections of its own, so a Fetch that waits never delays a Heartbeat. Each role follows partition leaders, negotiates API versions on every connection, and reports every failure as the `ClientError` of `kafka_client_api`. What a role decides is sans-IO code inside the crate, and the async part only owns sockets and timers. This crate does IO. | `kafka_client_api`, `wire`, `kernel`, `clock` |
@@ -540,19 +542,75 @@ See [disconnects](../domains/session.md#disconnects).
 ## The broker is a state machine too
 
 `broker` is a state machine for one simulated cluster.
-It has the shape of the pipeline:
-requests, incidents and fired timers go in, and answers and timers come out.
+It has the shape of the pipeline: what happened goes in, and what should happen comes out.
+The [task that drives it](#the-backend-seam) reports the one and performs the other.
 
-A broker cannot always answer at once.
-A Fetch waits for records until its maximum wait ends,
-and a `JoinGroup` waits for the other members of the group.
-The broker therefore answers each request under its call ID,
-in the same step or in a later one.
+```rust
+/// What happened. The task that drives the broker reports it.
+pub enum Input {
+    Request(BackendRequest),
+    CallDropped { call: CallId },
+    ConnectionClosed { connection: ConnectionNumber },
+}
+
+/// What should happen. The task performs it.
+pub enum Output {
+    Answer { call: CallId, answer: BackendAnswer },
+    EndpointsChanged(Endpoints),
+    WorldChanged,
+}
+
+impl Broker {
+    pub fn start(world: World, configuration: BrokerConfiguration) -> Broker;
+    pub fn handle(&mut self, input: Input) -> Outputs;
+    pub fn listens(&mut self, endpoint: Endpoint, address: BrokerAddress) -> Result<(), ListenerRejection>;
+    pub fn apply(&mut self, incident: Incident) -> Result<(ExpandedIncident, Outputs), IncidentRejection>;
+    pub fn advance_to(&mut self, at: Instant) -> Outputs;
+    pub fn waits_until(&self) -> Option<Instant>;
+    pub fn clock(&self) -> &VirtualClock;
+    pub fn set_speed(&mut self, speed: Speed);
+    pub fn world(&self) -> &World;
+}
+```
+
+- **A broker cannot always answer at once.**
+  A Fetch waits for records until its maximum wait ends,
+  and a `JoinGroup` waits for the other members of the group.
+  The broker therefore answers each request under its call ID,
+  in the same step or in a later one.
+  A request to a node that is unresponsive gets no `Answer` at all.
+- **Time passes when the broker is told.**
+  The broker owns the virtual clock, so no call takes an instant: it reads its clock.
+  `advance_to` is the only way that time passes.
+  It ends every wait that is over by then, in the order of their instants, and returns the answers.
+  `waits_until` says the next instant at which a wait ends, so whoever drives the broker knows how long to sleep.
+- **An incident happens as a whole.**
+  `apply` expands the incident with the topology of the World, and applies it and its consequences in one step.
+  It returns the incident with its consequences, and what follows from it:
+  the endpoint of a node that went down closes, and a call that waited on what changed gets its answer.
+  A rejected incident changed nothing.
+- **A dropped call owes no answer.**
+  `CallDropped` says that the engine [no longer waits](backends.md#answers) for a call, and the broker forgets what that call waited for.
+  `ConnectionClosed` ends the calls of a connection the same way.
+  It ends no membership of a group: a member leaves when it says so or when its session times out, as in Kafka.
+- **A node is named at the listener of its endpoint.**
+  `listens` takes the address under which clients reach an endpoint, and the answers of the broker name the node there from then on.
+  The task hands over the address as clients see it: the host of the environment, or the advertised listener of the port.
+  That address is a host and a port, and a type of `broker`: the crate knows no environment.
+- **The outputs say what others must hear.**
+  `EndpointsChanged` holds the endpoints after a node went down or came back.
+  `WorldChanged` says that something changed that a client did not merely read or append:
+  a topic, the partitions of a topic, a leader, the state of a node, or the members of a group.
+  Offsets move with every Produce, and no output says so.
+- **The same inputs at the same instants give the same outputs**, byte for byte.
+  The broker reads no randomness of the system: whatever a broker of Kafka would make up,
+  such as the ID of a member or of a producer, follows from the seed of the World and from what came before.
+  Tests drive it with plain function calls, as they drive the pipeline.
 
 A proxy in front of a broker needs no socket between the two.
 The engine takes the pipeline's `Forward` and hands the request to the broker in memory.
 The broker's answer returns to the pipeline as `BackendAnswered`.
-Both state machines run on one virtual clock, so a run is reproducible down to the order in which things happen.
+Both state machines run on one virtual clock, so the same calls at the same instants give the same run.
 
 ## The IO edge is async
 
@@ -591,10 +649,10 @@ The listener hands every connection it accepts to a connection handler, as a tra
 The handler runs in a task of that connection alone, and the connection lives as long as the handler runs.
 The listener knows nothing about what a handler does with the client's bytes.
 
-| Instance | Behind the listener |
-|---|---|
-| A proxy | The `engine`: the handler is the task of a session, which owns the transport and drives the pipeline. |
-| A broker that runs alone | The `host`: the handler passes each request to the task that drives the broker, and writes the answer. |
+Every listener of GaslightMQ stands in front of an `engine`:
+the handler is the task of a session, which owns the transport and drives the pipeline.
+A broker has no listener and no handler.
+Its requests come from the engine of its proxy, [in memory](#the-backend-seam).
 
 - **A transport carries what a session opens with.**
   It knows the connection number, the address of the client and the endpoint.
@@ -616,7 +674,7 @@ The listener knows nothing about what a handler does with the client's bytes.
   The handler ends its session and closes the connection.
   Whoever closes the listener can wait until every handler has done so.
   A client that stopped reading cannot hold that wait up, and a handler that never returns can.
-  A new listener then opens on the same address, as when a [broker is back](backends.md#emulating-incidents).
+  A new listener then opens on the same address, as when a [broker is back](backends.md#endpoints).
 - **A handler that panics ends its own connection.**
   The listener and the other connections go on, in every build.
 - **A failed accept does not stop a listener.**
@@ -641,10 +699,25 @@ Outside the IO edge, only a contract has an async signature: this one, the trait
 | Backend | Behind the trait |
 |---|---|
 | Upstream | `backend_upstream`: connections to the real cluster, with the sans-IO `overlay` around them. |
-| Simulated | A task in `host` that owns the `broker` state machine. The task feeds the broker the requests of every session, and waits for the timers the broker sets. |
+| Simulated | A task in `host` that owns the `broker` state machine. The task feeds the broker the requests of every session, moves its clock, and hands each answer to the call that waits for it. |
 
-The same task drives a broker that runs alone.
-The listener then stands in front of the broker, without an engine.
+The Simulated backend is a handle to that task, and it keeps the contract as every backend does.
+
+- **A call is a message to the task.**
+  `call` hands its request over when the engine polls it for the first time, and ends when the broker answers under its call ID.
+  A call that the engine drops tells the task, so the broker forgets what that call waited for.
+  `endpoints`, `listens` and `apply` ask the task the same way, and `incident_support` never changes.
+- **One task owns the broker.**
+  Every request, every incident and every move of the clock reaches the broker one after the other, in the order in which the task takes them.
+  No lock guards the World, and no session waits for another one's Fetch.
+- **The task moves the clock of the environment.**
+  The engine waits on a [clock that moves when its owner moves it](#the-io-edge-is-async), and the task is that owner.
+  It sleeps until the next instant that the broker or the proxy waits for, for as long in real time as the speed of the clock says,
+  and then moves the broker and the clock of the engine to that instant.
+  A step is the same without the sleep: see [the clock of a broker](backends.md#the-clock-of-a-broker).
+- **A failure of the task is a failure of the backend.**
+  A broker that panics ends its task.
+  Every call then ends as one that the backend has [no answer](backends.md#answers) for, and the sessions close.
 
 ### The store seam
 
@@ -657,7 +730,7 @@ Every crate of the seam knows only what it needs.
 | `definition_api` | The contract of every store, as one async trait, and its errors. | No kind of definition. A definition is whatever has a name. |
 | `definition_memory` | The store in memory, which keeps the contract for any kind. | No kind of definition. |
 | `definition_conformance` | The check of the contract, for any kind. Whoever runs it hands in the definitions that it stores. | No kind of definition. |
-| `selector`, `rule`, `scenario`, `surface`, `environment` | The store of each kind they define: selectors, rules, presets, scenarios, pad layouts and environments. The store trait is the contract for that kind, with what only a store of that kind is asked. Behind a feature, the store in memory is a store of that kind. | Their own kinds. |
+| `selector`, `rule`, `scenario`, `surface`, `environment`, `world` | The store of each kind they define: selectors, rules, presets, scenarios, pad layouts, environments and worlds. The store trait is the contract for that kind, with what only a store of that kind is asked. Behind a feature, the store in memory is a store of that kind. | Their own kinds. |
 | `selector_conformance`, `rule_conformance`, `scenario_conformance`, `surface_conformance`, `environment_conformance` | The check of the store trait of each kind, with the definitions that the check stores. | The kinds of the crate they check. |
 | `workspace` | The stores of every kind as one trait, and the context of a workspace: its stores. The revision of every definition, in memory. Behind a feature, the stores and the context of a workspace in memory. | Every kind. |
 
@@ -686,6 +759,7 @@ The store trait of a kind also asks what only a store of that kind is asked.
 | Rules | Which rules use a selector, and which rules use a preset. |
 | Pad layouts | Which layouts have a row for a selector, and which have a column for a preset. |
 | Scenarios | Which scenarios name a rule, a selector or a preset. |
+| Worlds | The bytes of a file that a world names: a template, a schema or a data file. |
 | Presets, environments | Nothing more. |
 
 The workspace asks these before it deletes a selector, a preset or a rule.
@@ -697,6 +771,25 @@ A store knows one kind, so it checks nothing between definitions.
 The `workspace` crate does that before it asks a store for a change:
 every reference names a definition that exists,
 and a selector, a preset or a rule that another definition uses is not deleted.
+
+A world is a definition like the others, and it [names files](../domains/world.md#seeding): templates, schemas and data files.
+
+- **The store of the worlds keeps those files next to the definitions.**
+  It hands out the bytes of one by the path that a world names it with.
+  A store of files reads it below the directory of the workspace, and a store in memory holds the files that it was handed.
+  A world that holds its templates and its schemas inline names no file, so a test writes a whole world in one place.
+- **A store checks nothing in a file.**
+  `world` reads a definition with its files into the start of a World, and that reading is the validation of a world:
+  a template that does not read, a schema that a template does not fit, and a data file whose record does not fit its schema each fail it,
+  with the file and the place in it.
+  The workspace runs it when it loads, when it reloads, and before it creates or updates that world, and at no other change.
+- **A store never writes a file that a world names.**
+  People write templates, schemas and data files, and nothing of GaslightMQ changes them.
+- **An environment names its world, and the workspace checks the name.**
+  The world that a broker names exists, and a world that an environment names is not deleted.
+  A broker that names none starts from the [empty World](../domains/world.md).
+  `environment` holds the name that a broker names, and `world` the name that a world has.
+  `resource` writes each, and `workspace` compares them as text, so neither crate depends on the other.
 
 The `workspace` crate also holds what no store holds: the [revision](identity.md#revision) of every definition.
 It keeps it in memory, beside the definition, under its kind and its name.
@@ -738,13 +831,14 @@ The traits are async, because a store of files waits for the file system, and a 
 A blocking trait would make the edge block, and the edge [has no blocking variant](#the-io-edge-is-async).
 A trait awaits nothing but the store itself, so the crates that hold one need no runtime and stay outside the IO edge.
 They still compile to WebAssembly, with every feature: the store in memory brings no runtime either.
+`world` is the one that the browser never builds: it reaches the Kafka codec, and the UI [shares none of its types](#what-compiles-to-webassembly).
 `workspace` awaits the stores it is handed, and does nothing else that is async.
 Its rules are plain functions over the definitions that the stores gave it.
 
 | Stores | Behind the traits |
 |---|---|
 | Files | `workspace_fs`: the YAML files of a [workspace](storage.md#workspace). |
-| Memory | `definition_memory` has the store, the crate of each kind makes it a store of its kind, and `workspace` has the six as the stores of a workspace. For tests, and for an engine that runs without a workspace. |
+| Memory | `definition_memory` has the store, the crate of each kind makes it a store of its kind, and `workspace` has the seven as the stores of a workspace. For tests, and for an engine that runs without a workspace. |
 
 A [run ID](identity.md#run) is made of random bits, and no sans-IO crate reads the randomness of the system.
 Whoever puts a process together reads it once and hands the host its run ID: `gmq` does, and `test` does for a test that names none.
@@ -770,7 +864,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
 
 - **The engine holds a storage, and names no layout.**
   Whoever puts a process together picks one, as it picks the stores of the workspace:
-  `gmq` picks the segment layout on files, and the host keeps the segment layout in memory when nobody hands it a storage: a test, and `gmq proxy` without a workspace.
+  `gmq` picks the segment layout on files, and the host keeps the segment layout in memory when nobody hands it a storage: a test, and `gmq start --upstream` without a workspace.
 - **Each contract holds its errors.**
   A storage returns the errors of `recording`, in the words of a recording, and none of them names a segment or a file.
   A backing returns the errors of `recording_segments`, and the layout turns each into one of `recording`.
@@ -802,7 +896,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
   behind it. Everything else starts at its default.
   Whoever starts the environment then sets what a flag, a variable or a file says, in the
   [order](storage.md#process-configuration) in which they win, and hands the configuration to the host.
-  The host does not care where the environment comes from: the workspace, or the flags of `gmq proxy`.
+  The host does not care where the environment comes from: the workspace, or the flags of `gmq start`.
 - **One start or stop at a time.**
   The host checks the listeners of an environment against those of the environments that run, and opens them,
   as one step. Two starts never claim one port, and a stop frees its addresses before the next start checks.
@@ -859,7 +953,7 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
   A change of a definition enters the journal of every environment that runs, and no journal when none runs.
   A live rule that someone keeps is kept in the journal of its environment, and created in the journal of every other one.
   A live rule that is made armed is made and armed, and an armed one that is deleted is disarmed and deleted: two entries with one revision.
-  A firing by hand leaves an entry without a revision, after an entry for every incident that the backend applied or emulated.
+  A firing by hand leaves an entry without a revision, after an entry for every incident that the backend applied.
   The start and the stop of an environment and the close of a session leave no entry, so those calls take no source.
 - **The host names the surface of a change that nobody asked for.**
   A rule whose lifetime ended or whose budget is spent disarmed inside its proxy: the host records it with the surface `lifetime` when it counts the change.
@@ -915,6 +1009,38 @@ Three contracts keep them apart, and [recording storage](recording-storage.md) d
   with a draft in place of the selector of its name, and the engine reads the recording.
   A query changes nothing: no file, no rule, no live state and no journal.
 
+- **An environment with a broker starts both, on one clock.**
+  The host asks the workspace for the world that the broker names, with its files, and starts the
+  [task that drives the broker](#the-backend-seam) with the World that they give.
+  A broker that names no world starts from the empty World, and the host asks the workspace for nothing.
+  The engine of the proxy gets the handle to that task as its backend, and the clock that the task moves.
+  An environment whose world does not read as a World does not start, and the error says everything that does not fit.
+  A stop ends the proxy first and then the task, and the World goes with it: the next start begins at the world definition again.
+- **Someone changes the clock of a broker through the host.**
+  A pause, a speed and a step each go to the task of the broker, which moves the clock.
+  The call says [where it comes from](control-plane.md#where-a-request-comes-from), and the host records it in the journal of the environment, without a revision:
+  the clock moved, and nobody takes that back.
+  An environment in front of a real cluster has no clock to change, and the host refuses.
+- **An incident by hand goes to the broker of its environment.**
+  The host hands it over as it hands over the incident of a rule that someone fires,
+  and records what the broker applied, with the surface of the request and without a revision.
+  A broker that rejects the incident changed nothing, and the host answers with the rejection.
+  In front of a real cluster the backend rejects every incident, by hand as from a rule.
+- **The World is read through the host.**
+  The host asks the task of the broker for the state of its World, and for the records of a partition from an offset on.
+  It hands them out as `world` has them, and the control server turns them into the view of `control_api`.
+  Reading changes nothing, and it waits for no call of a client.
+- **A change of the World reaches whoever follows the host.**
+  The task tells the host when the broker said `WorldChanged`, and the host tells it as one more change:
+  it names the environment, and whoever follows asks for the state.
+- **A built-in registry is a listener of its environment.**
+  The host starts the [schema registry](backends.md#the-built-in-registry) of an environment with a broker that names one,
+  with the subjects of its World, and stops it with the environment.
+  It checks the address of the registry with the listeners of the environment, in the one step of a start.
+- **A broker records in full.**
+  The recording of an environment with a broker keeps the whole of every call, unless the environment says otherwise:
+  the [default](storage.md#privacy) of the Simulated backend.
+
 Until the [broker](#the-broker-is-a-state-machine-too) exists, the host runs a proxy in front of a real cluster alone,
 and refuses an environment with a broker.
 
@@ -967,7 +1093,7 @@ Such a build still reads that kind's definitions, because they are data in `lie`
 
 Incidents do not get a crate per incident.
 An incident is a value in the `incident` crate.
-`world` applies it, and `overlay` emulates it.
+`world` applies it, and nothing emulates one: [incidents need a broker](backends.md#capabilities).
 
 ## What compiles to WebAssembly
 
@@ -1038,7 +1164,7 @@ Two crates start GaslightMQ for a test.
 
 | A test needs | `test` | `testcontainers` |
 |---|---|---|
-| An instance | A proxy, a broker, or a proxy in front of a broker, inside the test's own process. | A container from the GaslightMQ image, at the version the test names: `gmq proxy` in front of the cluster the test names. It starts the [environments](storage.md#environments) the test names once `gmq start` exists. |
+| An instance | A proxy in front of a real cluster, or a proxy in front of a broker, inside the test's own process. | A container from the GaslightMQ image, at the version the test names: `gmq start --upstream` in front of the cluster the test names. It starts the [environments](storage.md#environments) the test names once `gmq start` reads them. |
 | Definitions | A workspace in memory, which the test fills through the control plane or hands over filled. A test that wants other stores hands over their context. | The files of the workspace the test hands over. The crate copies them into the container before the process starts, so what the process writes stays in the container. Without one, a workspace in memory. |
 | A control plane | A control server on a free port, in the test's process. The test reaches the instance through it, as it would reach a container. | The control plane of the container, under the address the crate hands out. |
 | An address | Every listener takes a free port, so tests run side by side. The crate hands out the addresses the test's clients connect to. | The container publishes every listener on a free port of the machine, so tests run side by side, and the proxy advertises its brokers under the published ports. The crate hands out the addresses under which the test reaches the Kafka endpoints and the control plane. |
@@ -1097,7 +1223,7 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   The proxy listens on the ports that the image exposes: the bootstrap listener, a listener for each of as many brokers
   as the test asks for, and the control plane. The container publishes each on a free port of the machine, and the
   proxy names each broker to its clients under the host of the containers and its published port: the
-  [advertised listeners](storage.md#the-flags-of-gmq) of `gmq proxy`, as a broker of Kafka has them.
+  [advertised listeners](storage.md#the-flags-of-gmq) of `gmq start`, as a broker of Kafka has them.
   Nobody knows the published ports before the container runs, so the process waits for them on its standard input,
   and the crate writes them there once the container runs. The image holds no shell to wait in, so the binary waits.
 - **No client in another container yet.**
@@ -1105,7 +1231,7 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   the alias of the container, as Kafka's own containers have one for each network.
   That needs a proxy with several listeners, each answering Metadata with the addresses of its own, and arrives with it.
 - **The process says when it is ready.**
-  The crate reads the lines that `gmq proxy` prints: its run, and `ready` last.
+  The crate reads the lines that `gmq start` prints: its run, and `ready` last.
   It then asks the control plane for its health, where the container publishes it.
 - **The files of the workspace are copied in.**
   The process runs as the owner of the copied files, so it writes its definitions and its recordings below them,
@@ -1221,6 +1347,9 @@ It depends on vocabulary alone, so every crate above `wire` can use it without a
 - Every crate with definition types has a `serde` feature.
   `control_api` has none: its types exist to travel, so their `serde` forms are always on, and so are those of the definition types it carries.
 - `control_client` has one feature per transport: native and WebAssembly.
+- `host` has one feature per backend, `upstream` and `simulated`, both on until a build leaves one out.
+  A build needs one of them.
+  `gmq`, `test` and `gaslightmq` have the same two, and pass them on.
 - `gmq` has one feature per backend and one per crate of a lie kind,
   so a build can ship the proxy without the fake broker.
   Today it has `refusal`, on by default. The one backend, in front of a real cluster, comes with `host`, so it has no feature yet.
@@ -1236,7 +1365,7 @@ The crates arrive in the order the [first version](../README.md#first-version) n
 | 3 | `environment`, `backend`, `overlay`, `backend_upstream`, `listener`, `clock_waitable`, `engine` | A proxy that lies. |
 | 4 | `host`, `control_api`, `control_server`, `control_client`, `traffic`, `index`, `surface`, `quick_inject`, `definition_api`, `definition_memory`, `definition_conformance`, `selector_conformance`, `rule_conformance`, `surface_conformance`, `environment_conformance`, `workspace`, `ui` | The UI with live traffic, rules, pads and ⌘K. Definitions live in stores in memory. |
 | 5 | `journal`, `scenario`, `scenario_conformance`, `workspace_fs`, `recording`, `recording_conformance`, `recording_compression`, `recording_segments`, `recording_segments_conformance`, `recording_segments_fs`, `test`, `testcontainers`, `gmq` | Definitions and scenarios in files, the journal, recordings, undo and redo in the UI, and tests in CI. |
-| 6 | `schema`, `schema_registry`, `virtual_log`, `world`, `sim_log`, `sim_group`, `broker`, `world_seed`, `gaslightmq` | The broker, alone and behind a proxy, and the facade for library users. |
+| 6 | `schema`, `schema_registry`, `virtual_log`, `world`, `sim_log`, `sim_group`, `broker`, `world_seed`, `gaslightmq` | The broker behind a proxy, and the facade for library users. |
 | 7 | `lie_topology`, `lie_data`, `lie_progress`, `lie_config`, `sim_txn` | The remaining lies and transactions. |
 
 `control_api` arrives in step 4 with the operations and the messages of that step:
@@ -1275,4 +1404,4 @@ The Journal view is in: it shows what changed in the environment shown, newest f
 `testcontainers` needs the binary for its image and the files of a workspace to put into it.
 `test` needs neither: its workspace is in memory, unless a test hands it another context.
 Until step 6, the instance they start is a proxy in front of a real cluster.
-From step 6 on, they start a broker too.
+From step 6 on, they start a proxy in front of a broker too.

@@ -14,7 +14,7 @@ and the concepts it owns.
 | [World](world.md) | Cluster, Broker node, Topic, Partition, Group, Producer, Transaction, Record source, Virtual record, Template, Seeding |
 | [Control surfaces](control-surfaces.md) | View, Pad layout, Layer |
 
-Backend, Capability, Overlay and Emulation belong to [backends](../architecture/backends.md).
+Backend, Capability and Overlay belong to [backends](../architecture/backends.md).
 Proxy, Broker and Host belong to the [architecture](../architecture/README.md#instances-and-processes).
 The Clock belongs to the [engine](../architecture/README.md#clock).
 Workspace, Environment, Secret and Scratch file belong to [storage](../architecture/storage.md).
@@ -25,7 +25,7 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 |---|---|
 | **Action** | What a rule does when it fires: tell a lie or cause an incident. |
 | **Backend** | What answers a call after a proxy's session: a real cluster (Upstream) or a broker in the same process (Simulated). |
-| **Broker** | A simulated Kafka cluster. It holds a World, answers truthfully and never lies. One broker simulates several broker nodes. |
+| **Broker** | A simulated Kafka cluster. It holds a World, answers truthfully and never lies. One broker simulates several broker nodes. It always stands behind a proxy. |
 | **Broker node** | One Kafka broker inside a cluster, real or simulated. Incidents such as "broker goes down" are about a node. |
 | **Budget** | A number of matches or firings that all sessions share and take from atomically. |
 | **Call** | One request and its response on one session. |
@@ -37,8 +37,7 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 | **Counter** | The number of calls a rule matched, kept per rule or per session. |
 | **Dice** | Seeded rolls for chance triggers, derived from the seed, the rule and the match number. |
 | **Effect** | What lies do to a call: end it, refuse it, rewrite it or make it wait. One lie asks for an effect, and the lies that apply at one stage have a stage effect together. |
-| **Emulation** | How the Upstream backend fakes an incident inside its overlay. |
-| **Environment** | A named definition of instances that run together: a proxy, a broker, or a proxy in front of a broker. A process runs one or several. |
+| **Environment** | A named definition of instances that run together: a proxy in front of a real cluster, or a proxy in front of a broker. A process runs one or several. |
 | **Explanation** | The record of which rules matched, rolled, fired, applied, or were shadowed or pre-empted for a call. |
 | **Field** | A named property of a connection or a call that selectors can test. |
 | **Incident** | A change to the state of the world. |
@@ -52,7 +51,7 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 | **Live set** | Rules armed by hand on top of the active scenario. Live rules win conflicts with scenario rules. |
 | **Mode** | How a scenario resolves conflicts: Live (most recently armed), Chain (order) or Sequence (order, with steps). |
 | **Name** | The identity of a definition: a slug, unique within its kind. Every reference uses it, and it never changes. |
-| **Overlay** | The Upstream backend's layer over the real cluster: address translation and emulated incidents. Part of the truth. |
+| **Overlay** | The Upstream backend's layer over the real cluster: address translation. Part of the truth. |
 | **Pad layout** | A grid that maps rows to selectors, columns to presets and layers to scopes. |
 | **Pre-empted** | A lie that fired but had nothing left to change, because another lie ended the call or replaced its target. |
 | **Presence** | One client of the control plane that is there, such as a tab of the UI. It outlives a connection that drops while the client comes back, and ends when the client stays away. The holds of its pads end with it. |

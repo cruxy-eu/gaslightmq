@@ -9,13 +9,13 @@ Level: easy.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml` | A fake cluster with one topic. |
+| `worlds/payments-world.yaml` | A fake cluster with one topic. |
 | `data/payments.jsonl` | The records of that topic, one per line. |
 
 ## Run
 
 ```sh
-gmq broker --world shop
+gmq start --simulated --world payments-world
 kcat -b localhost:9092 -C -t payments.settled -e
 ```
 

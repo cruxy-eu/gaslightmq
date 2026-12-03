@@ -62,7 +62,7 @@ flowchart TB
 | [Observation](../domains/observation.md) | Supporting | Call, Verdict, Explanation, Recording, Journal, Index, Live traffic, Statistics | Shows what happened and why. |
 | [World](../domains/world.md) | Supporting | Cluster, Broker node, Topic, Partition, Group, Producer, Record source, Template | Holds the state of a simulated cluster. |
 | [Control surfaces](../domains/control-surfaces.md) | Supporting | View, Pad layout, Layer, Hardware mapping (later) | Gives people fast ways to change rules and scenarios. |
-| [Backends](../architecture/backends.md) | Generic | Backend, Capability, Overlay, Emulation | Answers calls, either from a real cluster or from a broker with its World. |
+| [Backends](../architecture/backends.md) | Generic | Backend, Capability, Overlay | Answers calls, either from a real cluster or from a broker with its World. |
 | Wire | Generic | Frame, Request, Response | Encodes and decodes the Kafka protocol. |
 | [Workspace](../architecture/storage.md) | Generic | Workspace, Environment, Secret reference, Scratch file, Recording file | Persists definitions and recordings, keeps the revision of every definition, and configures where the engine runs. |
 
@@ -104,11 +104,11 @@ Injection publishes a new snapshot whenever a rule changes.
 ### Backends sit behind an anti-corruption layer
 
 Injection speaks in lies and incidents.
-A backend translates an incident into something it can do.
+A backend applies an incident, or rejects it.
 The Simulated backend applies the incident to the World.
-The Upstream backend emulates the incident inside its overlay on the real cluster.
+The Upstream backend rejects it: nothing changes a real cluster, and the proxy emulates nothing.
 Neither backend leaks its internals back into Injection:
-what a backend answers is the truth, and rules cannot tell an emulated incident from a real one.
+what a backend answers is the truth.
 
 ### Observation is downstream of everything
 
@@ -141,10 +141,10 @@ and a layout only maps positions to names.
   The live set is the rules someone armed by hand.
 - **Broker state is not a separate concept.**
   In the World, a broker going down is an incident.
-  On the proxy, the Upstream backend emulates it by refusing and dropping connections.
+  In front of a real cluster no incident happens: the state of a broker there is the real cluster's own.
 - **A lie is not always a fault.**
   A lie is anything the client is told that differs from the truth,
   including a different leader and altered data.
 - **The overlay is not a lie.**
-  The proxy's address translation and its emulated incidents are part of the truth.
+  The proxy's address translation is part of the truth.
   Rules and explanations treat them like the real cluster's answers.

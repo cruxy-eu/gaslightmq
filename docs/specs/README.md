@@ -28,8 +28,8 @@ A **Scenario** groups rules and picks a **Mode** that resolves the conflicts bet
 Every connection runs in its own **Session**, which holds identity and counters and rolls seeded dice.
 The session belongs to a **Proxy**, the only place where lies happen.
 Behind the proxy sits a **Backend**: a real cluster, or a **Broker**, GaslightMQ's own simulated cluster.
-The same UI, the same rules and the same scenarios work on both,
-and one process runs several proxies and brokers side by side.
+The same UI and the same lies work on both, incidents happen in a broker and nowhere else,
+and one process runs several proxies side by side, each in front of its cluster or its broker.
 
 ## Design principles
 
@@ -53,8 +53,9 @@ and one process runs several proxies and brokers side by side.
   Every source of randomness derives from a seed.
 - **Honest about side effects.**
   A lie names its stage, so it is clear what really happened in the cluster.
-- **Backend-portable scenarios.**
-  A scenario written in incidents runs in front of a real cluster and in front of a broker.
+- **Lies are portable, and incidents need a broker.**
+  A scenario written in lies runs in front of a real cluster and in front of a broker.
+  A scenario that fires an incident runs in front of a broker.
 
 ## First version
 
@@ -65,7 +66,6 @@ The first version leaves these parts out:
 |---|---|
 | Triggers that react to other rules or incidents | A [Sequence](domains/scenarios.md#sequence) step ends on calls or firings, and the next step arms the reaction. |
 | Counters per client | Counters per rule or per session. See [counters](domains/rules.md#counters). |
-| Emulating "leader moves" and "coordinator moves" on the proxy | The `leader-flap` lie preset. See [capabilities](architecture/backends.md#capabilities). |
 | Capturing parameter changes on an armed rule | Capture keeps the parameters from the moment of arming. See [capture](domains/scenarios.md#capture). |
 | A pass or fail result from `gmq run` | Tests assert on recordings. See [tests](architecture/control-plane.md#tests). |
 | Transactions on the fake broker | Idempotent producers without transactions. See [Simulated](architecture/backends.md#simulated). |

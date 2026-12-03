@@ -174,8 +174,8 @@ Every incident that a firing rule causes takes effect.
 ### Consequences
 
 Some incidents have consequences.
-A backend expands an incident into its consequences before it applies or emulates it.
-The expansion is one rule that both backends share, so both see the same list for the same cluster.
+A backend expands an incident into its consequences before it applies it.
+The expansion is one rule, so the same incident gives the same list for the same cluster.
 
 | Incident | Consequences |
 |---|---|
@@ -184,28 +184,18 @@ The expansion is one rule that both backends share, so both see the same list fo
 | Broker comes back | The broker is a replica again. Leaders and coordinators stay where they are. |
 | Leader moves | None. |
 
-A backend that cannot apply or emulate one of the consequences rejects the incident.
+A backend that cannot apply one of the consequences rejects the incident.
 
 ### Incidents on each backend
 
 The [Simulated backend](../architecture/backends.md#simulated) applies incidents to the World.
 The incident really happens, and everything stays consistent.
 
-The [Upstream backend](../architecture/backends.md#upstream) cannot change a real cluster.
-It **emulates** an incident inside its overlay.
-For "broker goes down", the overlay:
-
-- closes the broker's listener and drops its connections,
-- leaves the broker out of Metadata,
-- reports the partitions it led as leaderless.
-
-Rules cannot tell an emulated incident from a real one.
-What the overlay answers is the truth.
-
-An emulation is only as consistent as the traffic that passes through GaslightMQ.
-Clients that talk to the real cluster directly see the real cluster.
-The UI marks emulated incidents, so nobody mistakes them for real ones.
-A backend rejects an incident it cannot emulate when someone activates the scenario that uses it.
+The [Upstream backend](../architecture/backends.md#upstream) cannot change a real cluster, and it emulates nothing.
+Incidents need a broker.
+A proxy in front of a real cluster lies about calls, and that is all it does:
+its backend rejects every incident, and the UI does not offer one there.
+A backend rejects an incident that it cannot apply when someone activates the scenario that uses it.
 
 ### A lie or an incident?
 

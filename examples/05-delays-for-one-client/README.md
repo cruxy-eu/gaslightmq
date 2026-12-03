@@ -9,8 +9,8 @@ Level: easy.
 
 | File | Holds |
 |---|---|
-| `worlds/shop.yaml`, `templates/order.json` | A fake cluster with a million orders. |
-| `environments/shop.yaml` | The fake cluster with a proxy in front of it. |
+| `worlds/orders-world.yaml`, `templates/order.json` | A fake cluster with a million orders. |
+| `environments/checkout-test.yaml` | The fake cluster with a proxy in front of it. |
 | `selectors.yaml` | `order-fetches`: which calls. |
 | `presets.yaml` | `delay-1s`: which lie. |
 | `rules/orders.yaml` | The rule that joins the two, for the client `analytics-etl` only. |
@@ -19,7 +19,7 @@ Level: easy.
 ## Run
 
 ```sh
-gmq start --env shop --scenario slow-analytics
+gmq start checkout-test --scenario slow-analytics
 kcat -b localhost:9092 -C -t orders -X client.id=analytics-etl
 kcat -b localhost:9092 -C -t orders -X client.id=billing
 ```

@@ -135,7 +135,7 @@ A live rule that waits for the truth does not stop a scenario rule from ending t
 Incidents that rules fire go to the scenario runner during resolve.
 The runner hands them to the backend,
 which adds their [consequences](../domains/lies-and-incidents.md#consequences).
-They take effect on the World or the overlay after this call,
+They take effect on the World after this call,
 not during it.
 
 ## Ordering

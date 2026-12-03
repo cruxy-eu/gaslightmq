@@ -1,9 +1,9 @@
 # A fake cluster with a proxy in front of it.
-name: shop
+name: checkout-test
 
 # The broker owns the data.
 broker:
-  world: shop
+  world: orders-world
 
 # The proxy owns the lies. It has no upstream, so it stands in front of the broker above.
 proxy:
