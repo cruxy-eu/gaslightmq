@@ -26,6 +26,7 @@
 //! | [`ArmRule`], [`DisarmRule`], [`FireRule`] | Commands on a rule of an environment. |
 //! | [`SendIntent`], [`IntentEffect`] | What someone did at a pad, and what that did to the rule of the pad. |
 //! | [`ListSessions`], [`CloseSession`], [`SessionStatus`], [`SessionIdentity`], [`SessionCloser`] | The sessions of an environment. |
+//! | [`ListClients`], [`ClientStatus`] | The clients that an environment has seen: each with its connections, what its sessions learned, and what it called. |
 //! | [`GetBackend`], [`BackendStatus`], [`BackendKind`] | The backend of an environment: its kind, its endpoints and the incidents it can do. |
 //! | [`ParseSentence`], [`ParsedSentence`], [`WordCompletion`], [`WordKind`], [`UnreadWord`] | A ⌘K sentence that is still being typed, and the rule it gives. |
 //! | [`ActivateScenario`], [`DeactivateScenario`], [`StepScenario`], [`ScenarioStatus`] | The scenario of an environment: activating, deactivating and advancing it, and where it stands. |
@@ -147,7 +148,7 @@
 //! | [`UpdateDefinition`] | [`UpdateDefinitionError`] | No definition has the name, it changed since, the definition does not fit the workspace, an armed live rule would not fit it, someone changed its file since the process read it, or a store failed. |
 //! | [`DeleteDefinition`] | [`DeleteDefinitionError`] | No definition has the name, it changed since, other definitions or an armed live rule use it, someone changed its file since the process read it, or a store failed. |
 //! | [`StartEnvironment`] | [`StartEnvironmentError`] | No environment has the name, it runs already, or it did not come up. |
-//! | [`StopEnvironment`], [`ListSessions`], [`GetBackend`], [`QueryJournal`] | [`EnvironmentNotRunning`] | The environment does not run. |
+//! | [`StopEnvironment`], [`ListSessions`], [`ListClients`], [`GetBackend`], [`QueryJournal`] | [`EnvironmentNotRunning`] | The environment does not run. |
 //! | [`ListEnvironmentRules`], [`ParseSentence`] | [`EnvironmentReadError`] | The environment does not run, or a store could not read. |
 //! | [`CreateLiveRule`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not fit the workspace, or a store could not read. |
 //! | [`UpdateLiveRule`] | [`UpdateLiveRuleError`] | The environment does not run, no live rule has the name, it changed since, the rule does not fit the workspace, or a store could not read. |
@@ -237,6 +238,7 @@ pub use gaslightmq_trigger as trigger;
 
 mod backend;
 mod capture;
+mod clients;
 mod definitions;
 mod environments;
 mod journal_query;
@@ -257,6 +259,7 @@ pub use backend::{BackendKind, BackendStatus, GetBackend};
 pub use capture::{
     CapturedSteps, SaveCapture, SaveCaptureError, StartCapture, StartCaptureError, StopCapture, StopCaptureError,
 };
+pub use clients::{ClientStatus, ListClients};
 pub use definitions::{
     AnyDefinition, CreateDefinition, CreateDefinitionError, DefinitionRef, DefinitionStatus, Definitions,
     DeleteDefinition, DeleteDefinitionError, EditableDefinition, GetDefinition, GetDefinitionError, ListDefinitions,
@@ -312,13 +315,13 @@ pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
         ActivateScenario, ActivateScenarioError, AnyDefinition, AnyOperation, ArmRule, BackendKind, BackendStatus,
-        CapturedSteps, CheckHealth, CloseSession, CloseSessionError, CreateDefinition, CreateDefinitionError,
-        CreateLiveRule, CreateLiveRuleError, DeactivateScenario, DeactivateScenarioError, DefinitionChange,
-        DefinitionRef, DefinitionStatus, Definitions, DeleteDefinition, DeleteDefinitionError, DeleteLiveRule,
-        DeleteLiveRuleError, DisarmRule, EditableDefinition, EnvironmentHealth, EnvironmentNotRunning,
+        CapturedSteps, CheckHealth, ClientStatus, CloseSession, CloseSessionError, CreateDefinition,
+        CreateDefinitionError, CreateLiveRule, CreateLiveRuleError, DeactivateScenario, DeactivateScenarioError,
+        DefinitionChange, DefinitionRef, DefinitionStatus, Definitions, DeleteDefinition, DeleteDefinitionError,
+        DeleteLiveRule, DeleteLiveRuleError, DisarmRule, EditableDefinition, EnvironmentHealth, EnvironmentNotRunning,
         EnvironmentReadError, EnvironmentStatus, Expects, FireRule, FireRuleError, GetBackend, GetDefinition,
         GetDefinitionError, GetEnvironment, GetRecordingIndex, Health, IndexFacet, IndexPattern, IndexValue,
-        IntentEffect, IntentError, KeepRule, KeepRuleError, ListDefinitions, ListDefinitionsError,
+        IntentEffect, IntentError, KeepRule, KeepRuleError, ListClients, ListDefinitions, ListDefinitionsError,
         ListEnvironmentRules, ListEnvironments, ListRecordings, ListRecordingsError, ListSessions, OpenRecording,
         OpenRecordingError, Operation, OperationRequest, ParseSentence, ParsedSentence, ProcessState, QueryJournal,
         QueryRecording, QueryRecordingError, RecordedCalls, RecordedScenario, RecordingDescription, RecordingEnd,

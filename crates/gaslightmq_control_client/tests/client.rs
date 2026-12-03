@@ -4,9 +4,13 @@
 //! The control plane here is a [`ScriptedControlPlane`] on a free port, which answers what a test tells it to,
 //! in the form of the control plane. The tests of `control_server` run the client against the real server.
 
+use std::collections::BTreeMap;
+
 use anyhow::Context;
 use futures::{SinkExt, StreamExt};
 use gaslightmq_control_api::clock::TimeSpan;
+use gaslightmq_control_api::field::ConnectionNumber;
+use gaslightmq_control_api::kernel::ApiKey;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::{Conditions, SelectorRef};
 use gaslightmq_control_api::surface::PresenceId;
@@ -190,6 +194,38 @@ mod operations {
 
         assert_eq!(answer?, Ok(Vec::new()));
         request?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_clients_of_an_environment_come_back_as_the_control_plane_lists_them() -> anyhow::Result<()> {
+        let control_plane = ScriptedControlPlane::start().await?;
+        let client = ControlClient::new(ControlClientConfiguration::new(control_plane.address()?));
+        let order_ingest = ClientStatus {
+            client: Some("order-ingest".parse()?),
+            host: "10.0.4.27".parse()?,
+            software: Some("apache-kafka-java 3.8.0".parse()?),
+            group: Vec::new(),
+            member: Vec::new(),
+            instance: Vec::new(),
+            transactional_id: Vec::new(),
+            connections: vec![ConnectionNumber::new(7), ConnectionNumber::new(9)],
+            calls: BTreeMap::from([(ApiKey::PRODUCE, 1204), (ApiKey::METADATA, 14)]),
+            topics: vec!["orders.eu".parse()?],
+        };
+
+        let (answer, request) = tokio::join!(
+            client.send(ListClients {
+                environment: "orders-sim".parse()?
+            }),
+            control_plane.answer(vec![order_ingest.clone()]),
+        );
+
+        assert_eq!(answer?, Ok(vec![order_ingest]));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&request?.body)?,
+            serde_json::json!({ "from": { "surface": "api" }, "operation": "list-clients", "environment": "orders-sim" }),
+        );
         Ok(())
     }
 

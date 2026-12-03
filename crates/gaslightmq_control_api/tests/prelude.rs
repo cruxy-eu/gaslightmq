@@ -85,6 +85,8 @@ mod next_to_std_and_every_domain {
         let _: Option<<ListSessions as Operation>::Error> = None::<EnvironmentNotRunning>;
         let _: Option<<CloseSession as Operation>::Answer> = None::<()>;
         let _: Option<<CloseSession as Operation>::Error> = None::<CloseSessionError>;
+        let _: Option<<ListClients as Operation>::Answer> = None::<Vec<ClientStatus>>;
+        let _: Option<<ListClients as Operation>::Error> = None::<EnvironmentNotRunning>;
         let _: Option<<GetBackend as Operation>::Answer> = None::<BackendStatus>;
         let _: Option<<GetBackend as Operation>::Error> = None::<EnvironmentNotRunning>;
         let _: Option<<ParseSentence as Operation>::Answer> = None::<ParsedSentence>;

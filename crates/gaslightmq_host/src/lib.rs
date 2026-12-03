@@ -24,6 +24,7 @@
 //! | [`CreateLiveRuleError`], [`UpdateLiveRuleError`], [`DeleteLiveRuleError`], [`KeepRuleError`] | Why a live rule was not made, changed, removed or kept. |
 //! | [`EnvironmentRulesError`], [`IntentError`], [`CloseSessionError`], [`HostChangesError`], [`FollowCallsError`] | Why the rules of an environment were not read, a pad was not acted on, a session was not closed, a follower has no next change, and the calls of an environment were not followed. |
 //! | [`RecordingStartError`], [`RecordingStopError`], [`RecordingQueryError`] | Why a recording of an environment did not start, why one did not stop in order, and why one was not queried or gave no index. |
+//! | [`EnvironmentClient`] | A client of an environment: one `client.id` on one host, with its open connections, what its sessions learned, and what it called. |
 //! | [`EnvironmentScenario`] | The scenario of an environment: where the active one stands, and its revision there. |
 //! | [`ScenarioActivationError`], [`ScenarioDeactivationError`], [`ScenarioStepError`] | Why a scenario was not activated or deactivated in an environment, and why it did not advance a step. |
 //! | [`CaptureStartError`], [`CaptureStopError`], [`CaptureSaveError`] | Why a capture of an environment did not start or stop, and why it was not saved as a scenario. |
@@ -274,7 +275,7 @@ pub use error::{
     ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError, RuleHolder,
     ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError, UpdateDefinitionError, UpdateLiveRuleError,
 };
-pub use host::Host;
+pub use host::{EnvironmentClient, Host};
 pub use reloaded::{Reloaded, Unsaved};
 pub use rules::{EnvironmentRule, IntentEffect};
 pub use run::{Expects, RunId, RunIdError};
@@ -299,12 +300,12 @@ pub mod prelude {
     pub use crate::{
         ArmRuleError, CallBacklog, CallBacklogError, CallSubscription, CaptureSaveError, CaptureStartError,
         CaptureStopError, ChangeBacklog, ChangeBacklogError, CloseSessionError, CreateDefinitionError,
-        CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError, EnvironmentConfiguration,
-        EnvironmentConfigurationError, EnvironmentRule, EnvironmentRulesError, EnvironmentStartError, Expects,
-        FireRuleError, FollowCallsError, Host, HostChange, HostChanges, HostChangesError, HostConfiguration,
-        IntentEffect, IntentError, KeepRuleError, NotRunningError, ReadSentenceError, RecordingQueryError,
-        RecordingStartError, RecordingStopError, ReloadWorkspaceError, Reloaded, RuleHolder, RunId, RunIdError,
-        ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError, Unsaved, UpdateDefinitionError,
-        UpdateLiveRuleError,
+        CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError, EnvironmentClient,
+        EnvironmentConfiguration, EnvironmentConfigurationError, EnvironmentRule, EnvironmentRulesError,
+        EnvironmentStartError, Expects, FireRuleError, FollowCallsError, Host, HostChange, HostChanges,
+        HostChangesError, HostConfiguration, IntentEffect, IntentError, KeepRuleError, NotRunningError,
+        ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError,
+        Reloaded, RuleHolder, RunId, RunIdError, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
+        Unsaved, UpdateDefinitionError, UpdateLiveRuleError,
     };
 }

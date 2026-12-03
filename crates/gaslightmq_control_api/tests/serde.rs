@@ -23,7 +23,7 @@ use gaslightmq_control_api::journal::{
     Change, ChangeCause, ChangeSource, ChangeSurface, JournalEntry, JournalEntryId, Parameter, RecordingId,
     RecordingStopCause,
 };
-use gaslightmq_control_api::kernel::{ApiKey, BrokerId, ClientId};
+use gaslightmq_control_api::kernel::{ApiKey, BrokerId, ClientId, GroupId, MemberId, TopicName};
 use gaslightmq_control_api::lie::LieDefinition;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{PresetName, Rule, RuleName, RuleState};
@@ -888,6 +888,72 @@ fn an_anonymous_session_has_no_identity_yet() {
 #[test]
 fn a_session_identified_without_a_client_id_has_an_empty_identity() {
     Form(SessionIdentity::default()).writes(json!({}));
+}
+
+#[test]
+fn a_client_says_who_it_is_what_its_sessions_learned_and_what_it_called() {
+    Form(AnyOperation::from(ListClients {
+        environment: "orders-sim".parse().unwrap(),
+    }))
+    .writes(json!({ "operation": "list-clients", "environment": "orders-sim" }));
+
+    let consumer = ClientStatus {
+        client: Some(ClientId::new("order-ingest").unwrap()),
+        host: "10.0.4.27".parse().unwrap(),
+        software: Some(ClientSoftware::new("apache-kafka-java", "3.8.0").unwrap()),
+        group: vec![GroupId::new("order-ingest-v2").unwrap()],
+        member: vec![MemberId::new("consumer-1-0f3a").unwrap()],
+        instance: Vec::new(),
+        transactional_id: Vec::new(),
+        connections: vec![
+            ConnectionNumber::new(7),
+            ConnectionNumber::new(9),
+            ConnectionNumber::new(12),
+        ],
+        calls: BTreeMap::from([
+            (ApiKey::PRODUCE, 1204),
+            (ApiKey::METADATA, 14),
+            (ApiKey::API_VERSIONS, 3),
+        ]),
+        topics: vec![
+            TopicName::new("orders.eu").unwrap(),
+            TopicName::new("orders.us").unwrap(),
+        ],
+    };
+    Form(vec![consumer]).writes(json!([{
+        "client": "order-ingest",
+        "host": "10.0.4.27",
+        "software": "apache-kafka-java 3.8.0",
+        "group": ["order-ingest-v2"],
+        "member": ["consumer-1-0f3a"],
+        "connections": [7, 9, 12],
+        "calls": { "Produce": 1204, "Metadata": 14, "ApiVersions": 3 },
+        "topics": ["orders.eu", "orders.us"],
+    }]));
+}
+
+#[test]
+fn a_client_without_a_client_id_and_without_a_session_leaves_those_keys_out() {
+    // The clients of a host that send no `client.id` are one client. Its last session closed a moment ago.
+    let lingering = ClientStatus {
+        client: None,
+        host: "10.0.4.27".parse().unwrap(),
+        software: None,
+        group: Vec::new(),
+        member: Vec::new(),
+        instance: Vec::new(),
+        transactional_id: Vec::new(),
+        connections: Vec::new(),
+        calls: BTreeMap::from([(ApiKey::METADATA, 1)]),
+        topics: Vec::new(),
+    };
+
+    Form(lingering).writes(json!({
+        "host": "10.0.4.27",
+        "connections": [],
+        "calls": { "Metadata": 1 },
+        "topics": [],
+    }));
 }
 
 #[test]

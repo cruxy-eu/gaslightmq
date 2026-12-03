@@ -51,6 +51,7 @@ mod next_to_std_and_every_neighbour {
         let statistics: &Statistics = traffic.statistics();
         let rule: RuleStatistics = statistics.rule(&"leader-flap".parse().expect("a rule name"));
         let seen: &SeenNames = traffic.seen_names();
+        let client: ClientTraffic = ClientTraffic::default();
 
         vec![
             size.to_string(),
@@ -59,6 +60,7 @@ mod next_to_std_and_every_neighbour {
             statistics.calls().to_string(),
             rule.firings().to_string(),
             seen.clients().count().to_string(),
+            client.topics().count().to_string(),
         ]
     }
 
@@ -76,7 +78,7 @@ mod next_to_std_and_every_neighbour {
 fn the_prelude_names_every_type_next_to_std_and_every_neighbour() {
     assert_eq!(
         next_to_std_and_every_neighbour::every_item(),
-        ["64 calls", "subscription 1", "0", "0", "0", "0"]
+        ["64 calls", "subscription 1", "0", "0", "0", "0", "0"]
     );
 }
 

@@ -4,6 +4,7 @@
 
 mod support;
 
+mod clients;
 mod live_window;
 mod seen_names;
 mod statistics;

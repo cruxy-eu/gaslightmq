@@ -102,7 +102,7 @@ impl SeenNames {
 
 /// The names of one kind, each with the sighting it was last seen at.
 #[derive(Debug, Clone)]
-struct Recent<T> {
+pub(crate) struct Recent<T> {
     /// The number of the last sighting of each name.
     last_seen: BTreeMap<T, u64>,
     /// Each name by the number of its last sighting, so the name that was seen longest ago comes first.
@@ -111,8 +111,19 @@ struct Recent<T> {
     sightings: u64,
 }
 
+/// No name yet.
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self {
+            last_seen: BTreeMap::new(),
+            by_sighting: BTreeMap::new(),
+            sightings: 0,
+        }
+    }
+}
+
 impl<T: Ord + Clone> Recent<T> {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             last_seen: BTreeMap::new(),
             by_sighting: BTreeMap::new(),
@@ -121,7 +132,7 @@ impl<T: Ord + Clone> Recent<T> {
     }
 
     /// `name` was seen now. A new name that makes more than `limit` pushes out the one that was seen longest ago.
-    fn see(&mut self, name: &T, limit: usize) {
+    pub(crate) fn see(&mut self, name: &T, limit: usize) {
         self.sightings = self.sightings.wrapping_add(1);
         let now = self.sightings;
         if let Some(last) = self.last_seen.get_mut(name) {
@@ -141,7 +152,7 @@ impl<T: Ord + Clone> Recent<T> {
     }
 
     /// The names, in their order.
-    fn names(&self) -> impl Iterator<Item = &T> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &T> {
         self.last_seen.keys()
     }
 }

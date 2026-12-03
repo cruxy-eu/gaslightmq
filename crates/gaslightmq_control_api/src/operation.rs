@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ActivateScenario, ArmRule, CheckHealth, CloseSession, CreateDefinition, CreateLiveRule, DeactivateScenario,
     DeleteDefinition, DeleteLiveRule, DisarmRule, FireRule, GetBackend, GetDefinition, GetEnvironment,
-    GetRecordingIndex, KeepRule, ListDefinitions, ListEnvironmentRules, ListEnvironments, ListRecordings, ListSessions,
-    OpenRecording, ParseSentence, QueryJournal, QueryRecording, ReloadWorkspace, SaveCapture, SaveWorkspace,
-    SendIntent, StartCapture, StartEnvironment, StartRecording, StepScenario, StopCapture, StopEnvironment,
-    StopRecording, UpdateDefinition, UpdateLiveRule,
+    GetRecordingIndex, KeepRule, ListClients, ListDefinitions, ListEnvironmentRules, ListEnvironments, ListRecordings,
+    ListSessions, OpenRecording, ParseSentence, QueryJournal, QueryRecording, ReloadWorkspace, SaveCapture,
+    SaveWorkspace, SendIntent, StartCapture, StartEnvironment, StartRecording, StepScenario, StopCapture,
+    StopEnvironment, StopRecording, UpdateDefinition, UpdateLiveRule,
 };
 
 /// One thing that a client asks of the control plane, with what it gets back.
@@ -148,6 +148,8 @@ pub enum AnyOperation {
     ListSessions(ListSessions),
     /// [Close a session](CloseSession).
     CloseSession(CloseSession),
+    /// [List the clients that an environment has seen](ListClients).
+    ListClients(ListClients),
     /// [Get the backend](GetBackend).
     GetBackend(GetBackend),
     /// [Read a ⌘K sentence](ParseSentence).
@@ -233,6 +235,7 @@ impl AnyOperation {
             AnyOperation::SendIntent(_) => "send-intent",
             AnyOperation::ListSessions(_) => "list-sessions",
             AnyOperation::CloseSession(_) => "close-session",
+            AnyOperation::ListClients(_) => "list-clients",
             AnyOperation::GetBackend(_) => "get-backend",
             AnyOperation::ParseSentence(_) => "parse-sentence",
             AnyOperation::QueryJournal(_) => "query-journal",
@@ -337,6 +340,7 @@ requests! {
     SendIntent => SendIntent;
     ListSessions => ListSessions;
     CloseSession => CloseSession;
+    ListClients => ListClients;
     GetBackend => GetBackend;
     ParseSentence => ParseSentence;
     QueryJournal => QueryJournal;

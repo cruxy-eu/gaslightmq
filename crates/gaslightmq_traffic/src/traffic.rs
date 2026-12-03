@@ -6,14 +6,19 @@ use gaslightmq_call::Call;
 use gaslightmq_field::ConnectionNumber;
 use gaslightmq_selector::EffectiveSelector;
 
-use crate::subscription::Subscriptions;
-use crate::{LiveWindow, SeenNames, Statistics, SubscriptionId, TrafficConfiguration};
+use gaslightmq_field::ClientHost;
+use gaslightmq_kernel::ClientId;
 
-/// The traffic of one engine, as someone watches it: the newest calls, the subscriptions, the statistics and the
-/// names that the calls named.
+use crate::clients::Clients;
+use crate::statistics::api_of;
+use crate::subscription::Subscriptions;
+use crate::{ClientTraffic, LiveWindow, SeenNames, Statistics, SubscriptionId, TrafficConfiguration};
+
+/// The traffic of one engine, as someone watches it: the newest calls, the subscriptions, the statistics, the
+/// names that the calls named, and what each client did.
 ///
 /// Whoever runs the engine hands it the record of every call that ended, with [`record`](Self::record).
-/// The traffic does four things with a record, and none of them waits:
+/// The traffic does five things with a record, and none of them waits:
 ///
 /// | It | So that |
 /// |---|---|
@@ -21,6 +26,7 @@ use crate::{LiveWindow, SeenNames, Statistics, SubscriptionId, TrafficConfigurat
 /// | Says which [subscriptions](Self::subscribe) it goes to. | A UI that only shows `orders.*` does not receive every call. |
 /// | Counts it in the [statistics](Self::statistics). | A rule shows its matches and its firings, and an API its calls. |
 /// | Notes the [names](Self::seen_names) it names. | A ⌘K sentence knows the topics, groups and clients of the traffic. |
+/// | Counts it for its [client](Self::client). | A client shows the APIs it called and the topics it named. |
 ///
 /// A traffic sends nothing itself.
 /// [`record`](Self::record) returns the subscriptions of a call, and whoever holds the connections passes the call on.
@@ -70,6 +76,7 @@ pub struct Traffic {
     subscriptions: Subscriptions,
     statistics: Statistics,
     seen_names: SeenNames,
+    clients: Clients,
 }
 
 impl Traffic {
@@ -78,6 +85,7 @@ impl Traffic {
         Self {
             live_window: LiveWindow::new(configuration.live_window),
             seen_names: SeenNames::new(configuration.seen_names),
+            clients: Clients::new(configuration.client_topics),
             configuration,
             subscriptions: Subscriptions::new(),
             statistics: Statistics::default(),
@@ -91,12 +99,15 @@ impl Traffic {
 
     /// A call ended, and `call` is its record.
     ///
-    /// The live window keeps the record, the statistics count it, and the seen names take the names it names.
+    /// The live window keeps the record, the statistics count it, the seen names take the names it names, and its
+    /// client counts it.
     /// The result names the subscriptions whose selector matches the call, in the order in which they were made.
     /// Whoever calls passes the record on to each of them.
     pub fn record(&mut self, call: Arc<Call>) -> Vec<SubscriptionId> {
         let subscriptions = self.subscriptions.of(&call);
-        self.statistics.count(&call);
+        let api = api_of(&call);
+        self.statistics.count(&call, api);
+        self.clients.count(&call, api);
         self.seen_names.note(&call);
         self.live_window.push(call);
         subscriptions
@@ -118,6 +129,20 @@ impl Traffic {
     /// The session of `connection` closed: the statistics count its calls no more.
     pub fn session_closed(&mut self, connection: ConnectionNumber) {
         self.statistics.closed(connection);
+    }
+
+    /// What the client with that `client.id`, or without one, on `host` did since the traffic saw it first,
+    /// or `None` for a client that the traffic did not see.
+    pub fn client(&self, client_id: Option<&ClientId>, host: ClientHost) -> Option<&ClientTraffic> {
+        self.clients.get(client_id, host)
+    }
+
+    /// The client with that `client.id`, or without one, on `host` left: the traffic forgets what it did.
+    ///
+    /// The engine lets go of the context of a client a while after its last session closed, and whoever feeds the
+    /// traffic says so here. A call of the client after this starts it again at zero.
+    pub fn client_left(&mut self, client_id: Option<&ClientId>, host: ClientHost) {
+        self.clients.forget(client_id, host);
     }
 
     /// The newest calls.

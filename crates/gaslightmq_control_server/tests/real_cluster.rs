@@ -1,6 +1,6 @@
 //! The control plane runs environments of the workspace in front of real Kafka brokers, streams what happens in
-//! them: their calls, their rules, their sessions and their statistics, reads ⌘K sentences with their names,
-//! and ends the holds of a client that stayed away.
+//! them: their calls, their rules, their sessions and their statistics, lists their clients, reads ⌘K sentences
+//! with their names, and ends the holds of a client that stayed away.
 //!
 //! The tests need Docker.
 //! Each test starts the cluster it needs, a host whose workspace lives in memory, and a server in front of the host,
@@ -18,11 +18,11 @@ use gaslightmq_control_api::clock::{Duration, TimeSpan};
 use gaslightmq_control_api::environment::{
     BrokerListeners, Environment, Instances, ListenAddress, Listeners, ProxyDefinition, Upstream,
 };
-use gaslightmq_control_api::field::{Endpoint, Field, FieldSource};
+use gaslightmq_control_api::field::{ClientHost, Endpoint, Field, FieldSource};
 use gaslightmq_control_api::journal::{
     Change, ChangeCause, ChangeSource, ChangeSurface, JournalEntry, RecordedDefinition, RecordedName,
 };
-use gaslightmq_control_api::kernel::{ApiKey, ClientId};
+use gaslightmq_control_api::kernel::{ApiKey, ClientId, TopicName};
 use gaslightmq_control_api::lie::TimingLie;
 use gaslightmq_control_api::prelude::*;
 // The revision of the control plane, and not the one of the workspace behind it, whose prelude names its own.
@@ -1803,6 +1803,111 @@ async fn a_capture_through_the_control_plane_answers_with_its_steps_and_saves_th
         })
         .await??;
     assert_eq!(kept.definition, slow);
+    server.stop().await;
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_clients_of_an_environment_say_who_wrote_through_it_and_what_it_called() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let orders = cluster.topics().create("orders.eu").await?;
+    let host = Arc::new(Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN.parse()?,
+    ));
+    let any = ListenAddress::new(LOCALHOST, ANY_PORT);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.create(staging.clone(), ChangeSurface::Test).await?;
+    let mut configuration = ControlServerConfiguration::default();
+    configuration.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
+    configuration.stats_interval = StatsInterval::new(QUIET)?;
+    let server = ControlServer::start(configuration, Arc::clone(&host)).await?;
+    let client = ControlClient::new(ControlClientConfiguration::new(server.address().into()));
+    client
+        .send(StartEnvironment {
+            environment: staging.name().clone(),
+        })
+        .await??;
+    let mut stream = Watched {
+        stream: client.live_stream().await?,
+    };
+    let order_ingest: ClientId = "order-ingest".parse()?;
+    let produce_of_order_ingest = Subscription::Calls {
+        environment: staging.name().clone(),
+        selector: SelectorRef::Inline(
+            Conditions::new()
+                .with(Condition::is(order_ingest.clone()))
+                .with(Condition::is(ApiKey::PRODUCE)),
+        ),
+    };
+    stream.stream.follow(produce_of_order_ingest.clone()).await;
+    let following = StreamMessage::Following {
+        subscription: produce_of_order_ingest,
+    };
+    stream.next_where(|message| *message == following).await?;
+    let list = ListClients {
+        environment: staging.name().clone(),
+    };
+    let before = client.send(list.clone()).await?;
+    let bootstrap = host
+        .address_of(staging.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the staging proxy is open")?;
+    let mut producing = ProducerConfiguration::new(bootstrap);
+    producing.client.client_id = order_ingest.clone();
+    let producer = KafkaProducer::new(producing);
+
+    // `order-ingest` writes through the environment, and the stream hands over its Produce once the traffic saw it.
+    let written = producer
+        .send(
+            orders.name().as_str(),
+            Partition::new(0),
+            &[Record::new("placed").with_key("o-1")],
+        )
+        .await;
+    stream
+        .next_where(|message| matches!(message, StreamMessage::Call { .. }))
+        .await?;
+    let listed = client.send(list).await??;
+    let sessions = client
+        .send(ListSessions {
+            environment: staging.name().clone(),
+        })
+        .await??;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    assert_eq!(before, Ok(Vec::new()));
+    let [listed] = listed.as_slice() else {
+        anyhow::bail!("one client wrote through the environment, and the list has {listed:?}");
+    };
+    assert_eq!(listed.client.as_ref(), Some(&order_ingest));
+    assert_eq!(listed.host, ClientHost::new(LOCALHOST));
+    assert_eq!(listed.calls.get(&ApiKey::PRODUCE), Some(&1));
+    assert_eq!(listed.topics, [TopicName::new("orders.eu")?]);
+    assert!(
+        listed.group.is_empty() && listed.transactional_id.is_empty(),
+        "{listed:?}"
+    );
+    // Every connection of the client is an open session of the environment, and each of those says its endpoint.
+    let connections: Vec<_> = sessions
+        .iter()
+        .filter(|session| {
+            session.identity.as_ref().and_then(|identity| identity.client.as_ref()) == Some(&order_ingest)
+        })
+        .map(|session| session.connection)
+        .collect();
+    assert_ne!(listed.connections, Vec::new());
+    assert_eq!(listed.connections, connections);
+    drop(producer);
     server.stop().await;
     host.stop_all().await;
     Ok(())

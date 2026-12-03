@@ -12,7 +12,7 @@
 //! | [`ScenarioChange`], [`StepsTaken`] | What activating, deactivating or advancing a scenario did, and the steps that advanced by themselves. |
 //! | [`RuleChanges`] | Every snapshot that the armed rules publish, for whoever follows what is armed. |
 //! | [`OpenSession`], [`SessionEvent`] | A session that is open, and what happens to a session: it opens, says who its client is, and closes. |
-//! | [`EngineEvent`] | What a session hands over: the record of a call, or an incident that a rule fired. Also an entry of the journal. |
+//! | [`EngineEvent`] | What a session hands over: the record of a call, or an incident that a rule fired. Also an entry of the journal, and a client whose context the engine let go of. |
 //! | [`Journal`] | The journal of the proxy: what changed in its environment, with the recent entries in memory. |
 //! | [`Recordings`], [`StoredRecording`] | The storage of recordings that the engine holds, whichever layout it has, and a recording as it holds it. |
 //! | [`ReadingConfiguration`], [`QueriedCalls`], [`RecordingFacets`] | What reading the recordings is configured with, the calls of a recording that a selector matches, and the facets of its index. |

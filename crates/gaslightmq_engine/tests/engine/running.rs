@@ -219,13 +219,16 @@ async fn an_engine_that_someone_lets_go_of_stops_too() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn the_sessions_of_one_client_share_what_they_learned_until_the_context_lingered() -> anyhow::Result<()> {
+async fn the_sessions_of_one_client_share_what_they_learned_until_the_context_lingered_and_the_client_left()
+-> anyhow::Result<()> {
     let mut configuration = EngineUnderTest::configuration()?;
     configuration.client_context_linger = TimeSpan::from_secs(30);
     let proxy = EngineUnderTest::start_with(configuration, ScriptedBackend::with_three_brokers()).await?;
     let contexts = proxy.engine().shared_by_sessions().contexts().clone();
+    let mut events = proxy.engine().every_event();
     let member = RawKafkaClient::new(proxy.address_of(Endpoint::Bootstrap)?);
     let group: GroupId = "analytics-etl".parse()?;
+    let client_id = member.configuration().client_id.clone();
     assert_eq!(member.heartbeat(group.as_str()).await, Ok(()));
     assert_eq!(contexts.len(), 1);
 
@@ -240,6 +243,15 @@ async fn the_sessions_of_one_client_share_what_they_learned_until_the_context_li
     proxy.advance(TimeSpan::from_secs(1));
     tokio::task::yield_now().await;
     assert!(contexts.is_empty());
+    // Whoever keeps something of the client learns that it left, after everything that its session handed over.
+    let left = loop {
+        match EngineUnderTest::soon(events.next()).await? {
+            Some(EngineEvent::ClientLeft(client)) => break client,
+            Some(_) => {}
+            None => anyhow::bail!("the engine runs until the test ends"),
+        }
+    };
+    assert_eq!(left.client_id(), Some(&client_id));
     Ok(())
 }
 

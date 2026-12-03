@@ -29,6 +29,7 @@ gaslightmq_environment.workspace = true
 gaslightmq_field.workspace = true
 gaslightmq_incident.workspace = true
 gaslightmq_journal.workspace = true
+gaslightmq_kernel.workspace = true
 gaslightmq_lie.workspace = true
 gaslightmq_lie_api.workspace = true
 gaslightmq_quick_inject.workspace = true
@@ -39,6 +40,7 @@ gaslightmq_resource.workspace = true
 gaslightmq_rule.workspace = true
 gaslightmq_scenario.workspace = true
 gaslightmq_selector.workspace = true
+gaslightmq_session.workspace = true
 gaslightmq_surface.workspace = true
 gaslightmq_traffic.workspace = true
 gaslightmq_trigger.workspace = true
@@ -57,8 +59,8 @@ tempfile.workspace = true
 # The proxies of `tests/real_cluster`: a real client in front, and real Kafka brokers behind.
 gaslightmq_kafka_client_native.workspace = true
 gaslightmq_test_kafka.workspace = true
-# What a test arms and reads: the definitions of lies, the refusal that the build of a test registers, and Kafka's names.
-gaslightmq_kernel.workspace = true
+# What a test arms and reads: the definitions of lies, the refusal that the build of a test registers, and the records
+# of Kafka.
 gaslightmq_lie_refusal.workspace = true
 gaslightmq_wire.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "time"] }

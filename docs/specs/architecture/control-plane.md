@@ -724,7 +724,7 @@ A client is a [client context](../domains/session.md#client-context): one `clien
 ```json
 [{ "client": "order-ingest", "host": "10.0.4.27",
    "software": { "name": "apache-kafka-java", "version": "3.8.0" },
-   "group": "order-ingest-v2", "member": "consumer-1-0f3a", "connections": [7, 9, 12],
+   "group": ["order-ingest-v2"], "member": ["consumer-1-0f3a"], "connections": [7, 9, 12],
    "calls": { "Produce": 1204, "Metadata": 14, "ApiVersions": 3 },
    "topics": ["orders.eu", "orders.us"] }]
 ```
@@ -733,7 +733,7 @@ A client is a [client context](../domains/session.md#client-context): one `clien
 |---|---|
 | `client`, `host` | The `client.id` and the host of the client. A client that sends no `client.id` leaves the key out. |
 | `software` | The client software that one of its sessions named. |
-| `group`, `member`, `instance`, `transactional_id` | What its sessions [learned](../domains/session.md#client-context), each left out until one did. |
+| `group`, `member`, `instance`, `transactional_id` | What its sessions [learned](../domains/session.md#client-context): a list of each, since a client can name several, left out until one did. |
 | `connections` | The connection numbers of its open [sessions](#resources). The session of each says its endpoint. |
 | `calls` | How many calls it made of each API, since the environment saw it first. |
 | `topics` | The topics that its calls named, in the order of their names. |

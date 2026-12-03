@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gaslightmq_call::Call;
-use gaslightmq_field::ConnectionNumber;
+use gaslightmq_field::{ClientHost, ConnectionNumber};
+use gaslightmq_kernel::ClientId;
 use gaslightmq_selector::EffectiveSelector;
 use gaslightmq_traffic::{SubscriptionId, Traffic};
 use tokio::sync::broadcast;
@@ -52,6 +53,11 @@ impl Watched {
     /// The session of `connection` closed, and the statistics count its calls no more.
     pub(crate) fn session_closed(&mut self, connection: ConnectionNumber) {
         self.traffic.session_closed(connection);
+    }
+
+    /// The client with that `client.id`, or without one, on `host` left: the traffic forgets what it did.
+    pub(crate) fn client_left(&mut self, client_id: Option<&ClientId>, host: ClientHost) {
+        self.traffic.client_left(client_id, host);
     }
 
     /// The environment stopped: every follower gets the calls it did not take yet, and then no more.

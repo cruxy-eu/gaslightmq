@@ -220,7 +220,7 @@ async fn a_follower_of_the_host_learns_of_every_change_of_a_definition() -> anyh
 }
 
 #[tokio::test]
-async fn live_rules_pads_and_sessions_need_an_environment_that_runs() -> anyhow::Result<()> {
+async fn live_rules_pads_sessions_and_clients_need_an_environment_that_runs() -> anyhow::Result<()> {
     let host = Host::new(
         HostConfiguration::default(),
         MemoryContext::new(),
@@ -293,6 +293,10 @@ async fn live_rules_pads_and_sessions_need_an_environment_that_runs() -> anyhow:
         Err(CloseSessionError::NotRunning {
             environment: staging.clone()
         })
+    );
+    assert_eq!(
+        host.clients(&staging).map(|_| ()),
+        Err(NotRunningError { name: staging.clone() })
     );
     assert_eq!(
         host.follow_calls(&staging, &SelectorRef::Inline(Conditions::new()))

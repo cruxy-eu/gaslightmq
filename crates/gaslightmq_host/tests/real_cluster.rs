@@ -1,6 +1,6 @@
 //! A host runs several environments in front of real Kafka brokers, each with a proxy of its own,
 //! makes a live rule armed in one step, reads a ⌘K sentence with the names that the traffic of one of them has
-//! seen, acts on the presses and the holds of a pad, ends the holds of a presence that ended, runs a scenario and its
+//! seen, lists the clients of an environment with what each called, acts on the presses and the holds of a pad, ends the holds of a presence that ended, runs a scenario and its
 //! steps where the backend supports it, and keeps a live rule
 //! only under a name that no other one has.
 //! Whatever someone changes has a revision, and a change says what it expects.
@@ -2921,6 +2921,110 @@ async fn a_capture_saves_what_someone_played_live_as_a_sequence_with_the_live_ru
     let kept = kept.context("the environment holds the rule that the save kept")?;
     assert!(!kept.live);
     assert_eq!(kept.state, RuleState::Armed);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_is_listed_with_what_it_called_until_the_engine_lets_go_of_its_context() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let orders = cluster.topics().create("orders.eu").await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    // The context of a client ends as soon as its last session closed.
+    let mut configuration = EnvironmentConfiguration::new(&staging)?;
+    configuration.engine.client_context_linger = TimeSpan::ZERO;
+    host.start(configuration).await?;
+    let order_ingest: ClientId = "order-ingest".parse()?;
+    let mut of_order_ingest = host
+        .follow_calls(
+            staging.name(),
+            &SelectorRef::Inline(Conditions::from(Condition::is(order_ingest.clone()))),
+        )
+        .await?;
+    let mut events = host.every_event(staging.name())?;
+    let bootstrap = host
+        .address_of(staging.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the staging proxy is open")?;
+    let mut producing = ProducerConfiguration::new(bootstrap);
+    producing.client.client_id = order_ingest.clone();
+    let producer = KafkaProducer::new(producing);
+    let before = host.clients(staging.name())?;
+
+    // `order-ingest` writes one record, and the traffic has counted its calls once the follower has the Produce.
+    let written = producer
+        .send(
+            orders.name().as_str(),
+            Partition::new(0),
+            &[Record::new("placed").with_key("o-1").with_timestamp(PLACED_AT)],
+        )
+        .await;
+    loop {
+        let call = tokio::time::timeout(PATIENCE, of_order_ingest.next())
+            .await?
+            .context("the environment runs until the test stops it")?;
+        if call
+            .read(Field::Api)
+            .present()
+            .is_some_and(|api| api.contains(&ApiKey::PRODUCE.into()))
+        {
+            break;
+        }
+    }
+    let while_open = host.clients(staging.name())?;
+    let sessions = host.sessions(staging.name())?;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    assert!(before.is_empty(), "{before:?}");
+    let [client] = while_open.as_slice() else {
+        anyhow::bail!("one client wrote through the environment, and the list has {while_open:?}");
+    };
+    assert_eq!(client.client.client_id(), Some(&order_ingest));
+    assert_eq!(client.client.host(), ClientHost::new(LOCALHOST));
+    assert_eq!(client.traffic.calls_of(ApiKey::PRODUCE), 1);
+    assert!(client.traffic.calls_of(ApiKey::METADATA) >= 1, "{:?}", client.traffic);
+    let topics: Vec<&str> = client.traffic.topics().map(TopicName::as_str).collect();
+    assert_eq!(topics, ["orders.eu"]);
+    // Every open session of the producer is a connection of the client.
+    let of_the_producer: Vec<ConnectionNumber> = sessions
+        .iter()
+        .filter(|session| session.client() == Some(&order_ingest))
+        .map(OpenSession::connection)
+        .collect();
+    assert_ne!(client.connections, Vec::<ConnectionNumber>::new());
+    assert_eq!(client.connections, of_the_producer);
+    assert!(
+        client.learned.is_empty(),
+        "a producer names no group and no transaction"
+    );
+
+    // The producer goes, its sessions close, and the engine lets go of the context of the client at once.
+    drop(producer);
+    let left = loop {
+        let event = tokio::time::timeout(PATIENCE, events.next())
+            .await?
+            .context("the environment runs until the test stops it")?;
+        if let EngineEvent::ClientLeft(client) = event {
+            break client;
+        }
+    };
+    let after = host.clients(staging.name())?;
+
+    assert_eq!(left.client_id(), Some(&order_ingest));
+    assert!(after.is_empty(), "{after:?}");
     host.stop_all().await;
     Ok(())
 }
