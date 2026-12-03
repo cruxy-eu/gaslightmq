@@ -46,9 +46,11 @@ pub(super) fn watch(
                 event = events.next() => match event {
                     Some(EngineEvent::CallRecorded(call)) => lock(&traffic).record(&call),
                     Some(EngineEvent::Session(event)) => {
-                        // A closed session leaves the statistics, which count the calls of open sessions.
-                        if let SessionEvent::Closed { connection, .. } = &event {
-                            lock(&traffic).session_closed(*connection);
+                        // The statistics count the calls of a session from its opening to its closing.
+                        match &event {
+                            SessionEvent::Opened(session) => lock(&traffic).session_opened(session.connection()),
+                            SessionEvent::Closed { connection, .. } => lock(&traffic).session_closed(*connection),
+                            _ => {}
                         }
                         tell(HostChange::Session {
                             environment: environment.clone(),

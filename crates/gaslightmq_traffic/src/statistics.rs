@@ -30,13 +30,17 @@ pub struct Statistics {
 }
 
 impl Statistics {
-    /// Counts `call`: once for its API, once for its session, and once for every rule that it touched.
+    /// Counts `call`: once for its API, once for its session while it is open, and once for every rule that it
+    /// touched.
     pub(crate) fn count(&mut self, call: &Call) {
         self.calls = self.calls.saturating_add(1);
         if let Some(api) = api_of(call) {
             increment(self.apis.entry(api).or_default());
         }
-        increment(self.sessions.entry(call.connection()).or_default());
+        // A session counts its calls from its opening to its closing, and a call that comes later counts for none.
+        if let Some(calls) = self.sessions.get_mut(&call.connection()) {
+            increment(calls);
+        }
         for line in call.explanation() {
             // Most calls meet a rule that is there already, and its name is copied once, for the first of them.
             if let Some(rule) = self.rules.get_mut(line.rule().as_str()) {
@@ -47,6 +51,11 @@ impl Statistics {
                 self.rules.insert(line.rule().clone(), rule);
             }
         }
+    }
+
+    /// The session of `connection` opened, and its calls count from here on.
+    pub(crate) fn opened(&mut self, connection: ConnectionNumber) {
+        self.sessions.entry(connection).or_default();
     }
 
     /// The session of `connection` closed, and its calls leave the statistics.
@@ -234,21 +243,34 @@ mod tests {
     }
 
     #[test]
-    fn a_session_counts_its_calls_until_it_closes() {
+    fn a_session_counts_its_calls_from_its_opening_to_its_closing() {
         let mut statistics = Statistics::default();
         let seventh = ConnectionNumber::new(7);
+        let produce_on_the_seventh = || {
+            let fields = Fields::new().with(seventh).with(ApiKey::PRODUCE).without_truth();
+            Call::new(
+                CallId::FIRST,
+                fields,
+                Delivered::Nothing,
+                Explanation::none(),
+                CallTiming::arrived(Instant::ZERO),
+            )
+            .unwrap()
+        };
 
-        statistics.count(&record(Fields::new().with(ApiKey::PRODUCE)));
-        statistics.count(&record(Fields::new().with(ApiKey::FETCH)));
+        statistics.opened(seventh);
+        statistics.count(&produce_on_the_seventh());
+        statistics.count(&produce_on_the_seventh());
         assert_eq!(statistics.sessions().collect::<Vec<_>>(), [(seventh, 2)]);
 
         statistics.closed(seventh);
         assert_eq!(statistics.sessions().count(), 0);
-        assert_eq!(
-            statistics.calls(),
-            2,
-            "the calls of a closed session still count in the total"
-        );
+
+        // A call that the engine records after the close of its session counts in the total, and for no session.
+        statistics.count(&produce_on_the_seventh());
+        assert_eq!(statistics.sessions().count(), 0);
+        assert_eq!(statistics.calls(), 3);
+        assert_eq!(statistics.calls_of(ApiKey::PRODUCE), 3);
     }
 
     #[test]

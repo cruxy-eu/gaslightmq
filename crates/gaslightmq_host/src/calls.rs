@@ -44,6 +44,11 @@ impl Watched {
         }
     }
 
+    /// The session of `connection` opened, and the statistics count its calls from here on.
+    pub(crate) fn session_opened(&mut self, connection: ConnectionNumber) {
+        self.traffic.session_opened(connection);
+    }
+
     /// The session of `connection` closed, and the statistics count its calls no more.
     pub(crate) fn session_closed(&mut self, connection: ConnectionNumber) {
         self.traffic.session_closed(connection);

@@ -110,6 +110,11 @@ impl Traffic {
         self.statistics.miss(events);
     }
 
+    /// The session of `connection` opened: the statistics count its calls from here on.
+    pub fn session_opened(&mut self, connection: ConnectionNumber) {
+        self.statistics.opened(connection);
+    }
+
     /// The session of `connection` closed: the statistics count its calls no more.
     pub fn session_closed(&mut self, connection: ConnectionNumber) {
         self.statistics.closed(connection);

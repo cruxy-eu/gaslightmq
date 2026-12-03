@@ -779,7 +779,7 @@ A change whose subject is gone again by then sends nothing, because a later mess
 
 A rule of the workspace that someone creates sends `definition-changed` alone: every environment holds it, disarmed.
 `stats` comes for every environment that runs, at the interval of the server's configuration.
-Its `sessions` count the calls of each open session by the number of its connection, under the same `missed-events` as every other number, and a session leaves them when it closes.
+Its `sessions` count the calls of each open session by the number of its connection, under the same `missed-events` as every other number: a session enters them when it opens, and leaves them when it closes.
 A server that falls behind the changes of the host sends every client a new `snapshot`.
 
 ### What the server does not send yet

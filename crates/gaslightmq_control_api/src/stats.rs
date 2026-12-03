@@ -26,8 +26,8 @@ pub struct Stats {
     pub missed_events: u64,
     /// How many calls of each API the environment saw.
     pub apis: BTreeMap<ApiKey, u64>,
-    /// How many calls each open session made, by the number of its connection. A session leaves the map when it
-    /// closes.
+    /// How many calls each open session made, by the number of its connection: a session enters the map when it
+    /// opens and leaves it when it closes.
     #[serde(default)]
     pub sessions: BTreeMap<ConnectionNumber, u64>,
     /// What each rule did, by the name of the rule.
