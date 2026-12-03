@@ -11,6 +11,7 @@
 //! | [`FileContext`] | The context of a workspace over those stores. |
 //! | [`FileStore`] | The store of one kind of definition in the files. |
 //! | [`FileDefinition`] | A kind of definition that the files hold, and where its files are. |
+//! | [`SettingsFile`] | `gaslight.yaml`: the settings of the workspace, which a process reads once when it starts. |
 //! | [`Access`] | Whether the stores write back, or the workspace is read-only. |
 //! | [`OpenError`], [`FileError`] | Why the files of a workspace do not read, file by file. |
 //!
@@ -20,6 +21,7 @@
 //!
 //! ```text
 //! gaslight/
+//! ├── gaslight.yaml            # the settings of the workspace
 //! ├── environments/
 //! │   └── orders-sim.yaml      # one environment
 //! ├── selectors.yaml           # every selector, as a list
@@ -35,7 +37,8 @@
 //! A file of one definition carries the name of its definition, and a new rule goes to a file of its name.
 //! The name inside the file is the one that counts. A directory reads its files that end in `.yaml`, and none
 //! whose name starts with a `.`. A file or a directory that is not there holds nothing.
-//! The settings in `gaslight.yaml`, the worlds, the templates, the schemas and the data files are not read here.
+//! The settings in `gaslight.yaml` are no definitions: a [`SettingsFile`] reads them, and no store holds them.
+//! The worlds, the templates, the schemas and the data files are not read here.
 //!
 //! # Reading
 //!
@@ -99,6 +102,7 @@ mod document;
 mod error;
 mod held;
 mod kind;
+mod settings;
 mod store;
 mod stores;
 mod text;
@@ -106,6 +110,7 @@ mod text;
 pub use access::Access;
 pub use error::{FileError, OpenError};
 pub use kind::FileDefinition;
+pub use settings::SettingsFile;
 pub use store::FileStore;
 pub use stores::{FileContext, FileStores};
 
@@ -122,5 +127,5 @@ pub use stores::{FileContext, FileStores};
 /// ```
 pub mod prelude {
     #[doc(no_inline)]
-    pub use crate::{Access, FileContext, FileDefinition, FileError, FileStore, FileStores, OpenError};
+    pub use crate::{Access, FileContext, FileDefinition, FileError, FileStore, FileStores, OpenError, SettingsFile};
 }

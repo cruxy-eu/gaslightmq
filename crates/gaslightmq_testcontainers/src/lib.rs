@@ -89,12 +89,13 @@
 //! # What is not here yet
 //!
 //! - **Brokers.** GaslightMQ runs no broker yet, so a test starts a proxy in front of a real cluster alone.
-//!   A broker, and a proxy in front of one, arrive with `gmq broker`.
+//!   A proxy in front of a broker arrives with `gmq start --simulated`.
 //! - **Clients in other containers.** The proxy has one set of listeners, which serves the test through the published
 //!   ports. A client in another container of the network needs a listener that the proxy advertises under the alias of
 //!   the container, and that arrives with a proxy of several listeners.
 //! - **The environments of a workspace.** The container runs the proxy that its configuration describes.
-//!   Starting the environments of a workspace by their names arrives with `gmq start`.
+//!   `gmq start <environment>` starts the environments of a workspace by their names, and the crate does not run it
+//!   yet.
 //!
 //! # IO
 //!

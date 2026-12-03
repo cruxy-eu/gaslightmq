@@ -2,7 +2,9 @@
 //!
 //! | Command | Does |
 //! |---|---|
-//! | `gmq start --upstream <bootstrap>` | Runs a proxy in front of a real cluster, with the control plane and the UI in front of it. |
+//! | `gmq start [<environment>…]` | Runs the saved environments of the workspace, or those that `environments` of `gaslight.yaml` names, with the control plane and the UI in front of them. |
+//! | `gmq start --upstream <bootstrap>` | Runs a proxy in front of a real cluster that no file describes, with the control plane and the UI in front of it. |
+//! | `gmq run [<environment>] --scenario <scenario>` | Runs one environment with a scenario, and ends once a Sequence ran its last step. |
 //! | `gmq reload` | Asks a process that runs to read the files of its workspace again, and prints what changed. |
 //! | `gmq health` | Asks a process that runs whether every environment that it was started with runs. The health check of a container. |
 //!
@@ -10,9 +12,13 @@
 //!
 //! # What it puts together
 //!
-//! `gmq` reads the flags and the variables once, when it starts.
-//! It hands the host and the control server their configuration, and neither reads a flag or a variable of its own.
-//! It picks the stores of the workspace: the files of the directory that `--workspace` names, or memory without it.
+//! `gmq` reads the flags, the variables, `gaslight.yaml` and the environments once, when it starts.
+//! A flag wins over its variable, both over the environment and `gaslight.yaml`, and those over the default.
+//! It hands the host and the control server their configuration, and neither reads a flag, a variable or a file of
+//! its own.
+//! It picks the stores of the workspace: the files of the directory that `--workspace` names, or of the directory
+//! that it runs in when the start names a saved environment or a scenario, or memory when it names nothing of a
+//! workspace.
 //! It makes the ID of the run from the randomness of the system, and hands it to the host.
 //!
 //! # Output
@@ -40,6 +46,7 @@
 mod advertised;
 mod brokers;
 mod cli;
+mod configuration;
 mod error;
 mod health;
 mod log;
@@ -61,20 +68,8 @@ async fn main() -> ExitCode {
     let gmq = Gmq::parse();
     log::install(gmq.log);
     match gmq.command {
-        Command::Start(flags) => match start::start(flags).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(StartError::WorkspaceUnreadable { directory, error }) => {
-                eprintln!("the files of the workspace in {} do not read:", directory.display());
-                for file in &error.errors {
-                    eprintln!("{file}");
-                }
-                ExitCode::FAILURE
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
+        Command::Start(flags) => started(start::start(flags).await),
+        Command::Run(flags) => started(start::run(flags).await),
         Command::Health(flags) => match health::health(&flags).await {
             Ok(health) => {
                 println!("{}", HealthReport(&health));
@@ -100,5 +95,23 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+/// How a start or a run ended: with success, or with why it did not start.
+fn started(result: Result<(), StartError>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(StartError::WorkspaceUnreadable { directory, error }) => {
+            eprintln!("the files of the workspace in {} do not read:", directory.display());
+            for file in &error.errors {
+                eprintln!("{file}");
+            }
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }

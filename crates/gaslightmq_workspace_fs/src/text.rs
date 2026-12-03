@@ -1,5 +1,7 @@
 //! What the text of one file reads as, and the one written form of a definition.
 
+use gaslightmq_environment::WorkspaceSettings;
+
 use crate::document::{Document, Item};
 use crate::kind::FileDefinition;
 
@@ -52,6 +54,24 @@ pub(crate) fn read<D: FileDefinition>(text: &str) -> Result<Read<D>, Vec<String>
 /// What the writer said, when it could not write the definition.
 pub(crate) fn written<D: FileDefinition>(definition: &D) -> Result<String, String> {
     serde_saphyr::to_string(definition).map_err(|error| error.to_string())
+}
+
+/// Reads the text of `gaslight.yaml` as the settings of a workspace.
+///
+/// A text that holds nothing, or comments alone, names no setting.
+///
+/// # Errors
+///
+/// The path of the key that failed, and what is wrong with the value there, as one line.
+pub(crate) fn settings(text: &str) -> Result<WorkspaceSettings, String> {
+    let holds_nothing = text
+        .lines()
+        .map(str::trim)
+        .all(|line| line.is_empty() || line.starts_with('#'));
+    if holds_nothing {
+        return Ok(WorkspaceSettings::default());
+    }
+    gaslightmq_definition_text::read(text).map_err(|error| located(None, error.path.as_deref(), &error.reason))
 }
 
 /// Why one item does not read: the path of the key that failed, when the reader knows it, and what went wrong.

@@ -755,6 +755,7 @@ dependencies = [
 name = "gaslightmq_environment"
 version = "0.1.0"
 dependencies = [
+ "gaslightmq_clock",
  "gaslightmq_definition_api",
  "gaslightmq_kernel",
  "gaslightmq_resource",
