@@ -1892,7 +1892,8 @@ async fn the_clients_of_an_environment_say_who_wrote_through_it_and_what_it_call
     assert_eq!(listed.client.as_ref(), Some(&order_ingest));
     assert_eq!(listed.host, ClientHost::new(LOCALHOST));
     assert_eq!(listed.calls.get(&ApiKey::PRODUCE), Some(&1));
-    assert_eq!(listed.topics, [TopicName::new("orders.eu")?]);
+    let topics: Vec<&str> = listed.topics.iter().map(TopicName::as_str).collect();
+    assert_eq!(topics, [orders.name().as_str()]);
     assert!(
         listed.group.is_empty() && listed.transactional_id.is_empty(),
         "{listed:?}"

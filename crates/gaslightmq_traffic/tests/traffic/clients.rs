@@ -7,17 +7,41 @@ use gaslightmq_traffic::prelude::*;
 
 use crate::support::{HOST, Proxy};
 
+/// The `client.id` of the producer of these tests.
+const ORDER_INGEST: &str = "order-ingest";
+
+/// A `client.id` that no call of these tests carries.
+const ANALYTICS: &str = "analytics";
+
+/// A host other than the [host](HOST) of the tests.
+const OTHER_HOST: &str = "10.0.4.28";
+
+/// A partition of `orders.eu`, which the calls of these tests name.
+const ORDERS_EU: &str = "orders.eu/3";
+
+/// A partition of `orders.us`, which the calls of these tests name.
+const ORDERS_US: &str = "orders.us/0";
+
+/// A partition of `payments`, which the calls of these tests name.
+const PAYMENTS: &str = "payments/0";
+
+/// The library that an `ApiVersions` request of the producer names, and its version.
+const JAVA: (&str, &str) = ("apache-kafka-java", "3.8.0");
+
+/// How many topics a client keeps in the test of the bound.
+const CLIENT_TOPICS: usize = 2;
+
 #[test]
 fn a_client_counts_the_calls_of_every_connection_of_its_client_id_on_its_host() -> anyhow::Result<()> {
-    let orders_eu: TopicPartition = "orders.eu/3".parse()?;
-    let orders_us: TopicPartition = "orders.us/0".parse()?;
-    let order_ingest: ClientId = "order-ingest".parse()?;
+    let orders_eu: TopicPartition = ORDERS_EU.parse()?;
+    let orders_us: TopicPartition = ORDERS_US.parse()?;
+    let order_ingest: ClientId = ORDER_INGEST.parse()?;
     let here: ClientHost = HOST.parse()?;
-    let elsewhere: ClientHost = "10.0.4.28".parse()?;
-    let java = ClientSoftware::new("apache-kafka-java", "3.8.0")?;
+    let elsewhere: ClientHost = OTHER_HOST.parse()?;
+    let java = ClientSoftware::new(JAVA.0, JAVA.1)?;
     let mut traffic = Traffic::new(TrafficConfiguration::new());
     let proxy = Proxy::new();
-    // Two connections of `order-ingest` on one host, and one of the same `client.id` on another host.
+    // Two connections of the client on one host, and one of the same `client.id` on another host.
     let to_broker_1 = proxy.accepts(order_ingest.clone()).named(java.clone());
     let to_broker_2 = proxy.accepts(order_ingest.clone());
     let other_host = proxy.accepts_from(order_ingest.clone(), elsewhere);
@@ -35,8 +59,8 @@ fn a_client_counts_the_calls_of_every_connection_of_its_client_id_on_its_host() 
         [(ApiKey::PRODUCE, 2), (ApiKey::HEARTBEAT, 1)]
     );
     assert_eq!(
-        client.topics().map(TopicName::as_str).collect::<Vec<_>>(),
-        ["orders.eu", "orders.us"]
+        client.topics().collect::<Vec<_>>(),
+        [orders_eu.topic(), orders_us.topic()]
     );
     assert_eq!(client.software(), Some(&java));
     let other = traffic
@@ -44,19 +68,19 @@ fn a_client_counts_the_calls_of_every_connection_of_its_client_id_on_its_host() 
         .context("the other host is another client")?;
     assert_eq!(other.apis().collect::<Vec<_>>(), [(ApiKey::FETCH, 1)]);
     assert_eq!(other.software(), None);
-    assert!(traffic.client(Some(&"analytics".parse()?), here).is_none());
+    assert!(traffic.client(Some(&ANALYTICS.parse()?), here).is_none());
     assert!(traffic.client(None, here).is_none());
     Ok(())
 }
 
 #[test]
 fn a_new_topic_that_finds_those_of_its_client_full_pushes_out_the_topic_named_longest_ago() -> anyhow::Result<()> {
-    let orders_eu: TopicPartition = "orders.eu/0".parse()?;
-    let orders_us: TopicPartition = "orders.us/0".parse()?;
-    let payments: TopicPartition = "payments/0".parse()?;
-    let order_ingest: ClientId = "order-ingest".parse()?;
+    let orders_eu: TopicPartition = ORDERS_EU.parse()?;
+    let orders_us: TopicPartition = ORDERS_US.parse()?;
+    let payments: TopicPartition = PAYMENTS.parse()?;
+    let order_ingest: ClientId = ORDER_INGEST.parse()?;
     let mut configuration = TrafficConfiguration::new();
-    configuration.client_topics = 2;
+    configuration.client_topics = CLIENT_TOPICS;
     let mut traffic = Traffic::new(configuration);
     let ingest = Proxy::new().accepts(order_ingest.clone());
 
@@ -70,8 +94,8 @@ fn a_new_topic_that_finds_those_of_its_client_full_pushes_out_the_topic_named_lo
         .client(Some(&order_ingest), HOST.parse()?)
         .context("the traffic saw the client")?;
     assert_eq!(
-        client.topics().map(TopicName::as_str).collect::<Vec<_>>(),
-        ["orders.eu", "payments"]
+        client.topics().collect::<Vec<_>>(),
+        [orders_eu.topic(), payments.topic()]
     );
     assert_eq!(client.calls_of(ApiKey::PRODUCE), 4);
     Ok(())
@@ -79,8 +103,8 @@ fn a_new_topic_that_finds_those_of_its_client_full_pushes_out_the_topic_named_lo
 
 #[test]
 fn a_client_that_left_starts_again_at_zero() -> anyhow::Result<()> {
-    let orders_eu: TopicPartition = "orders.eu/3".parse()?;
-    let order_ingest: ClientId = "order-ingest".parse()?;
+    let orders_eu: TopicPartition = ORDERS_EU.parse()?;
+    let order_ingest: ClientId = ORDER_INGEST.parse()?;
     let here: ClientHost = HOST.parse()?;
     let mut traffic = Traffic::new(TrafficConfiguration::new());
     let proxy = Proxy::new();

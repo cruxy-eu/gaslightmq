@@ -2997,7 +2997,7 @@ async fn a_client_is_listed_with_what_it_called_until_the_engine_lets_go_of_its_
     assert_eq!(client.traffic.calls_of(ApiKey::PRODUCE), 1);
     assert!(client.traffic.calls_of(ApiKey::METADATA) >= 1, "{:?}", client.traffic);
     let topics: Vec<&str> = client.traffic.topics().map(TopicName::as_str).collect();
-    assert_eq!(topics, ["orders.eu"]);
+    assert_eq!(topics, [orders.name().as_str()]);
     // Every open session of the producer is a connection of the client.
     let of_the_producer: Vec<ConnectionNumber> = sessions
         .iter()
