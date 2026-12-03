@@ -52,6 +52,7 @@ members = [
     "crates/gaslightmq_wire_edit",
     "crates/gaslightmq_workspace",
     "crates/gaslightmq_workspace_fs",
+    "crates/gaslightmq_world",
     "crates/gaslightmq_definition/*",
     "crates/gaslightmq_kafka_client/*",
     "crates/gmq",

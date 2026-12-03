@@ -1,0 +1,87 @@
+//! The properties of a simulated cluster and of its topics: Kafka's own, with Kafka's defaults.
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use gaslightmq_incident::PartitionCount;
+
+/// The properties of the cluster, as a broker of Kafka has them.
+///
+/// Each field is a property of a broker of Kafka, with its name, its meaning, its unit and its default.
+/// The cluster has a property only for behaviour that it has.
+/// [`Default`] gives every property its default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterConfigs {
+    /// `auto.create.topics.enable`: whether a Metadata request that names a topic the World does not have creates it.
+    pub auto_create_topics_enable: bool,
+    /// `num.partitions`: how many partitions a topic gets when nobody says how many.
+    pub num_partitions: PartitionCount,
+    /// `default.replication.factor`: how many replicas a partition gets when nobody says how many.
+    pub default_replication_factor: NonZeroU32,
+    /// `message.max.bytes`: the largest batch of a topic that sets no `max.message.bytes`.
+    pub message_max_bytes: u32,
+    /// `min.insync.replicas`: the in-sync replicas that a Produce for all of them needs, in a topic that sets none.
+    pub min_insync_replicas: NonZeroU32,
+    /// `group.initial.rebalance.delay.ms`: how long an empty group waits for more members before its first rebalance.
+    pub group_initial_rebalance_delay: Duration,
+    /// `group.min.session.timeout.ms`: the shortest session timeout of a member of the classic protocol.
+    pub group_min_session_timeout: Duration,
+    /// `group.max.session.timeout.ms`: the longest session timeout of a member of the classic protocol.
+    pub group_max_session_timeout: Duration,
+    /// `group.consumer.session.timeout.ms`: how long a member of the consumer protocol stays after its last heartbeat.
+    pub group_consumer_session_timeout: Duration,
+    /// `group.consumer.heartbeat.interval.ms`: how often a member of the consumer protocol sends a heartbeat.
+    pub group_consumer_heartbeat_interval: Duration,
+}
+
+impl Default for ClusterConfigs {
+    fn default() -> Self {
+        Self {
+            auto_create_topics_enable: true,
+            num_partitions: PartitionCount::ONE,
+            default_replication_factor: NonZeroU32::MIN,
+            message_max_bytes: 1_048_588,
+            min_insync_replicas: NonZeroU32::MIN,
+            group_initial_rebalance_delay: Duration::from_secs(3),
+            group_min_session_timeout: Duration::from_secs(6),
+            group_max_session_timeout: Duration::from_mins(30),
+            group_consumer_session_timeout: Duration::from_secs(45),
+            group_consumer_heartbeat_interval: Duration::from_secs(5),
+        }
+    }
+}
+
+/// The properties of a topic that differ from those of the cluster.
+///
+/// [`Default`] sets none of them, so the topic takes those of the cluster.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TopicConfigs {
+    /// `max.message.bytes`: the largest batch. `None` takes `message.max.bytes` of the cluster.
+    pub max_message_bytes: Option<u32>,
+    /// `min.insync.replicas`. `None` takes the one of the cluster.
+    pub min_insync_replicas: Option<NonZeroU32>,
+    /// `message.timestamp.type`: whose timestamps a record keeps.
+    pub message_timestamp_type: TimestampType,
+}
+
+impl TopicConfigs {
+    /// The largest batch that the topic takes, from its own property or from that of the cluster.
+    pub fn max_message_bytes(&self, cluster: &ClusterConfigs) -> u32 {
+        self.max_message_bytes.unwrap_or(cluster.message_max_bytes)
+    }
+
+    /// The in-sync replicas that a Produce for all of them needs, from the topic or from the cluster.
+    pub fn min_insync_replicas(&self, cluster: &ClusterConfigs) -> NonZeroU32 {
+        self.min_insync_replicas.unwrap_or(cluster.min_insync_replicas)
+    }
+}
+
+/// `message.timestamp.type`: whose timestamps the records of a topic keep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TimestampType {
+    /// `CreateTime`: the timestamps that the producer wrote.
+    #[default]
+    CreateTime,
+    /// `LogAppendTime`: the time at which the broker appended the batch.
+    LogAppendTime,
+}
