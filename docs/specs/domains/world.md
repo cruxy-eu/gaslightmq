@@ -299,7 +299,7 @@ The World derives its own IDs with the same function, so a client that keeps one
 | ID | Sixteen bytes from, as for `{{uuid}}` | Written as |
 |---|---|---|
 | The topic ID | `derive(seed, hash("topic-id"), hash(name), n)`: `n` counts the topics of that name that the World had before this one. | A UUID. |
-| The cluster ID | `derive(seed, hash("cluster-id"), hash(name))`, with the name of the world. | Base64 for URLs, without padding, as Kafka writes it. |
+| The cluster ID | `derive(seed, hash("cluster-id"), hash(name))`, with the name of the world, and the empty text for a World without one. | Base64 for URLs, without padding, as Kafka writes it. |
 
 #### Golden vectors
 
@@ -340,7 +340,9 @@ The record at offset 41 of partition 2 of that topic has the `record` number `b9
 | ID, with the seed `7` | Result |
 |---|---|
 | The ID of the first topic `orders` | `208470bc-41d6-4a79-8ea1-340327529937` |
-| The ID of the cluster of the world `shop` | `o-uDuOhlRU-R3-IFFekkwQ` |
+| The ID of the cluster of the world `orders-world` | `BdoTmaWXRK-i_lgFwYKMMg` |
+
+The [empty World](#the-empty-world) has the seed `0` and no name, and the ID of its cluster is `vXQGyqEpR0eMWuddtPYgIw`.
 
 The world of [example 06](../../../examples/06-avro-and-schema-registry/README.md) has the same seed and start,
 and the topic `orders` with three partitions, `existing: 1000000`, the Avro schema of an order and no template.
@@ -615,6 +617,31 @@ A World starts as its definition says, and the rest follows from it.
 - **A group of the definition is empty**, and has its coordinator.
 - **No producer has an ID yet.**
   The first producer that asks gets the ID 0, the next one 1, and each starts at the epoch 0.
+
+### The empty World
+
+A broker needs no world definition.
+A broker that names none starts from the empty World: the World of a definition in which every key has its default.
+
+| | The empty World |
+|---|---|
+| Broker nodes | One, with the ID 1. |
+| Topics and groups | None. Clients create them: with `CreateTopics`, or with a Metadata request while `auto.create.topics.enable` is on, as on a broker of Kafka. |
+| Properties | Those of a cluster of Kafka with its defaults: a new topic has one partition and one replica. |
+| Seed and start | The defaults of a world definition, so two runs are the same. |
+| Name | None. The ID of its cluster follows from the seed and the empty text. |
+
+- **It needs no file, and no workspace.**
+  An environment says `broker: {}`, as [environments](../architecture/storage.md#environments) says, and nothing else about its cluster.
+- **It is a World like every other.**
+  Clients produce and consume, incidents change it, its clock runs and steps, and a recording keeps its calls.
+- **[*Save world*](#saving-a-world) gives it a name.**
+  Someone starts empty, lets an application create its topics, and saves.
+  The saved definition has the topics that are there, and the next broker starts from it.
+- **It has one node.**
+  A cluster of three is a world of two lines: its `name`, and `brokers: 3`.
+- **A client that names a topic that is not there creates it**, as against Kafka with its defaults.
+  A world definition that sets `auto.create.topics.enable` to `false` is the way to a cluster that refuses.
 
 ### Seeded from a recording
 
