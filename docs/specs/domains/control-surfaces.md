@@ -12,10 +12,10 @@ and shows what those districts publish.
 | **Record** | Live traffic per session, with the index alongside. Click to filter, save as selector, or inject. |
 | **Selector from call** | Tick the fields of one recorded call to build a selector, and see what it matches. |
 | **Rules** | Every rule grouped by scope, with an inspector for selector, action, trigger and lifetime. |
-| **Clients** | One column per scope. Drag a rule to another column to change its scope. |
+| **Clients** | One column per scope. Drag a rule to another column to change its scope. A last column holds the [brokers](#brokers) of the environment. |
 | **Pads** | A grid for playing rules live, by mouse or keyboard. |
 | **Scenarios** | The scenarios in the workspace, their mode and steps, and the active one. |
-| **World** | Only for an environment with a broker: topics, partitions, groups, broker nodes and where each topic's records come from. |
+| **World** | Only for an environment with a broker: topics, partitions, groups, broker nodes and where each topic's records come from, with the [clock](#world) of the broker. |
 | **Quick inject (⌘K)** | Type a sentence such as `delay produce orders.* 750ms 40% order-ingest` and get a live rule. |
 
 The environment switcher lists the [environments](../architecture/storage.md#environments) that run in the process:
@@ -38,6 +38,78 @@ The [mockups](../../../mockups/proxy-ui-v2.html) show most of these views.
 A definition in a file can hold comments that someone wrote by hand.
 Before the UI saves an edit that loses such a comment, it says so and asks.
 See [writing back](../architecture/storage.md#writing-back).
+
+## Clients
+
+The Clients view is a board.
+It answers [*who does this apply to?*](targeting.md#scope) for every rule of the environment shown.
+
+- **A column is a scope.**
+  The first column is *All clients*, and every client that the environment has seen has a column of its own, under its `client.id`.
+  A rule whose scope is one of those stands in that column, as a card.
+  A rule with any other scope, such as one connection or one host, is not on the board: the Rules view has it.
+- **The head of a column says who the client is.**
+  It shows the client software, the connections of the client with the broker that each goes to, the APIs that it called, most called first, and the topics that it named.
+  The control plane [lists the clients](../architecture/control-plane.md#clients), and the view asks again when a session comes or goes.
+- **Dragging a card changes the scope of its rule.**
+  A drop on another column updates the rule: its `scope` becomes the client of that column, or nothing for *All clients*.
+  It is an update like any other, of the definition of a rule of the workspace or of a live rule, so it has a revision, the journal records it, and ⌘Z takes it back.
+  An armed rule stays armed, and applies to the other clients from the next call on.
+  A scope gives no [priority](scenarios.md#modes), and the board says so.
+- **A card arms and disarms its rule**, and a click opens the rule in the Rules view.
+- **A client that left keeps its column while a rule has its scope.**
+  The column then shows no connection.
+
+### Brokers
+
+The last column of the board holds the brokers of the environment: the nodes of its World, or the brokers of the real cluster.
+The World view shows the same brokers.
+
+- **A broker shows its ID, the address of its listener, and its state**: live, unresponsive or down.
+  In front of a real cluster it also shows the address of the real broker.
+  It shows how many client connections go to it.
+- **In front of a broker, the state is a switch, and a switch is an incident.**
+  *Down* applies "broker goes down", *Unresponsive* "broker goes unresponsive", and *Live* "broker comes back",
+  each [by hand](../architecture/control-plane.md#an-incident-by-hand).
+  A checkbox next to the brokers says whether going down moves leaders and coordinators: the `failover` of the incident.
+- **In front of a real cluster, there is no switch.**
+  Incidents need a broker, so the column shows the brokers of the real cluster as they are, and offers nothing that would change them.
+- **The rules that fire an incident stand in this column**, because an incident is about the cluster and about no client.
+  The column has none in front of a real cluster.
+- **Nothing undoes a switch.**
+  What an incident did has happened, and the opposite switch is the way back.
+
+## World
+
+The World view shows the truth of a fake cluster, and it is there only for an environment with a broker.
+It reads the [state of the World](../architecture/control-plane.md#the-world), and asks again whenever the control plane says that the World changed, and with every `stats` for the offsets.
+
+- **The header holds the clock.**
+  It shows the time of the clock, and a control for its speed: pause, real time, ten times and sixty times.
+  A button steps the clock by thirty seconds.
+  A clock that does not run at real time says so in every view, next to the name of the environment,
+  because the clients of the environment still [live in real time](../architecture/backends.md#simulated).
+- **The middle lists the topics with their partitions.**
+  A partition shows its leader, its leader epoch, its in-sync replicas, its log start and its end.
+  A partition without a leader shows that in the colour of a failure.
+  A topic says where its records come from, and a topic with arriving records shows its rate.
+- **A partition and a topic each have a menu of incidents.**
+  A partition offers "leader moves", "records expired" and "log truncated", and a topic offers "partition added" and "topic deleted".
+  An incident that needs an offset or a count asks for it before it applies.
+- **A click on a partition previews its records.**
+  The view asks the control plane for [the records at an offset](../architecture/control-plane.md#drafts), and shows them decoded.
+  Someone can jump to any offset between the log start and the end.
+- **The left lists the brokers**, as the [Clients view](#brokers) does, each with the number of partitions that it leads.
+- **The right lists the consumer groups.**
+  A group shows its protocol, its generation or its group epoch, its members and its coordinator, and offers "rebalance", "coordinator moves" and "committed offset reset".
+  Below them, the incidents of the environment stand newest first: the entries of the [journal](observation.md#journal) that record one.
+- **Two buttons write a world definition.**
+  *Save world* asks for a name and saves the World as it is structured now.
+  *Seed from recording* asks for a recording, a name and whether to take the records.
+  Both say what they [do not keep](world.md#seeding).
+  A workspace that is read-only shows neither.
+- **Nothing here is undone with ⌘Z.**
+  Incidents and the clock are what happened.
 
 ## Quick inject
 
@@ -214,6 +286,7 @@ Undo reverses what someone set, and never what happened.
 | Arming and disarming a rule. | What the traffic counted and spent: counters and budgets. |
 | A pad press and an encoder turn. | Keeping a live rule, and reloading or saving the workspace. |
 | Activating and deactivating a scenario. | Starting or stopping an environment, a recording or a capture, and closing a session. |
+| | An incident by hand, a change of the clock of a broker, and a world that someone saved or seeded. |
 
 A client that got an error, or that waited, has already reacted.
 Undoing an arm disarms the rule, and takes back nothing that the rule did.

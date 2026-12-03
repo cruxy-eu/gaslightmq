@@ -1211,9 +1211,13 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   The test holds it once the process is ready. A stop asks the process to stop, kills it after a stop timeout,
   and waits until the container is gone. A test that lets go of the value without a stop removes the container,
   and waits for that.
-- **It runs `gmq proxy` in front of the cluster.**
+- **It runs `gmq start --upstream` in front of the cluster.**
   The test names the bootstrap server of its cluster, and may name the environment.
   The proxy tells the lies of the build of the image.
+- **Or it runs `gmq start --simulated`.**
+  A test that wants a fake cluster asks for a broker in place of a cluster, and hands over a world when it wants one.
+  The crate writes a world that the test wrote inline into the copy of the workspace, as the file of its name, before the process starts.
+  The container publishes a listener for each broker node that the test asks for, and the built-in registry when the test asks for one.
 - **The test sets the networks up.**
   The container runs on the network of containers that the test names, through the network of the container
   runtime, and the crate creates none and picks none. The test hands over the bootstrap server of its cluster as the
@@ -1305,6 +1309,106 @@ let leader_moves = gaslight.rules().arm(rule! { selector: { api: Fetch }, action
   The control client itself answers an operation with what the control plane answered, its answer or its error, or
   with a `SendError` when no answer of its own came.
 - **The control client stays at hand,** for whatever the words of a test do not say.
+
+A test that wants a fake cluster starts one from a world, with the same value and the same words:
+
+```rust
+let gaslight = GaslightMq::broker()
+    .with_world(world! {
+        brokers: 3,
+        topics: [{
+            name: orders,
+            partitions: 3,
+            replication: 3,
+            records: { template: { id: "order-{{seq}}", amount: "{{number 5 500}}" }, existing: 1000 },
+        }],
+    })
+    .start()
+    .await?;
+
+gaslight.clock().pause().await?;
+let down = gaslight.world().apply(incident! { incident: broker-goes-down, broker: 2, failover: true }).await?;
+gaslight.clock().step(SESSION_TIMEOUT).await?;
+let world = gaslight.world().state().await?;
+```
+
+- **A fake cluster is a broker, and a proxy in front of it.**
+  `GaslightMq::broker()` alone starts from the [empty World](../domains/world.md): a test then creates its topics as against a real cluster.
+  `with_world` hands it a world as `world!` writes it, the text of a world file, or the name of a world of the workspace that the test hands over.
+  The instance is a [proxy with a broker behind it](README.md#instances-and-processes), so every other word is there: its rules, its scenario, its recordings and the calls it follows.
+  A test that arms nothing has a truthful fake Kafka.
+- **`world!` writes a world as its file does.**
+  A [template or a schema stands in it](../domains/world.md#templates), so a test names no file.
+  A world without a name is `world`.
+  The reader of the world files reads it when the instance starts, and a start whose world does not read fails with the path of the key.
+  `control_client` holds the text and knows no World: the crate that starts the instance reads it.
+- **The world is declared before the start, as everything that the instance starts with.**
+  The control plane [carries no world definition](control-plane.md#saving-and-seeding-a-world), so a test creates none later.
+- **The clock is the test's.**
+  `clock()` pauses the clock, sets its speed and steps it, and tells its time.
+  A test of a timeout steps over it, and waits for no real second.
+  A test that steps the clock uses clients whose waits it controls, because [real clients live in real time](backends.md#simulated).
+- **An incident is its YAML too.**
+  `incident!` writes an incident as the action of a rule writes it, and `world().apply` hands it to the broker [by hand](control-plane.md#an-incident-by-hand).
+  The answer is the incident with its consequences.
+  A proxy in front of a real cluster has no World, and no incident.
+- **`world()` reads the World**: its state as the control plane has it, and the records of a partition from an offset on.
+  A test asserts on what the cluster holds there, as it asserts on a real cluster through the handles of `test_kafka`.
+- **A broker has its own errors, named after what the test asked.**
+  The words of the clock, of an incident and of the World each fail with an error of their own, as every word of a test does.
+
+## The facade
+
+`gaslightmq` is the one crate that a library user names.
+A program that runs GaslightMQ as a part of itself builds on it: a tool of a platform team, or a harness that is no test.
+A test of an application uses [`test`](#instances-in-a-test), which has the words of a test.
+
+```rust
+let staging = gaslightmq::Proxy::in_front_of(cluster)
+    .listening_on(listeners)
+    .with_workspace("gaslight")
+    .start()
+    .await?;
+
+let fake = gaslightmq::Broker::of(world)
+    .with_control_plane(address)
+    .start()
+    .await?;
+
+let host = gaslightmq::Host::in_workspace("gaslight")
+    .with_control_plane(address)
+    .start()
+    .await?;
+host.start_environment(&"orders-sim".parse()?).await?;
+```
+
+| Type | Is |
+|---|---|
+| `Proxy` | One environment: a proxy in front of a real cluster. |
+| `Broker` | One environment: a proxy with a broker behind it, started from a world or empty. |
+| `Host` | A process with several environments: it starts and stops the environments that its workspace names, over the [host](#the-host). |
+
+- **The facade puts a process together, as `gmq` does.**
+  It writes the context of the workspace, files or memory, picks the storage of the recordings, and makes the [ID of the run](identity.md#run).
+  A `Proxy` and a `Broker` are a host with one environment.
+- **It is thin.**
+  It holds no behaviour that `host` does not have.
+  Whatever a `Proxy`, a `Broker` or a `Host` does, it does through the host of `host`, and each of the three hands that host out for everything else.
+- **It listens where it is told.**
+  Its defaults are those of the [flags of `gmq`](storage.md#the-flags-of-gmq), and not the free ports of a test.
+- **It has a control plane when it is asked for one.**
+  Without `with_control_plane`, the process serves no control plane and no UI, and the program drives the host with calls.
+  With it, the facade starts the control server in front of the host, and hands out a client.
+- **It tells the lies of its build.**
+  The facade has one feature for each crate of a lie kind and one for each backend, as `gmq` has.
+  `test` tells every lie instead, because a test should not have to pick features.
+- **It re-exports what its user names.**
+  The definition types through `control_api`, one module per domain, the control client, the configuration of each part, and the error of every call that it offers.
+  A user of the facade depends on no other crate of the workspace.
+- **Each start has its error, named after it.**
+  `ProxyStartError`, `BrokerStartError` and `HostStartError` say what did not start, in the words of the facade.
+- **The names follow the words of a test.**
+  `in_front_of` and `start` mean what they mean in `test`, so someone who wrote a test reads a program.
 
 ## A real cluster in a test
 
