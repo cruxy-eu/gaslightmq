@@ -546,7 +546,7 @@ A world definition describes the starting state.
 Its seed and its start time make the [virtual records](#virtual-records) the same in every run.
 
 ```yaml
-name: orders-sim
+name: orders-world
 title: The order cluster, with a hundred million orders
 seed: 7
 start: 2026-01-01T00:00:00Z
