@@ -638,6 +638,15 @@ impl RecordingQuery {
         }
     }
 
+    /// Asks with a filter of `conditions`, from the first page, unless it asks with them already: the conditions of
+    /// a selector that someone builds from a call of the recording.
+    pub fn filter_with(&mut self, conditions: Conditions) {
+        let filter = TrafficFilter::from(conditions);
+        if self.asking != Asking::Filter(filter.clone()) {
+            self.ask(Asking::Filter(filter));
+        }
+    }
+
     /// Adds `value` to the conditions, or takes it away when they name it, from the first page.
     ///
     /// A query with a selector of the workspace becomes an edit of `saved`, the definition of that selector.

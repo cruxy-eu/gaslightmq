@@ -1,5 +1,6 @@
 //! The views of the UI, and the shell around them.
 
+mod call_selector;
 mod capture;
 mod journal;
 mod pads;
@@ -11,6 +12,7 @@ mod scenarios;
 mod selector_sheet;
 mod shell;
 
+pub use call_selector::SelectorFromCallPanel;
 pub use capture::CaptureSheet;
 pub use journal::Journal;
 pub use pads::Pads;

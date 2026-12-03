@@ -70,6 +70,7 @@
 //! tab left. When someone else changed the same thing since, the control plane refuses the undo, the tab drops the
 //! step, and says so.
 
+pub mod call_selector;
 pub mod clients;
 mod configuration;
 mod filter;

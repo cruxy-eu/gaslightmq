@@ -4,6 +4,7 @@ use gaslightmq_control_api::call::{Call, CallId};
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::field::{Field, FieldValue};
 use gaslightmq_control_api::prelude::*;
+use gaslightmq_control_api::selector::Conditions;
 use gaslightmq_control_api::surface::PresenceId;
 
 use crate::configuration::UiConfiguration;
@@ -69,6 +70,8 @@ pub struct Live {
     process: Option<Process>,
     shown: Option<EnvironmentName>,
     filter: TrafficFilter,
+    /// The filter that a draft took the place of, while the traffic follows the draft.
+    before_draft: Option<TrafficFilter>,
     following: Following,
     traffic: Traffic,
     inspected: Option<Call>,
@@ -88,6 +91,7 @@ impl Live {
             process: None,
             shown: None,
             filter: TrafficFilter::default(),
+            before_draft: None,
             following: Following::default(),
             traffic: Traffic::new(configuration.calls_kept),
             inspected: None,
@@ -303,6 +307,35 @@ impl Live {
     pub fn toggle(&mut self, value: FieldValue) {
         self.filter.toggle(value);
         self.traffic.clear();
+    }
+
+    /// The traffic follows `conditions`, the draft of a selector that someone builds from a call, so the control plane
+    /// sends the calls it matches, from here on. The filter it takes the place of comes back when the traffic stops
+    /// following the draft.
+    pub fn follow_draft(&mut self, conditions: Conditions) {
+        let draft = TrafficFilter::from(conditions);
+        if self.before_draft.is_none() {
+            self.before_draft = Some(self.filter.clone());
+        }
+        if self.filter != draft {
+            self.filter = draft;
+            self.traffic.clear();
+        }
+    }
+
+    /// The traffic stops following a draft, and follows the filter that the draft took the place of again.
+    pub fn stop_following_draft(&mut self) {
+        if let Some(before) = self.before_draft.take()
+            && self.filter != before
+        {
+            self.filter = before;
+            self.traffic.clear();
+        }
+    }
+
+    /// Whether the traffic follows the draft of a selector, in the place of its filter.
+    pub fn follows_draft(&self) -> bool {
+        self.before_draft.is_some()
     }
 
     /// Takes the condition of `field` away from the filter.

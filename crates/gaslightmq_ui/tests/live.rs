@@ -693,3 +693,26 @@ fn the_index_of_the_traffic_counts_each_value_of_the_calls_it_shows_the_most_fir
         ]
     );
 }
+
+#[test]
+fn the_traffic_follows_the_draft_of_a_selector_and_its_filter_comes_back_when_it_stops() {
+    let mut live = Live::new(&UiConfiguration::default());
+    let ingest = FieldValue::from(ClientId::new("order-ingest").unwrap());
+    live.toggle(ingest.clone());
+    let filtered = live.filter().clone();
+
+    // Someone builds a selector from a call: the stream follows what it ticks, so the engine says what matches.
+    let produce = Conditions::new().with(Condition::is(ApiKey::PRODUCE));
+    live.follow_draft(produce.clone());
+    assert!(live.follows_draft());
+    assert_eq!(live.filter().conditions(), &produce);
+
+    // A tick more changes the draft, and the filter before it stays.
+    let produce_of_ingest = produce.with(Condition::Is(ingest));
+    live.follow_draft(produce_of_ingest.clone());
+    assert_eq!(live.filter().conditions(), &produce_of_ingest);
+
+    live.stop_following_draft();
+    assert!(!live.follows_draft());
+    assert_eq!(live.filter(), &filtered);
+}

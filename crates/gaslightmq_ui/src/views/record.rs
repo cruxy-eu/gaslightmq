@@ -7,24 +7,26 @@ use gaslightmq_control_api::call::{Answer, Call, Delivered, ExplanationStatus, R
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::field::{ConnectionNumber, Endpoint, Field, FieldGroup, FieldSource, FieldValue, Part};
 use gaslightmq_control_api::journal::RecordingId;
-use gaslightmq_control_api::kernel::{ApiKey, TopicName};
+use gaslightmq_control_api::kernel::{ApiKey, ClientId, TopicName};
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::Condition;
 
 use crate::app::{Route, Ui};
+use crate::call_selector::SelectorFromCall;
 use crate::components::{
     ApiPill, ClientDot, ConditionChip, FacetBar, FacetLabel, Icon, InspectorPanel, LieBadge, Shape, StateIcon, Tone,
 };
 use crate::live::{Link, Live};
 use crate::process::{rule_label, rule_status};
 use crate::recordings::RecordingQuery;
+use crate::style::TAG;
 use crate::style::{
     BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CRUMB, EMPTY, FACET_TITLE, FILTER_VALUE, FILTER_VALUE_ON, HEADER,
     ICON_BUTTON, KEY, LINK, NOTE, PANE_HEADER, PANE_HEADER_INSET, TIME_CELL, TIME_HEADING,
 };
 use crate::text::{length, since_start, value, values};
 use crate::traffic::Traffic;
-use crate::views::SaveSelectorSheet;
+use crate::views::{SaveSelectorSheet, SelectorFromCallPanel};
 
 /// A row of the traffic.
 const ROW: &str =
@@ -57,6 +59,9 @@ pub fn Record() -> Element {
     let waiting_calls = traffic.waiting();
     let selected = live.inspected().map(Call::id);
     let rows: Vec<Call> = traffic.calls().cloned().collect();
+    // While someone builds a selector from a call, the rows say which calls it matches.
+    let building = ui.selector_from_traffic.read().clone();
+    let picked = building.as_ref().map(|building| building.call().id());
     let pause = {
         let ui = ui.clone();
         move |_| {
@@ -113,10 +118,16 @@ pub fn Record() -> Element {
                     }
                 }
                 for call in rows {
-                    CallRow { key: "{call.id()}", selected: selected == Some(call.id()), call }
+                    CallRow {
+                        key: "{call.id()}",
+                        selected: selected == Some(call.id()) || picked == Some(call.id()),
+                        call,
+                    }
                 }
             }
-            if live.inspected().is_some() {
+            if building.is_some() {
+                InspectorPanel { width: "w-105", TrafficSelectorPanel {} }
+            } else if live.inspected().is_some() {
                 InspectorPanel { width: "w-105", Inspector {} }
             } else {
                 InspectorPanel { width: "w-73",
@@ -234,8 +245,15 @@ fn FilterBar(shown: usize) -> Element {
     let filtered = live.filter().conditions().clone();
     let conditions: Vec<Condition> = filtered.iter().cloned().collect();
     let conditions_empty = conditions.is_empty();
+    let drafting = live.follows_draft();
     rsx! {
         div { class: "flex min-h-10.5 shrink-0 flex-wrap items-center gap-1.5 border-b border-edge py-2 pr-3 pl-4",
+            if drafting {
+                span { class: "{TAG} text-accent-text", title: "Close the panel of the selector to follow your filter again",
+                    Icon { shape: Shape::Hash, size: 11 }
+                    "follows the draft of a selector"
+                }
+            }
             if conditions.is_empty() {
                 span { class: "text-small text-subtle", "Every call. Click a client, a connection, an API or a topic to follow only calls like it." }
             }
@@ -295,7 +313,7 @@ fn Value(value: FieldValue, children: Element) -> Element {
     }
 }
 
-/// One call of the traffic.
+/// One call of the traffic. While someone builds a selector from a call, a click builds from this call instead.
 #[component]
 fn CallRow(call: Call, selected: bool) -> Element {
     let ui = use_context::<Ui>();
@@ -316,10 +334,19 @@ fn CallRow(call: Call, selected: bool) -> Element {
     // The whole of what a narrow column cuts short, for the pointer to read.
     let details = details(&topics, group.as_ref(), transaction.as_ref());
     let connection = FieldValue::from(call.connection());
-    let inspect = move |_| {
-        let mut live = ui.live;
-        let already = live.peek().inspected().map(Call::id) == Some(id);
-        live.write().inspect(if already { None } else { Some(id) });
+    let ticked_first = ui.configuration().selector_ticked_first.clone();
+    let separators = ui.configuration().pattern_separators.clone();
+    let inspect = {
+        let call = call.clone();
+        move |_| {
+            if ui.selector_from_traffic.peek().is_some() {
+                build_from(&ui, SelectorFromCall::new(call.clone(), &ticked_first, &separators));
+                return;
+            }
+            let mut live = ui.live;
+            let already = live.peek().inspected().map(Call::id) == Some(id);
+            live.write().inspect(if already { None } else { Some(id) });
+        }
     };
     rsx! {
         div { class: if selected { ROW_SELECTED } else { ROW }, onclick: inspect,
@@ -753,15 +780,126 @@ fn Inspector() -> Element {
         let mut live = ui.live;
         live.write().inspect(None);
     };
+    let ticked_first = ui.configuration().selector_ticked_first.clone();
+    let separators = ui.configuration().pattern_separators.clone();
+    let build = {
+        let call = call.clone();
+        let ui = ui.clone();
+        move |()| build_from(&ui, SelectorFromCall::new(call.clone(), &ticked_first, &separators))
+    };
     rsx! {
-        CallInspector { call, running, onclose: close }
+        CallInspector { call, running, onclose: close, onbuild: build }
+    }
+}
+
+/// Builds a selector from a call of the traffic: the traffic follows the draft from here on, so the control plane
+/// sends the calls it matches.
+fn build_from(ui: &Ui, building: SelectorFromCall) {
+    let mut live = ui.live;
+    live.write().follow_draft(building.conditions());
+    let mut held = ui.selector_from_traffic;
+    held.set(Some(building));
+    ui.changed();
+}
+
+/// The selector that someone builds from a call of the traffic. The traffic follows its draft, so the calls that it
+/// shows are the calls that the selector matches, from the last tick on.
+#[component]
+fn TrafficSelectorPanel() -> Element {
+    let ui = use_context::<Ui>();
+    let mut building = ui.selector_from_traffic;
+    let live = ui.live.read();
+    let followed = live.traffic().received();
+    // The clients of the calls that the draft followed, from the index of the traffic.
+    let clients: Vec<(ClientId, u64)> = live
+        .traffic()
+        .index(None)
+        .into_iter()
+        .filter(|facet| facet.field == Field::ClientId)
+        .flat_map(|facet| facet.values)
+        .filter_map(|value| match value.value {
+            FieldValue::ClientId(client) => Some((client, value.calls)),
+            _ => None,
+        })
+        .collect();
+    drop(live);
+    let follow = ui.clone();
+    let stop = ui.clone();
+    rsx! {
+        SelectorFromCallPanel {
+            building,
+            onchange: move |conditions| {
+                let mut live = follow.live;
+                live.write().follow_draft(conditions);
+                follow.changed();
+            },
+            onclose: move |()| {
+                building.set(None);
+                let mut live = stop.live;
+                live.write().stop_following_draft();
+                stop.changed();
+            },
+            p { class: "mb-2.5 {NOTE}",
+                "Live traffic follows this draft: the control plane sends only the calls it matches. Close the panel to follow your filter again."
+            }
+            MatchCard { caption: "Matched since the last tick", matched: followed, of: None, clients }
+        }
+    }
+}
+
+/// How many calls a selector matches, of how many when that is known, and from which clients, as a bar each.
+#[component]
+pub fn MatchCard(caption: &'static str, matched: u64, of: Option<u64>, clients: Vec<(ClientId, u64)>) -> Element {
+    let most = clients.first().map_or(1, |(_, count)| (*count).max(1));
+    rsx! {
+        div { class: "text-small text-muted", "{caption}" }
+        div { class: "mt-1 flex items-baseline gap-1.5",
+            span { class: "text-title font-semibold tracking-tight text-strong", "{matched}" }
+            if let Some(of) = of {
+                span { class: "text-small text-subtle", "of {of}" }
+            }
+        }
+        if !clients.is_empty() {
+            div { class: "mt-2.5 flex flex-col gap-1",
+                for (client, count) in clients {
+                    ClientShare { key: "{client}", client: client.to_string(), count, most }
+                }
+            }
+        }
+    }
+}
+
+/// One client of the matched calls, with its calls as a bar in its colour.
+#[component]
+fn ClientShare(client: String, count: u64, most: u64) -> Element {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a bar is as wide as a share, and needs no exact count"
+    )]
+    let width = (count as f64 / most as f64 * 100.0).max(2.0);
+    rsx! {
+        div { class: "flex h-5.5 items-center gap-2.5 text-small text-body",
+            span { class: "flex w-32 min-w-0 shrink-0 items-center gap-1.75",
+                ClientDot { client: client.clone() }
+                span { class: "truncate", "{client}" }
+            }
+            span { class: "h-1.25 flex-1 overflow-hidden rounded-full bg-track",
+                span { class: "block h-full rounded-full bg-accent", style: "width:{width}%" }
+            }
+            span { class: "w-10 shrink-0 text-right font-mono text-tiny text-subtle", "{count}" }
+        }
     }
 }
 
 /// Why a call came out the way it did, and every field it has. `running` is the environment of the call while it
 /// runs, whose rules name the rules of the explanation.
 #[component]
-pub fn CallInspector(call: Call, running: Option<RunningEnvironment>, onclose: EventHandler) -> Element {
+pub fn CallInspector(
+    call: Call,
+    running: Option<RunningEnvironment>,
+    onclose: EventHandler,
+    onbuild: Option<EventHandler>,
+) -> Element {
     let verdict = call.verdict();
     let lied = !verdict.is_pass();
     let verdict_text = if lied {
@@ -807,6 +945,12 @@ pub fn CallInspector(call: Call, running: Option<RunningEnvironment>, onclose: E
                 button { class: ICON_BUTTON, title: "Close", onclick: move |_| onclose.call(()), Icon { shape: Shape::Close } }
             }
             div { class: "mt-2 font-mono text-tiny text-subtle", "{time} · {call.connection()} · waited {waited}" }
+            if let Some(onbuild) = onbuild {
+                button { class: "{BUTTON} mt-3", title: "Tick the fields of this call to build a selector, and see what it matches", onclick: move |_| onbuild.call(()),
+                    Icon { shape: Shape::Hash, size: 12 }
+                    "Selector from this call"
+                }
+            }
         }
         div { class: "mx-4 mt-3.5 mb-1 flex flex-col gap-2.5 rounded-lg border border-edge-strong bg-raised px-3.5 py-3",
             h5 { class: "flex items-center gap-2 text-compact font-medium text-strong",
@@ -920,7 +1064,7 @@ fn truth(call: &Call) -> String {
 }
 
 /// The title of a group of fields.
-fn group_title(group: FieldGroup) -> &'static str {
+pub fn group_title(group: FieldGroup) -> &'static str {
     match group {
         FieldGroup::Connection => "Connection",
         FieldGroup::Request => "Request",

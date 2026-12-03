@@ -3,6 +3,7 @@
 use std::num::NonZeroUsize;
 
 use gaslightmq_control_api::clock::TimeSpan;
+use gaslightmq_control_api::field::Field;
 
 /// What the UI is configured with.
 ///
@@ -68,6 +69,16 @@ pub struct UiConfiguration {
     /// How many values of a facet of the index of a recording the Recordings view shows before someone asks for the
     /// rest, those with the most calls first.
     pub index_values_shown: NonZeroUsize,
+    /// Ours. Default: `api`, `client.id` and `topic`.
+    ///
+    /// The fields of a call whose first value starts ticked when someone builds a selector from the call, as most
+    /// selectors begin with them.
+    pub selector_ticked_first: Vec<Field>,
+    /// Ours. Default: `.`, `-` and `_`, as the index of a recording cuts values with its `pattern_separators`.
+    ///
+    /// What separates the part of a value that stays from the part that varies, when someone generalises a value
+    /// of a call into a pattern: `orders.eu` into `orders.*`.
+    pub pattern_separators: Vec<char>,
 }
 
 impl Default for UiConfiguration {
@@ -83,6 +94,8 @@ impl Default for UiConfiguration {
             journal_kept: NonZeroUsize::new(1000).expect("1000 is no zero"),
             journal_subjects_shown: NonZeroUsize::new(10).expect("10 is no zero"),
             index_values_shown: NonZeroUsize::new(6).expect("6 is no zero"),
+            selector_ticked_first: vec![Field::Api, Field::ClientId, Field::Topic],
+            pattern_separators: vec!['.', '-', '_'],
         }
     }
 }
