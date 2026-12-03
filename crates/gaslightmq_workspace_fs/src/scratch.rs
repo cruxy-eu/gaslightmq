@@ -57,12 +57,23 @@ impl ScratchFiles {
         Path::new(Self::DIRECTORY).join(format!("{}.yaml", environment.as_str()))
     }
 
+    /// The scratch file of an environment that did not read, set aside below the directory of the workspace:
+    /// `.gaslight/scratch/orders-sim.unreadable.yaml`. No environment name holds a `.`, so it is no scratch file.
+    pub fn unreadable_file_of(environment: &EnvironmentName) -> PathBuf {
+        Path::new(Self::DIRECTORY).join(format!("{}.unreadable.yaml", environment.as_str()))
+    }
+
     /// The live rules of the scratch file of an environment, in its order, or none when there is no file.
+    ///
+    /// A file whose text does not read, such as one that someone edited by hand, is set aside as the
+    /// [unreadable file](Self::unreadable_file_of) of the environment, in the place of an older one, so that the next
+    /// write does not lose the live rules it holds.
     ///
     /// # Errors
     ///
-    /// [`FileError`] for the scratch file when it is there and does not read: the system could not read it, it is no
-    /// UTF-8 text, or a rule does not read, with the path of its key.
+    /// [`FileError`] for the scratch file when it is there and does not read: the system could not read it, or it is
+    /// no UTF-8 text, or a rule does not read, with the path of its key. The reason then says where the file went,
+    /// or that the system did not set it aside.
     pub async fn read(&self, environment: &EnvironmentName) -> Result<Vec<Rule>, FileError> {
         let directory = self.directory.clone();
         let file = Self::file_of(environment);
@@ -81,9 +92,38 @@ impl ScratchFiles {
         let Some(bytes) = bytes else {
             return Ok(Vec::new());
         };
-        let text = String::from_utf8(bytes).map_err(|_| failed("the file is no UTF-8 text".to_owned()))?;
-        let read = text::read::<Rule>(&text).map_err(|errors| failed(errors.join("; ")))?;
-        Ok(read.definitions)
+        let read = match String::from_utf8(bytes) {
+            Ok(text) => text::read::<Rule>(&text).map_err(|errors| errors.join("; ")),
+            Err(_) => Err("the file is no UTF-8 text".to_owned()),
+        };
+        match read {
+            Ok(read) => Ok(read.definitions),
+            Err(reason) => Err(failed(self.set_aside(environment, reason).await)),
+        }
+    }
+
+    /// Renames the scratch file of an environment that did not read to its unreadable file, over an older one, and
+    /// returns `reason` with where the file went, or why it stayed where it was.
+    async fn set_aside(&self, environment: &EnvironmentName, reason: String) -> String {
+        let directory = self.directory.clone();
+        let file = Self::file_of(environment);
+        let aside = Self::unreadable_file_of(environment);
+        let renamed = {
+            let aside = aside.clone();
+            tokio::task::spawn_blocking(move || {
+                std::fs::rename(directory.join(&file), directory.join(&aside)).map_err(|error| error.to_string())
+            })
+        };
+        match renamed.await {
+            Ok(Ok(())) => format!(
+                "{reason}; the file was set aside as {}, and the next change writes a new one",
+                aside.display()
+            ),
+            Ok(Err(refused)) => format!("{reason}; the file was not set aside: {refused}"),
+            Err(stopped) => {
+                format!("{reason}; the file was not set aside: the renaming stopped before it ended: {stopped}")
+            }
+        }
     }
 
     /// Replaces the scratch file of an environment by one that holds `rules`, in their order, in one step.
@@ -202,25 +242,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_scratch_file_that_does_not_read_is_named_with_the_key_that_failed() -> anyhow::Result<()> {
+    async fn a_scratch_file_that_does_not_read_is_set_aside_and_no_write_loses_it() -> anyhow::Result<()> {
         let workspace = tempfile::tempdir()?;
         let scratch = ScratchFiles::in_workspace(workspace.path());
         let file = ScratchFiles::file_of(&orders());
+        let aside = ScratchFiles::unreadable_file_of(&orders());
+        // Someone edited the file by hand, with a typo, and an earlier start set another file aside already.
+        let edited = "- name: slow\n  selector: fetches\n  action: { lie: silence }\n  trigger:\n    every: 0\n";
         std::fs::create_dir_all(workspace.path().join(ScratchFiles::DIRECTORY))?;
-        std::fs::write(
-            workspace.path().join(&file),
-            "- name: slow\n  selector: fetches\n  action: { lie: silence }\n  trigger:\n    every: 0\n",
-        )?;
+        std::fs::write(workspace.path().join(&file), edited)?;
+        std::fs::write(workspace.path().join(&aside), "- older\n")?;
 
         let error = scratch.read(&orders()).await.unwrap_err();
 
         assert_eq!(
-            error,
-            FileError {
-                file,
-                reason: "[0].trigger.every: a count is at least one".to_owned(),
-            }
+            error.to_string(),
+            ".gaslight/scratch/orders-sim.yaml: [0].trigger.every: a count is at least one; the file was set aside \
+             as .gaslight/scratch/orders-sim.unreadable.yaml, and the next change writes a new one"
         );
+        assert_eq!(error.file, file);
+        // The next change writes a new file, and the edit stays where it was set aside.
+        scratch.write(&orders(), &[hold_produce()]).await?;
+        assert_eq!(scratch.read(&orders()).await?, [hold_produce()]);
+        assert_eq!(std::fs::read_to_string(workspace.path().join(&aside))?, edited);
         Ok(())
     }
 }

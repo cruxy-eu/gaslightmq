@@ -767,6 +767,7 @@ The scratch file keeps the definitions of live rules, so a crash does not lose t
 - The engine writes `.gaslight/scratch/<environment>.yaml` whenever a live rule changes.
 - On start, the engine loads the rules in the scratch file as live rules, disarmed.
   It leaves out a rule whose name a rule of the workspace has by then, and one that no longer resolves against it, and says which.
+  A file that does not read, such as one that someone edited by hand, is set aside as `.gaslight/scratch/<environment>.unreadable.yaml`, in the place of an older one, and the engine says where it went and starts without its rules.
 - Keeping or deleting a live rule removes it from the scratch file. An environment without live rules has no file.
 - The file holds the live rules as a list, in the [written form](#writing-back) of a file in `rules/`.
 - Git ignores the file. There is none [without a workspace](#without-a-workspace) and in a [read-only workspace](#read-only-workspaces).
