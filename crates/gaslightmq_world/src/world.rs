@@ -92,7 +92,7 @@ impl World {
             if world.groups.contains_key(&group) {
                 return Err(WorldStartError::DuplicateGroup { group });
             }
-            world.group_named(&group);
+            world.group_or_insert(&group);
         }
         Ok(world)
     }
@@ -212,8 +212,7 @@ impl World {
         self.topics.get(topic)
     }
 
-    /// The topic with this name, to change the logs of its partitions.
-    pub fn topic_mut(&mut self, topic: &TopicName) -> Option<&mut Topic> {
+    pub(crate) fn topic_mut(&mut self, topic: &TopicName) -> Option<&mut Topic> {
         self.topics.get_mut(topic)
     }
 
@@ -226,7 +225,10 @@ impl World {
         self.topic(partition.topic())?.partition(partition.partition())
     }
 
-    /// The partition of a topic, to change its log.
+    /// The partition of a topic, to append to its log.
+    ///
+    /// A partition changes its replicas, its leader and its epochs only through incidents,
+    /// and its log only by appending at the end.
     pub fn partition_mut(&mut self, partition: &TopicPartition) -> Option<&mut Partition> {
         self.topics
             .get_mut(partition.topic())?
@@ -248,12 +250,12 @@ impl World {
         self.groups.get_mut(group)
     }
 
-    /// The group that a request names.
+    /// The group that a request names, which the World adds when nothing named it before.
     ///
     /// The first time that something names a group, the group gets its coordinator, by the rule with which Kafka
     /// picks one: Kafka's hash of the group ID picks one of the nodes, in the order of their IDs.
     /// The same group gets the same coordinator in every run, and keeps it until a "coordinator moves" incident.
-    pub fn group_named(&mut self, group: &GroupId) -> &mut Group {
+    pub fn group_or_insert(&mut self, group: &GroupId) -> &mut Group {
         let nodes: Vec<BrokerId> = self.nodes.iter().map(Node::id).collect();
         // A World has a node, so the hash always picks one.
         let coordinator = coordinator_by_hash(group, &nodes).unwrap_or(BrokerId::from(0));

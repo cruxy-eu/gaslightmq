@@ -62,8 +62,7 @@ impl Topic {
         self.partitions.get(usize::try_from(partition.value()).ok()?)
     }
 
-    /// The partition with this number, to change its log.
-    pub fn partition_mut(&mut self, partition: PartitionNumber) -> Option<&mut Partition> {
+    pub(crate) fn partition_mut(&mut self, partition: PartitionNumber) -> Option<&mut Partition> {
         self.partitions.get_mut(usize::try_from(partition.value()).ok()?)
     }
 

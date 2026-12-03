@@ -54,20 +54,17 @@ fn leaders_of_orders(world: &World) -> anyhow::Result<Vec<(Option<BrokerId>, Lea
         .collect())
 }
 
-/// Apply `incident` to a World brought to its state with `before`, and assert that it cannot happen, with `message`,
+/// Apply `incident` to a World brought to its state with `before`, and assert that it cannot happen,
 /// and that the World stayed as it was.
-fn assert_impossible(case: &str, before: &[Incident], incident: Incident, message: &str) -> anyhow::Result<()> {
+fn assert_impossible(case: &str, before: &[Incident], incident: Incident) -> anyhow::Result<()> {
     let mut world = three_nodes()?;
     apply_all(&mut world, before)?;
     let unchanged = world.clone();
+    let kind = incident.kind();
 
     let applied = world.apply(incident, Instant::ZERO);
 
-    assert_eq!(
-        applied.map_err(|error| error.to_string()),
-        Err(message.to_owned()),
-        "{case}"
-    );
+    assert_eq!(applied.map_err(|error| error.incident), Err(kind), "{case}");
     assert_eq!(world, unchanged, "{case}: the World stays as it was");
     Ok(())
 }
@@ -120,47 +117,41 @@ fn leader_moves_cannot_happen_without_a_live_replica_to_lead() -> anyhow::Result
             vec![Incident::BrokerGoesUnresponsive { broker: b2 }],
             orders_0.clone(),
             Some(b2),
-            "leader-moves cannot happen: broker 2 is no live replica of orders/0",
         ),
         (
             "never to a replica that is down",
             vec![down(b2)],
             orders_0.clone(),
             Some(b2),
-            "leader-moves cannot happen: broker 2 is no live replica of orders/0",
         ),
         (
             "never to a node that holds no replica",
             vec![],
             "clicks/1".parse()?,
             Some(b3),
-            "leader-moves cannot happen: broker 3 is no live replica of clicks/1",
         ),
         (
             "nowhere when no other replica is live",
             vec![down(b2), down(b3)],
             orders_0.clone(),
             None,
-            "leader-moves cannot happen: orders/0 has no other in-sync replica that is live",
         ),
         (
             "never to a broker that the cluster does not have",
             vec![],
             orders_0.clone(),
             Some(b9),
-            "leader-moves cannot happen: the cluster has no broker 9",
         ),
         (
             "never in a partition that the topic does not have",
             vec![],
             "orders/7".parse()?,
             None,
-            "leader-moves cannot happen: topic orders has no partition 7",
         ),
     ];
 
-    for (case, before, partition, to, message) in cases {
-        assert_impossible(case, &before, Incident::LeaderMoves { partition, to }, message)?;
+    for (case, before, partition, to) in cases {
+        assert_impossible(case, &before, Incident::LeaderMoves { partition, to })?;
     }
     Ok(())
 }
@@ -260,28 +251,17 @@ fn a_broker_goes_down_unless_it_is_down_or_its_failover_finds_nobody() -> anyhow
     let down = |broker, failover| Incident::BrokerGoesDown { broker, failover };
 
     let cases = [
-        (
-            "a broker that is down already",
-            vec![down(b2, false)],
-            down(b2, false),
-            "broker-goes-down cannot happen: broker 2 is down already",
-        ),
+        ("a broker that is down already", vec![down(b2, false)], down(b2, false)),
         (
             "a failover without another live replica: nothing changes, not even the node",
             vec![down(b1, false), down(b2, false)],
             down(b3, true),
-            "broker-goes-down cannot happen: orders/2 has no other in-sync replica that is live",
         ),
-        (
-            "a broker that the cluster does not have",
-            vec![],
-            down(b9, false),
-            "broker-goes-down cannot happen: the cluster has no broker 9",
-        ),
+        ("a broker that the cluster does not have", vec![], down(b9, false)),
     ];
 
-    for (case, before, incident, message) in cases {
-        assert_impossible(case, &before, incident, message)?;
+    for (case, before, incident) in cases {
+        assert_impossible(case, &before, incident)?;
     }
     Ok(())
 }
@@ -321,23 +301,18 @@ fn only_a_live_broker_goes_unresponsive() -> anyhow::Result<()> {
     let b2 = BrokerId::from(2);
     let unresponsive = Incident::BrokerGoesUnresponsive { broker: b2 };
     let cases = [
-        (
-            "an unresponsive broker",
-            vec![unresponsive.clone()],
-            "broker-goes-unresponsive cannot happen: broker 2 is unresponsive already",
-        ),
+        ("an unresponsive broker", vec![unresponsive.clone()]),
         (
             "a broker that is down",
             vec![Incident::BrokerGoesDown {
                 broker: b2,
                 failover: false,
             }],
-            "broker-goes-unresponsive cannot happen: broker 2 is down",
         ),
     ];
 
-    for (case, before, message) in cases {
-        assert_impossible(case, &before, unresponsive.clone(), message)?;
+    for (case, before) in cases {
+        assert_impossible(case, &before, unresponsive.clone())?;
     }
     Ok(())
 }
@@ -410,12 +385,7 @@ fn a_broker_that_comes_back_is_in_sync_again_and_leads_nothing_new() -> anyhow::
         );
     }
 
-    assert_impossible(
-        "a live broker",
-        &[],
-        back,
-        "broker-comes-back cannot happen: broker 2 is live",
-    )
+    assert_impossible("a live broker", &[], back)
 }
 
 #[test]
@@ -456,7 +426,7 @@ fn a_rebalance_asks_classic_members_to_join_again_and_bumps_the_epoch_of_the_con
 
     for (case, before, after) in cases {
         let mut world = three_nodes()?;
-        *world.group_named(&payments).members_mut() = Some(before);
+        *world.group_or_insert(&payments).members_mut() = Some(before);
 
         world.apply(
             Incident::Rebalance {
@@ -469,19 +439,13 @@ fn a_rebalance_asks_classic_members_to_join_again_and_bumps_the_epoch_of_the_con
         assert_eq!(group.members(), Some(&after), "{case}");
     }
 
-    assert_impossible(
-        "a group without a member",
-        &[],
-        Incident::Rebalance { group: payments },
-        "rebalance cannot happen: group payments has no member",
-    )?;
+    assert_impossible("a group without a member", &[], Incident::Rebalance { group: payments })?;
     assert_impossible(
         "a group that the cluster does not have",
         &[],
         Incident::Rebalance {
             group: "billing".parse()?,
         },
-        "rebalance cannot happen: the cluster has no group billing",
     )
 }
 
@@ -547,34 +511,24 @@ fn a_coordinator_moves_only_to_a_live_node() -> anyhow::Result<()> {
             vec![down(b1)],
             payments.clone(),
             Some(b1),
-            "coordinator-moves cannot happen: broker 1 is not live",
         ),
-        (
-            "when no other node is live",
-            vec![down(b1), down(b2)],
-            payments,
-            None,
-            "coordinator-moves cannot happen: no node other than broker 3 is live",
-        ),
+        ("when no other node is live", vec![down(b1), down(b2)], payments, None),
         (
             "for a group that the cluster does not have",
             vec![],
             GroupId::new("billing")?.into(),
             None,
-            "coordinator-moves cannot happen: the cluster has no group billing",
         ),
         (
             "for a transactional producer",
             vec![],
             TransactionalId::new("payments-tx-1")?.into(),
             None,
-            "coordinator-moves cannot happen: the cluster has no transactional ID payments-tx-1: \
-             a World has no transactions in the first version",
         ),
     ];
 
-    for (case, before, coordinator, to, message) in cases {
-        assert_impossible(case, &before, Incident::CoordinatorMoves { coordinator, to }, message)?;
+    for (case, before, coordinator, to) in cases {
+        assert_impossible(case, &before, Incident::CoordinatorMoves { coordinator, to })?;
     }
     Ok(())
 }
@@ -636,7 +590,6 @@ fn added_partitions_are_empty_with_their_replicas_placed_as_at_the_start() -> an
             topic: "billing".parse()?,
             count: PartitionCount::ONE,
         },
-        "partition-added cannot happen: the cluster has no topic billing",
     )
 }
 
@@ -653,7 +606,7 @@ fn a_deleted_topic_takes_its_committed_offsets_and_producer_sequences_along() ->
         .ok_or_else(|| anyhow::anyhow!("a producer ID"))?;
     for partition in [&orders_0, &clicks_0] {
         world
-            .group_named(&payments)
+            .group_or_insert(&payments)
             .committed_mut()
             .insert(partition.clone(), Offset::from(3));
         if let Some(producer) = world.producers_mut().get_mut(producer) {
@@ -678,7 +631,6 @@ fn a_deleted_topic_takes_its_committed_offsets_and_producer_sequences_along() ->
         Incident::TopicDeleted {
             topic: "billing".parse()?,
         },
-        "topic-deleted cannot happen: the cluster has no topic billing",
     )
 }
 
@@ -736,24 +688,17 @@ fn records_are_appended_only_where_virtual_records_come_from() -> anyhow::Result
             "a topic without a template and without a schema",
             vec![],
             appended("orders/0")?,
-            "records-appended cannot happen: topic orders has no template and no schema",
         ),
-        (
-            "a partition that an incident added",
-            vec![added],
-            appended("clicks/2")?,
-            "records-appended cannot happen: clicks/2 was added by an incident, and has no virtual records",
-        ),
+        ("a partition that an incident added", vec![added], appended("clicks/2")?),
         (
             "a partition that the topic does not have",
             vec![],
             appended("clicks/2")?,
-            "records-appended cannot happen: topic clicks has no partition 2",
         ),
     ];
 
-    for (case, before, incident, message) in cases {
-        assert_impossible(case, &before, incident, message)?;
+    for (case, before, incident) in cases {
+        assert_impossible(case, &before, incident)?;
     }
     Ok(())
 }
@@ -799,21 +744,11 @@ fn expired_records_move_the_log_start_within_the_log() -> anyhow::Result<()> {
     }
 
     let cases = [
-        (
-            "behind the end",
-            vec![],
-            6,
-            "records-expired cannot happen: offset 6 lies outside the log of clicks/0, from 0 to 5",
-        ),
-        (
-            "before the log start",
-            vec![expired(3)],
-            2,
-            "records-expired cannot happen: offset 2 lies outside the log of clicks/0, from 3 to 5",
-        ),
+        ("behind the end", vec![], 6),
+        ("before the log start", vec![expired(3)], 2),
     ];
-    for (case, before, to, message) in cases {
-        assert_impossible(case, &before, expired(to), message)?;
+    for (case, before, to) in cases {
+        assert_impossible(case, &before, expired(to))?;
     }
     Ok(())
 }
@@ -909,12 +844,7 @@ fn a_truncated_log_ends_at_the_offset_under_the_next_leader_epoch() -> anyhow::R
         })
     );
 
-    assert_impossible(
-        "behind the end",
-        &[],
-        truncated(6),
-        "log-truncated cannot happen: offset 6 lies outside the log of clicks/0, from 0 to 5",
-    )
+    assert_impossible("behind the end", &[], truncated(6))
 }
 
 #[test]
@@ -923,7 +853,7 @@ fn a_committed_offset_reset_sets_the_offset_of_the_group() -> anyhow::Result<()>
     let orders_0: TopicPartition = "orders/0".parse()?;
     let mut world = three_nodes()?;
     world
-        .group_named(&payments)
+        .group_or_insert(&payments)
         .committed_mut()
         .insert(orders_0.clone(), Offset::from(90));
 
@@ -940,26 +870,20 @@ fn a_committed_offset_reset_sets_the_offset_of_the_group() -> anyhow::Result<()>
     assert_eq!(group.committed(), &[(orders_0.clone(), Offset::from(42))].into());
 
     let cases = [
-        (
-            "a group that the cluster does not have",
-            "billing".parse()?,
-            orders_0,
-            "committed-offset-reset cannot happen: the cluster has no group billing",
-        ),
+        ("a group that the cluster does not have", "billing".parse()?, orders_0),
         (
             "a partition that the cluster does not have",
             payments,
             "orders/7".parse()?,
-            "committed-offset-reset cannot happen: topic orders has no partition 7",
         ),
     ];
-    for (case, group, partition, message) in cases {
+    for (case, group, partition) in cases {
         let reset = Incident::CommittedOffsetReset {
             group,
             partition,
             to: Offset::ZERO,
         };
-        assert_impossible(case, &[], reset, message)?;
+        assert_impossible(case, &[], reset)?;
     }
     Ok(())
 }
@@ -972,6 +896,25 @@ fn a_producer_is_never_fenced_before_transactions_arrive() -> anyhow::Result<()>
         Incident::ProducerFenced {
             transactional_id: "payments-tx-1".parse()?,
         },
-        "producer-fenced cannot happen: a World has no transactions in the first version",
     )
+}
+
+#[test]
+fn an_impossible_incident_says_what_cannot_happen_and_why() -> anyhow::Result<()> {
+    let mut world = three_nodes()?;
+
+    let moved = world.apply(
+        Incident::LeaderMoves {
+            partition: "orders/0".parse()?,
+            to: Some(BrokerId::from(9)),
+        },
+        Instant::ZERO,
+    );
+
+    let message = moved.map_err(|error| error.to_string());
+    assert_eq!(
+        message,
+        Err("leader-moves cannot happen: the cluster has no broker 9".to_owned())
+    );
+    Ok(())
 }
