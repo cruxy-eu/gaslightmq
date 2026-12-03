@@ -106,7 +106,10 @@ recordings:
   query_calls: 100              # the calls that one answer to a query holds at most; the count covers the whole recording
 ```
 
-Nothing reads `gaslight.yaml` yet: until it does, a setting comes from a flag, a variable or its default.
+A process reads the `gaslight.yaml` of its workspace once, when it starts.
+Every key is optional: a workspace without the file, or a file that names nothing, leaves every setting to a flag, a variable, an environment or the default.
+A key that the file does not know does not read, and the process does not start.
+`control.token` and `world.preview_records` read once what they configure is there.
 
 ### The flags of gmq
 
@@ -211,20 +214,22 @@ Without a name and without a flag for what stands behind the proxy, its environm
 `gaslight.yaml`, the directories of the definitions, and a `.gitignore` for the three ignored directories.
 It refuses a directory that holds a `gaslight.yaml` already, and it writes no definition.
 
-With a workspace, the recordings are files below `recordings` of the workspace, which is `recordings.directory`
-until `gaslight.yaml` is read; without one, they live in memory.
-No flag sets a property `recordings.*` yet, so each is its default until `gaslight.yaml` is read.
+With a workspace, the recordings are files below `recordings.directory` of its `gaslight.yaml`, `recordings` until it names another;
+without one, they live in memory.
+No flag sets a property `recordings.*`: `gaslight.yaml` does, or the default holds.
 
 `gmq start` prints a line for each thing once it runs: its run, its workspace and where its recordings are, each environment,
-each endpoint that accepts connections with its address, and where the control plane listens.
+each endpoint that accepts connections with its address, the scenario and the recording that it started, and where the control plane listens.
 `ready` comes last, so a script or a test waits for it.
 `SIGINT` and `SIGTERM` stop the control plane and then the environments.
 
-Today the binary starts one environment without a file, in front of a real cluster, and has `gmq reload` and `gmq health`.
-Saved environments, `--simulated`, `gmq run` and `gmq init` come next.
+Today the binary starts saved environments in front of a real cluster, and one without a file with `--upstream`,
+runs one with a scenario, and has `gmq reload` and `gmq health`.
+An environment with a broker does not start yet, and the command says so.
+`--simulated`, `--world`, `--clock`, `--storage`, `--schema-registry-listen` and `gmq init` come next.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
-plane, `http://127.0.0.1:7092` by default. Until `gaslight.yaml` is read, neither takes `--workspace`.
+plane, `http://127.0.0.1:7092` by default. Neither takes `--workspace`.
 
 - `gmq reload` prints each definition that the reload changed, and the revision of the reload.
   With `--discard-unsaved` or `GMQ_DISCARD_UNSAVED`, it lets go of the edits that wait for a [save](#saving).
@@ -750,7 +755,7 @@ A fault injector that resumes on its own is a hazard:
 someone restarts it after an outage and the faults are back.
 
 A command can name a scenario to activate at start,
-such as `gmq run <scenario>` or `gmq start --scenario <scenario>`.
+such as `gmq run <environment> --scenario <scenario>` or `gmq start --scenario <scenario>`.
 That is a decision of the person who runs the command.
 
 ### Scratch

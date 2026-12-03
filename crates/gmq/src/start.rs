@@ -185,7 +185,10 @@ impl Launch<'_> {
             holding,
             environments: environments
                 .iter()
-                .map(|environment| running_environment(&host, environment, scenario.clone(), recording.clone()))
+                .map(|environment| {
+                    let position = scenario.as_ref().map(|(position, _)| position.clone());
+                    running_environment(&host, environment, position, recording.clone())
+                })
                 .collect(),
             control: server.as_ref().map(ControlServer::address),
         };
@@ -193,8 +196,7 @@ impl Launch<'_> {
 
         match (self.ending, &environments[..]) {
             (Ending::Scenario, [environment]) => {
-                let scenario = scenario.expect("a run activates its scenario");
-                let mode = mode_of(&host, &scenario.scenario).await?;
+                let (scenario, mode) = scenario.expect("a run activates its scenario");
                 tokio::select! {
                     () = signals.wait() => {}
                     () = follow(&host, &mut changes, environment, scenario, mode) => {}
@@ -247,6 +249,10 @@ impl Launch<'_> {
                 }
                 let mut saved = Vec::with_capacity(names.len());
                 for name in &names {
+                    // A name that the start gives twice is one environment.
+                    if saved.iter().any(|environment: &Environment| environment.name() == name) {
+                        continue;
+                    }
                     let environment = store
                         .get(name)
                         .await
@@ -287,7 +293,9 @@ impl Launch<'_> {
                 host.activate_scenario(name, activated, None, ChangeSurface::Cli)
                     .await
                     .map_err(|error| StartError::ScenarioNotActivated { error })?;
-                scenario = host.scenario_of(name).expect("the environment runs").active;
+                let position = host.scenario_of(name).expect("the environment runs").active;
+                let mode = mode_of(host, activated).await?;
+                scenario = position.map(|position| (position, mode));
             }
             if self.environment.record {
                 let id = host
@@ -316,7 +324,8 @@ impl Launch<'_> {
 /// What a start started next to its environments.
 struct Started {
     server: Option<ControlServer>,
-    scenario: Option<ScenarioPosition>,
+    /// Where the scenario that the start activated stands, and its mode.
+    scenario: Option<(ScenarioPosition, Mode)>,
     recording: Option<gaslightmq_control_api::journal::RecordingId>,
 }
 
