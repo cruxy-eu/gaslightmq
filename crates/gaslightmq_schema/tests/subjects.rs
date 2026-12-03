@@ -28,7 +28,7 @@ fn ids(subjects: &Subjects) -> Vec<(String, u32)> {
 }
 
 #[test]
-fn subjects_take_ids_in_the_order_of_their_names() -> Result<(), SubjectsError> {
+fn the_schema_of_the_first_subject_by_name_gets_1_and_each_new_schema_the_next_number() -> Result<(), SubjectsError> {
     let subjects = Subjects::new([
         (SubjectName::value_of("shipments"), shipment()),
         (SubjectName::value_of("payments"), payment()),
@@ -52,7 +52,7 @@ fn subjects_take_ids_in_the_order_of_their_names() -> Result<(), SubjectsError> 
 }
 
 #[test]
-fn the_same_subjects_get_the_same_ids_in_any_order() -> Result<(), SubjectsError> {
+fn the_ids_follow_from_the_subjects_alone_and_are_equal_in_every_run() -> Result<(), SubjectsError> {
     let forward = Subjects::new([
         (SubjectName::value_of("orders"), order()),
         (SubjectName::value_of("payments"), payment()),
@@ -62,12 +62,22 @@ fn the_same_subjects_get_the_same_ids_in_any_order() -> Result<(), SubjectsError
         (SubjectName::value_of("orders"), order()),
     ])?;
 
-    assert_eq!(forward, backward);
+    let again = Subjects::new([
+        (SubjectName::value_of("orders"), order()),
+        (SubjectName::value_of("payments"), payment()),
+    ])?;
+
+    assert_eq!(
+        ids(&forward),
+        [("orders-value".to_owned(), 1), ("payments-value".to_owned(), 2)]
+    );
+    assert_eq!(forward, again, "the same subjects give the same IDs in the next run");
+    assert_eq!(forward, backward, "the order in which topics name them does not count");
     Ok(())
 }
 
 #[test]
-fn the_same_schema_in_other_spacing_shares_an_id() -> Result<(), SubjectsError> {
+fn a_subject_whose_schema_an_earlier_subject_has_shares_its_id_whatever_the_spacing() -> Result<(), SubjectsError> {
     let subjects = Subjects::new([
         (SubjectName::value_of("orders.eu"), order()),
         (

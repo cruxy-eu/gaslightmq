@@ -127,3 +127,13 @@ fn a_schema_that_does_not_read_says_why() {
     assert_eq!(unknown_type.format, Format::Json);
     assert_eq!(elsewhere.format, Format::Json);
 }
+
+#[test]
+fn a_whole_number_past_64_bits_still_fits_an_integer() -> Result<(), SchemaError> {
+    let schema = Schema::json(r#"{"type": "integer"}"#)?;
+    let big = Value::from(Number::from(18_446_744_073_709_551_616_i128));
+
+    assert_eq!(schema.fits(&big), Ok(()));
+    assert!(schema.fits(&Value::from(Number::decimal(15, 1))).is_err());
+    Ok(())
+}
