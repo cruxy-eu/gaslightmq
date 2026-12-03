@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 use gaslightmq_control_api::environment::EnvironmentName;
+use gaslightmq_control_api::rule::RuleName;
 use gaslightmq_control_api::{Expects, Operation, RequestCause, RequestSource, RequestSurface, Revised};
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, SendError};
 
@@ -14,7 +15,7 @@ use crate::journal::JournalFilter;
 use crate::live::Live;
 use crate::pads::Desk;
 use crate::recordings::RecordingQuery;
-use crate::views::{Journal, Pads, Record, Recordings, Rules, Scenarios, Shell};
+use crate::views::{Clients, Journal, Pads, Record, Recordings, Rules, Scenarios, Shell};
 
 /// The stylesheet of every view, which dx builds from `tailwind.css` into the root of the bundle.
 const STYLE: &str = "/ui.css";
@@ -33,6 +34,9 @@ pub enum Route {
         /// Every rule of the environment shown, with its inspector.
         #[route("/rules")]
         Rules {},
+        /// One column per scope, and the rules of each: a drop on another column changes the scope of a rule.
+        #[route("/clients")]
+        Clients {},
         /// The pads of a layout, played live.
         #[route("/pads")]
         Pads {},
@@ -57,6 +61,8 @@ pub struct Ui {
     pub desk: Signal<Option<Desk>>,
     /// Whether ⌘K is open.
     pub quick_inject: Signal<bool>,
+    /// The rule that the Rules view shows in its inspector: the one someone picked there, or opened from another view.
+    pub rule_picked: Signal<Option<RuleName>>,
     /// The filter of the Journal view, which stays between views.
     pub journal_filter: Signal<JournalFilter>,
     /// The recording that the Recordings view opened, and its query, which stay between views.
@@ -300,6 +306,7 @@ pub fn App() -> Element {
     let notices = use_signal(Vec::new);
     let desk = use_signal(|| None);
     let quick_inject = use_signal(|| false);
+    let rule_picked = use_signal(|| None);
     let journal_filter = use_signal(JournalFilter::default);
     let recording_query = use_signal(|| None);
     let capture_sheet = use_signal(|| None);
@@ -316,6 +323,7 @@ pub fn App() -> Element {
         notices,
         desk,
         quick_inject,
+        rule_picked,
         journal_filter,
         recording_query,
         capture_sheet,

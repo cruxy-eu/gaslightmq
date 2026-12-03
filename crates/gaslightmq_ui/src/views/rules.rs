@@ -30,7 +30,8 @@ const CHANCES: [u8; 6] = [100, 50, 25, 10, 5, 1];
 pub fn Rules() -> Element {
     let ui = use_context::<Ui>();
     let mut tab = use_signal(RuleTab::default);
-    let mut picked = use_signal(|| None::<RuleName>);
+    // The rule that someone picked here, or opened from another view.
+    let mut picked = ui.rule_picked;
     let live = ui.live.read();
     let Some(running) = live.shown_running() else {
         return rsx! {
@@ -96,7 +97,7 @@ pub fn Rules() -> Element {
 }
 
 /// What the view says while no environment runs that it could show.
-fn nothing_runs(live: &Live) -> String {
+pub(crate) fn nothing_runs(live: &Live) -> String {
     match live.shown() {
         Some(shown) => format!("Environment {shown} does not run. Start it in the switcher at the bottom left."),
         None => "No environment runs. Pick one in the switcher at the bottom left to start it.".to_owned(),
@@ -105,7 +106,7 @@ fn nothing_runs(live: &Live) -> String {
 
 /// Sends an operation on the rule `was`, expecting the revision that the view shows, and says what it did when it
 /// worked. Every change that applied leaves a step in the undo history of the tab, but keep, which leaves none.
-fn send(ui: &Ui, was: &RuleStatus, operation: RuleOperation) {
+pub(crate) fn send(ui: &Ui, was: &RuleStatus, operation: RuleOperation) {
     let subject = operation.subject();
     let operation = match &subject {
         Some(subject) => operation.expecting(ui.expects(subject)),

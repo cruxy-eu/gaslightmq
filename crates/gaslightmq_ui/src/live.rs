@@ -7,6 +7,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::Conditions;
 use gaslightmq_control_api::surface::PresenceId;
 
+use crate::clients::ClientList;
 use crate::configuration::UiConfiguration;
 use crate::filter::TrafficFilter;
 use crate::following::Following;
@@ -79,6 +80,7 @@ pub struct Live {
     captures: Captures,
     journals: Journals,
     recordings: Recordings,
+    clients: ClientList,
 }
 
 impl Live {
@@ -99,6 +101,7 @@ impl Live {
             captures: Captures::default(),
             journals: Journals::new(configuration.journal_kept),
             recordings: Recordings::default(),
+            clients: ClientList::default(),
         }
     }
 
@@ -239,6 +242,16 @@ impl Live {
         &mut self.recordings
     }
 
+    /// The clients of the environment shown, as far as this tab listed them.
+    pub fn clients(&self) -> &ClientList {
+        &self.clients
+    }
+
+    /// The clients of the environment shown, to list them and take in the answer.
+    pub fn clients_mut(&mut self) -> &mut ClientList {
+        &mut self.clients
+    }
+
     /// What a change of `subject` expects: the run of the snapshot, and the revision that the tab shows.
     /// `None` before the first snapshot, and while the process holds no such subject.
     ///
@@ -252,12 +265,13 @@ impl Live {
     }
 
     /// Applies one message of the live stream. The [history](Self::history), the [captures](Self::captures), the
-    /// [journals](Self::journals) and the [recordings](Self::recordings) follow it too.
+    /// [journals](Self::journals), the [recordings](Self::recordings) and the [clients](Self::clients) follow it too.
     pub fn apply(&mut self, message: StreamMessage) {
         self.history.apply(&message);
         self.captures.apply(&message);
         self.journals.apply(&message);
         self.recordings.apply(&message);
+        self.clients.apply(&message);
         match message {
             StreamMessage::Snapshot(state) => {
                 let process = Process::new(state, self.configuration.stats_kept);

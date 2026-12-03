@@ -2,6 +2,7 @@
 
 mod call_selector;
 mod capture;
+mod clients;
 mod journal;
 mod pads;
 mod palette;
@@ -14,6 +15,7 @@ mod shell;
 
 pub use call_selector::SelectorFromCallPanel;
 pub use capture::CaptureSheet;
+pub use clients::Clients;
 pub use journal::Journal;
 pub use pads::Pads;
 pub use palette::QuickInject;
