@@ -1,12 +1,12 @@
 //! Environments: the instances that run together, where they listen, and what stands behind them.
 //!
 //! An environment is a definition in a workspace.
-//! It names a proxy, a broker, or a proxy in front of a broker, and a process starts one environment or several.
+//! It names a proxy, and what stands behind it: a real cluster or a broker. A process starts one environment or several.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Environment`] | A named definition of instances that run together, with a [`SchemaRegistry`] when it has one. |
-//! | [`Instances`] | The shape of an environment: a proxy in front of a real cluster, a proxy in front of a broker, or a broker alone. |
+//! | [`Instances`] | The shape of an environment: a proxy in front of a real cluster, or a proxy in front of a broker. |
 //! | [`ProxyDefinition`], [`BrokerDefinition`] | What an environment says about its proxy and about its broker. |
 //! | [`Upstream`] | The real cluster behind a proxy: its bootstrap [`ServerAddress`], [`Tls`] and [`Sasl`]. |
 //! | [`Listeners`] | Where an instance listens for clients: a bootstrap [`ListenAddress`], [`BrokerListeners`], and the [`HostName`] clients see. |
@@ -55,10 +55,11 @@
 //! # Ok::<(), ListenAddressError>(())
 //! ```
 //!
-//! # Three shapes
+//! # Two shapes
 //!
-//! An environment has one of three shapes, and [`Instances`] holds nothing else.
-//! Each shape has one set of [`Listeners`]: the ones clients connect to.
+//! An environment has one of two shapes, and [`Instances`] holds nothing else.
+//! Clients connect to the proxy in either shape, so its [`Listeners`] are the only ones.
+//! No broker runs alone: clients reach a broker through the proxy of its environment.
 //!
 //! A proxy has no backend of its own to choose.
 //! In front of a real cluster it has an [`Upstream`], and in front of a broker it has the broker of its environment.
@@ -113,8 +114,8 @@
 //! | [`EffectiveSetting`] | A map with `value` and `source`. |
 //!
 //! The `proxy` block has `listen`, and `upstream` and `recording` when the proxy has them.
-//! The `broker` block has `world`, and `listen` when the broker runs alone.
-//! Reading checks that the blocks make one of the three shapes, and refuses a key it does not know.
+//! The `broker` block has `world`, and no `listen`: clients reach a broker through its proxy.
+//! Reading checks that the blocks make one of the two shapes, and refuses a key it does not know.
 //!
 //! ```yaml
 //! name: orders-sim
@@ -150,7 +151,7 @@
 //! | [`SaslMechanism`], [`SaslUsername`] | [`SaslMechanismError`], [`SaslUsernameError`] | No mechanism has this name, or the user name is empty. |
 //! | [`RecordingMode`], [`SettingSource`] | [`RecordingModeError`], [`SettingSourceError`] | Nothing has this name. |
 //! | [`SchemaRegistry`] | [`SchemaRegistryError`] | The registry names no place, or two. |
-//! | [`Environment`] | [`EnvironmentError`] | The blocks make none of the three shapes, or the schema registry does not fit. |
+//! | [`Environment`] | [`EnvironmentError`] | The blocks make none of the two shapes, or the schema registry does not fit. |
 //! | [`EnvironmentSet`] | [`EnvironmentSetError`] | Two environments share a name or a listener, or a name is unknown. |
 //!
 //! The message of every error is complete, so no error has a [`source`](std::error::Error::source).

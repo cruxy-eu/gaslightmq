@@ -11,9 +11,15 @@ workspace = true
 [package.metadata.gaslightmq]
 sans_io_modules = ["configuration", "error", "holds", "reloaded", "run"]
 
+# One feature per backend, and a build needs one of them.
+[features]
+default = ["upstream"]
+# A proxy in front of a real cluster.
+upstream = ["dep:gaslightmq_backend_upstream"]
+
 [dependencies]
 gaslightmq_backend.workspace = true
-gaslightmq_backend_upstream.workspace = true
+gaslightmq_backend_upstream = { workspace = true, optional = true }
 gaslightmq_call.workspace = true
 gaslightmq_clock.workspace = true
 gaslightmq_clock_waitable.workspace = true

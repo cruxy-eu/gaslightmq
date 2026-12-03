@@ -47,7 +47,7 @@ impl<C: WorkspaceContext> Host<C> {
         })?;
         let not_running = |environment| EnvironmentRulesError::NotRunning { environment };
         self.change_rules(environment, not_running, |running, revisions| {
-            let armed = running.engine.rules().snapshot();
+            let armed = running.proxy.rules().snapshot();
             let state = |name: &RuleName| {
                 if armed.get(name).is_some() {
                     RuleState::Armed
@@ -209,7 +209,7 @@ impl<C: WorkspaceContext> Host<C> {
             if running.live.contains_key(&name) {
                 return Err(here());
             }
-            let rules = running.engine.rules();
+            let rules = running.proxy.rules();
             if armed {
                 rules.arm(resolved).map_err(|ArmError::AlreadyArmed { .. }| here())?;
             }
@@ -322,7 +322,7 @@ impl<C: WorkspaceContext> Host<C> {
                 });
             }
             *live = rule;
-            let armed = running.engine.rules();
+            let armed = running.proxy.rules();
             // A rule that is not armed has no arming to keep, and arms with the change when someone arms it.
             let _ = armed.retune(resolved);
             let revision = revisions.count(&name, &armed.snapshot());
@@ -390,7 +390,7 @@ impl<C: WorkspaceContext> Host<C> {
             }
             running.live.remove(name);
             // A rule that is not armed has nothing to disarm.
-            let _ = running.engine.rules().disarm(name);
+            let _ = running.proxy.rules().disarm(name);
             let was_armed = revisions.was_armed(name);
             let revision = revisions.count_removed(name);
             let rule = journaling::rule(name);

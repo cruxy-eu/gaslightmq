@@ -8,12 +8,14 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::future::join_all;
-use gaslightmq_backend::Backend;
-use gaslightmq_backend_upstream::UpstreamBackend;
-use gaslightmq_clock::{Clock, UtcClock};
+#[cfg(feature = "upstream")]
+use gaslightmq_backend_upstream::{UpstreamBackend, UpstreamBackendConfiguration};
+use gaslightmq_clock::UtcClock;
 use gaslightmq_clock_waitable::WallClock;
 use gaslightmq_definition_api::{Definition, Store, StoreReadError, WriteBack};
-use gaslightmq_engine::{ArmError, DisarmError, Engine, EveryEvent, LiveEvents, NotOpenError, OpenSession, Recordings};
+use gaslightmq_engine::{ArmError, DisarmError, EveryEvent, LiveEvents, NotOpenError, OpenSession, Recordings};
+#[cfg(feature = "upstream")]
+use gaslightmq_engine::{Engine, EngineConfiguration};
 use gaslightmq_environment::{EnvironmentName, Listeners, RecordingMode};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
 use gaslightmq_incident::{IncidentSupport, Support};
@@ -35,6 +37,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 use self::follow::Unfollowed;
+use self::proxy::Proxy;
 use crate::calls::{Watched, lock};
 use crate::holds::Holds;
 use crate::journaling::Uncounted;
@@ -50,6 +53,7 @@ mod capture;
 mod follow;
 mod live;
 mod pads;
+mod proxy;
 mod recordings;
 mod reload;
 mod scenarios;
@@ -202,12 +206,10 @@ pub struct Host<C: WorkspaceContext> {
     utc: Box<dyn UtcClock + Send + Sync>,
 }
 
-/// One environment that runs: its proxy, the backend behind it, the listeners it was started with, and what lives in
-/// it alone.
+/// One environment that runs: its proxy with the backend behind it, the listeners it was started with, and what lives
+/// in it alone.
 struct Running {
-    engine: Engine<Arc<UpstreamBackend>, WallClock>,
-    /// The backend that the engine holds too, to apply what a rule fires by hand without holding the environments.
-    backend: Arc<UpstreamBackend>,
+    proxy: Proxy,
     listeners: Listeners,
     /// The live rules, by name. They stay in memory until someone keeps or deletes them, or the environment stops.
     live: BTreeMap<RuleName, Rule>,
@@ -234,14 +236,14 @@ struct Running {
 impl Running {
     /// Records `change` in the journal of the environment, with where it comes from and the revision that it left.
     fn record(&self, change: Change, from: impl Into<ChangeSource>, revision: Revision) {
-        let journal = self.engine.journal();
+        let journal = self.proxy.journal();
         journal.record(change, from, Some(journaling::left(revision)));
     }
 
     /// Records that someone armed the rule of that name by hand, with where it comes from and the revision that it
     /// left. A capture that runs takes the definition of a live rule as it arms.
     fn record_arming(&self, rule: &RuleName, from: impl Into<ChangeSource>, revision: Revision) {
-        let journal = self.engine.journal();
+        let journal = self.proxy.journal();
         let definition = self.live.get(rule);
         journal.record_arming(
             journaling::rule(rule),
@@ -610,32 +612,16 @@ impl<C: WorkspaceContext> Host<C> {
         } = configuration;
         self.check_listeners(&name, &engine.listeners)?;
 
-        let backend = match UpstreamBackend::start(upstream).await {
-            Ok(backend) => Arc::new(backend),
-            Err(error) => return Err(EnvironmentStartError::BackendNotStarted { name, error }),
-        };
         let listeners = engine.listeners.clone();
         let seed = engine.seed;
-        let lies = Arc::clone(&self.lies);
-        let started = Engine::start(
-            engine,
-            Arc::clone(&backend),
-            WallClock::new(),
-            lies,
-            self.recordings.clone(),
-        )
-        .await;
-        let engine = match started {
-            Ok(engine) => engine,
-            Err(error) => return Err(EnvironmentStartError::ProxyNotStarted { name, error }),
-        };
+        let proxy = self.start_in_front_of_cluster(&name, engine, upstream).await?;
         let traffic = Arc::new(Mutex::new(Watched::new(Traffic::new(self.traffic.clone()))));
         let revisions = Arc::new(Mutex::new(RuleRevisions::started(self.counter.clone())));
         let watching = tokio::spawn(watch::watch(
             name.clone(),
-            engine.every_event(),
-            engine.rules().clone(),
-            engine.journal().clone(),
+            proxy.every_event(),
+            proxy.rules().clone(),
+            proxy.journal().clone(),
             Arc::clone(&revisions),
             Arc::clone(&traffic),
             self.changes.clone(),
@@ -643,8 +629,7 @@ impl<C: WorkspaceContext> Host<C> {
         self.environments().insert(
             name.clone(),
             Running {
-                engine,
-                backend,
+                proxy,
                 listeners,
                 live: BTreeMap::new(),
                 holds: Holds::default(),
@@ -660,6 +645,34 @@ impl<C: WorkspaceContext> Host<C> {
         );
         self.publish(HostChange::EnvironmentStarted { environment: name });
         Ok(())
+    }
+
+    /// Starts the backend in front of the real cluster of an environment, on the wall clock, and its proxy in front of
+    /// the backend.
+    #[cfg(feature = "upstream")]
+    async fn start_in_front_of_cluster(
+        &self,
+        name: &EnvironmentName,
+        engine: EngineConfiguration,
+        upstream: UpstreamBackendConfiguration,
+    ) -> Result<Proxy, EnvironmentStartError> {
+        let backend = match UpstreamBackend::start(upstream).await {
+            Ok(backend) => Arc::new(backend),
+            Err(error) => {
+                return Err(EnvironmentStartError::BackendNotStarted {
+                    name: name.clone(),
+                    error,
+                });
+            }
+        };
+        let lies = Arc::clone(&self.lies);
+        match Engine::start(engine, backend, WallClock::new(), lies, self.recordings.clone()).await {
+            Ok(engine) => Ok(Proxy::InFrontOfCluster(engine)),
+            Err(error) => Err(EnvironmentStartError::ProxyNotStarted {
+                name: name.clone(),
+                error,
+            }),
+        }
     }
 
     /// Starts the environments that the process starts with, one after the other, and keeps them as the
@@ -722,8 +735,8 @@ impl<C: WorkspaceContext> Host<C> {
     /// Stops the proxy of an environment that left the environments, waits until the task that watches it told every
     /// change of its sessions, and tells that the environment stopped.
     async fn end(&self, name: EnvironmentName, running: Running) {
-        let Running { engine, watching, .. } = running;
-        engine.stop().await;
+        let Running { proxy, watching, .. } = running;
+        proxy.stop().await;
         // The task ends once it took the last event of the proxy. A task that panicked has nothing more to tell.
         let _ = watching.await;
         self.publish(HostChange::EnvironmentStopped { environment: name });
@@ -756,7 +769,7 @@ impl<C: WorkspaceContext> Host<C> {
         name: &EnvironmentName,
         endpoint: Endpoint,
     ) -> Result<Option<SocketAddr>, NotRunningError> {
-        self.with_running(name, |running| running.engine.address_of(endpoint))
+        self.with_running(name, |running| running.proxy.address_of(endpoint))
     }
 
     /// The endpoints of an environment that accept connections at this moment:
@@ -766,7 +779,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn endpoints(&self, name: &EnvironmentName) -> Result<Vec<Endpoint>, NotRunningError> {
-        self.with_running(name, |running| running.engine.endpoints())
+        self.with_running(name, |running| running.proxy.endpoints())
     }
 
     /// What the backend of an environment does with each kind of incident: apply it, emulate it, or neither.
@@ -775,7 +788,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn incident_support(&self, name: &EnvironmentName) -> Result<IncidentSupport, NotRunningError> {
-        self.with_running(name, |running| running.backend.incident_support())
+        self.with_running(name, |running| running.proxy.backend().incident_support())
     }
 
     /// A listener of what the sessions of an environment hand over from now on, as it happens:
@@ -788,7 +801,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn live_events(&self, name: &EnvironmentName) -> Result<LiveEvents, NotRunningError> {
-        self.with_running(name, |running| running.engine.live_events())
+        self.with_running(name, |running| running.proxy.live_events())
     }
 
     /// A listener that misses nothing of what the sessions of an environment hand over from now on.
@@ -799,7 +812,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn every_event(&self, name: &EnvironmentName) -> Result<EveryEvent, NotRunningError> {
-        self.with_running(name, |running| running.engine.every_event())
+        self.with_running(name, |running| running.proxy.every_event())
     }
 
     /// The armed rules of an environment at this moment, in the order in which they win a conflict.
@@ -811,7 +824,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn armed_rules(&self, name: &EnvironmentName) -> Result<Arc<Snapshot>, NotRunningError> {
-        self.with_running(name, |running| running.engine.rules().snapshot())
+        self.with_running(name, |running| running.proxy.rules().snapshot())
     }
 
     /// The entries that the journal of an environment keeps in memory, the oldest first: what changed there,
@@ -831,7 +844,7 @@ impl<C: WorkspaceContext> Host<C> {
         after: Option<JournalEntryId>,
     ) -> Result<Vec<JournalEntry>, NotRunningError> {
         self.with_running(name, |running| {
-            let journal = running.engine.journal();
+            let journal = running.proxy.journal();
             after.map_or_else(|| journal.entries(), |id| journal.after(id))
         })
     }
@@ -896,7 +909,7 @@ impl<C: WorkspaceContext> Host<C> {
                     revision,
                 });
             }
-            let armed = running.engine.rules();
+            let armed = running.proxy.rules();
             armed
                 .arm(resolved)
                 .map_err(|ArmError::AlreadyArmed { rule }| ArmRuleError::AlreadyArmed {
@@ -954,7 +967,7 @@ impl<C: WorkspaceContext> Host<C> {
                     revision,
                 });
             }
-            let armed = running.engine.rules();
+            let armed = running.proxy.rules();
             armed
                 .disarm(rule)
                 .map_err(|DisarmError::NotArmed { rule }| DisarmRuleError::NotArmed {
@@ -1008,7 +1021,7 @@ impl<C: WorkspaceContext> Host<C> {
                     environment: environment.clone(),
                 });
             };
-            let snapshot = running.engine.rules().snapshot();
+            let snapshot = running.proxy.rules().snapshot();
             let Some(armed) = snapshot.get(rule).cloned() else {
                 return Err(FireRuleError::NotArmed {
                     environment: environment.clone(),
@@ -1017,9 +1030,9 @@ impl<C: WorkspaceContext> Host<C> {
             };
             (
                 armed,
-                running.engine.clock().now(),
-                Arc::clone(&running.backend),
-                running.engine.journal().clone(),
+                running.proxy.now(),
+                running.proxy.backend(),
+                running.proxy.journal().clone(),
             )
         };
         let fired_by_hand = || Change::RuleFiredByHand {
@@ -1139,7 +1152,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn sessions(&self, name: &EnvironmentName) -> Result<Vec<OpenSession>, NotRunningError> {
-        self.with_running(name, |running| running.engine.sessions())
+        self.with_running(name, |running| running.proxy.sessions())
     }
 
     /// Closes a session of an environment as its proxy closes it. The client finds its connection closed, and
@@ -1150,7 +1163,7 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`CloseSessionError::NotRunning`] when no environment of that name runs.
     /// - [`CloseSessionError::NotOpen`] when no session of the environment is open on the connection.
     pub fn close_session(&self, name: &EnvironmentName, connection: ConnectionNumber) -> Result<(), CloseSessionError> {
-        let closed = self.with_running(name, |running| running.engine.close_session(connection));
+        let closed = self.with_running(name, |running| running.proxy.close_session(connection));
         match closed {
             Ok(Ok(())) => Ok(()),
             Ok(Err(NotOpenError { connection })) => Err(CloseSessionError::NotOpen {
@@ -1350,8 +1363,8 @@ impl<C: WorkspaceContext> Host<C> {
 fn caught_up<T>(running: &mut Running, change: impl FnOnce(&mut Running, &mut RuleRevisions) -> T) -> (T, Uncounted) {
     let revisions = Arc::clone(&running.revisions);
     let mut revisions = crate::revisions::lock(&revisions);
-    let taken = running.engine.rules().take_steps();
-    let uncounted = journaling::catch_up(&mut revisions, &taken, running.engine.journal());
+    let taken = running.proxy.rules().take_steps();
+    let uncounted = journaling::catch_up(&mut revisions, &taken, running.proxy.journal());
     (change(running, &mut revisions), uncounted)
 }
 

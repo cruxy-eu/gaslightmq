@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+#[cfg(feature = "upstream")]
 use gaslightmq_backend_upstream::UpstreamBackendConfiguration;
 use gaslightmq_engine::EngineConfiguration;
 use gaslightmq_environment::{Environment, EnvironmentName, Instances, RecordingMode};
@@ -253,6 +254,7 @@ pub struct EnvironmentConfiguration {
     ///
     /// The backend of the proxy: the real cluster behind it, the host clients see, and its waits and limits.
     /// [`new`](Self::new) takes the cluster from the environment, and the host clients see from its listeners.
+    #[cfg(feature = "upstream")]
     pub upstream: UpstreamBackendConfiguration,
     /// Ours. Default: what the proxy of the environment says, or `metadata-only` in front of a real cluster.
     ///
@@ -267,8 +269,7 @@ impl EnvironmentConfiguration {
     ///
     /// # Errors
     ///
-    /// [`EnvironmentConfigurationError::UnsupportedBroker`] when the environment runs a broker:
-    /// a proxy in front of a broker, or a broker alone.
+    /// [`EnvironmentConfigurationError::UnsupportedBroker`] when the environment is a proxy in front of a broker.
     pub fn new(environment: &Environment) -> Result<Self, EnvironmentConfigurationError> {
         match environment.instances() {
             Instances::ProxyInFrontOfCluster { proxy, upstream } => {
@@ -283,11 +284,9 @@ impl EnvironmentConfiguration {
                     recording: proxy.recording().unwrap_or(RecordingMode::MetadataOnly),
                 })
             }
-            Instances::ProxyInFrontOfBroker { .. } | Instances::BrokerAlone { .. } => {
-                Err(EnvironmentConfigurationError::UnsupportedBroker {
-                    name: environment.name().clone(),
-                })
-            }
+            Instances::ProxyInFrontOfBroker { .. } => Err(EnvironmentConfigurationError::UnsupportedBroker {
+                name: environment.name().clone(),
+            }),
         }
     }
 
@@ -325,7 +324,7 @@ impl EnvironmentConfiguration {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EnvironmentConfigurationError {
-    /// The environment runs a broker, which a host cannot run yet: a proxy in front of a broker, or a broker alone.
+    /// The environment runs a broker, which a host cannot run yet: it is a proxy in front of a broker.
     #[error("environment {:?} runs a broker, and a host cannot run a broker yet", .name.as_str())]
     UnsupportedBroker { name: EnvironmentName },
 }
@@ -367,19 +366,19 @@ mod tests {
     }
 
     #[test]
-    fn a_broker_alone_has_no_configuration_yet() {
-        let plain = Environment::new(
-            "plain-kafka".parse().unwrap(),
-            Instances::BrokerAlone {
-                broker: BrokerDefinition::new("orders-sim".parse().unwrap()),
-                listen: listeners(),
+    fn a_proxy_in_front_of_a_broker_has_no_configuration_yet() {
+        let orders = Environment::new(
+            "orders-sim".parse().unwrap(),
+            Instances::ProxyInFrontOfBroker {
+                proxy: ProxyDefinition::new(listeners()),
+                broker: BrokerDefinition::new("orders-world".parse().unwrap()),
             },
         );
 
         assert_eq!(
-            EnvironmentConfiguration::new(&plain),
+            EnvironmentConfiguration::new(&orders),
             Err(EnvironmentConfigurationError::UnsupportedBroker {
-                name: "plain-kafka".parse().unwrap()
+                name: "orders-sim".parse().unwrap()
             })
         );
     }

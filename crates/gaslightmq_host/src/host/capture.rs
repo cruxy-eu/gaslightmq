@@ -36,7 +36,7 @@ impl<C: WorkspaceContext> Host<C> {
         // The armed rules are caught up first, so the live set holds no rule whose lifetime ended uncounted.
         self.change_rules(environment, not_running, |running, _| {
             let live = running
-                .engine
+                .proxy
                 .rules()
                 .live_set()
                 .into_iter()
@@ -46,7 +46,7 @@ impl<C: WorkspaceContext> Host<C> {
                 });
             let live: Vec<CapturedRule> = live.collect();
             running
-                .engine
+                .proxy
                 .journal()
                 .start_capture(live, from)
                 .map_err(
@@ -65,7 +65,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn capturing(&self, environment: &EnvironmentName) -> Result<bool, NotRunningError> {
-        self.with_running(environment, |running| running.engine.journal().capturing())
+        self.with_running(environment, |running| running.proxy.journal().capturing())
     }
 
     /// Stops the capture of an environment, and returns what it captured: a step for the live set as the capture
@@ -89,7 +89,7 @@ impl<C: WorkspaceContext> Host<C> {
         // The armed rules are caught up first, so a lifetime that ended before the stop is a change of the capture.
         self.change_rules(environment, not_running, |running, _| {
             let captured = running
-                .engine
+                .proxy
                 .journal()
                 .stop_capture(from)
                 .map_err(|StopCaptureError::NotCapturing| CaptureStopError::NotCapturing {

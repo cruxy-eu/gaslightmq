@@ -164,46 +164,21 @@ fn a_proxy_in_front_of_a_broker_writes_the_broker_and_the_proxy() {
 }
 
 #[test]
-fn a_broker_alone_writes_its_own_listeners() {
-    // name: plain-kafka
-    // broker:
-    //   world: orders-sim
-    //   listen:
-    //     bootstrap: 0.0.0.0:39092
-    //     brokers: 0.0.0.0:39093-39192
-    //     advertise: localhost
-    let plain = Environment::new(
-        name("plain-kafka"),
-        Instances::BrokerAlone {
-            broker: broker("orders-sim"),
-            listen: listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost"),
-        },
-    );
-
-    writes(
-        &plain,
-        concat!(
-            r#"{"name":"plain-kafka","broker":{"world":"orders-sim","#,
-            r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
-        ),
-    );
-}
-
-#[test]
 fn an_environment_writes_its_title_when_it_has_one() {
     // name: plain-kafka
     // title: A broker that nothing lies about
     // broker:
     //   world: orders-sim
+    // proxy:
     //   listen:
     //     bootstrap: 0.0.0.0:39092
     //     brokers: 0.0.0.0:39093-39192
     //     advertise: localhost
     let plain = Environment::new(
         name("plain-kafka"),
-        Instances::BrokerAlone {
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost")),
             broker: broker("orders-sim"),
-            listen: listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost"),
         },
     )
     .with_title("A broker that nothing lies about".parse().unwrap());
@@ -211,8 +186,8 @@ fn an_environment_writes_its_title_when_it_has_one() {
     writes(
         &plain,
         concat!(
-            r#"{"name":"plain-kafka","title":"A broker that nothing lies about","broker":{"world":"orders-sim","#,
-            r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
+            r#"{"name":"plain-kafka","title":"A broker that nothing lies about","broker":{"world":"orders-sim"},"#,
+            r#""proxy":{"listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
         ),
     );
     writes(
@@ -225,8 +200,8 @@ fn an_environment_writes_its_title_when_it_has_one() {
 #[test]
 fn an_environment_holds_no_uuid() {
     let blocks = concat!(
-        r#""broker":{"world":"orders-sim","#,
-        r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
+        r#""broker":{"world":"orders-sim"},"#,
+        r#""proxy":{"listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
     );
 
     // No file holds the UUID of an environment: `uuid` is a key that an environment does not have.
@@ -242,9 +217,9 @@ fn an_environment_writes_its_schema_registry() {
     //   listen: 0.0.0.0:8081
     let shop = Environment::new(
         name("shop"),
-        Instances::BrokerAlone {
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen("0.0.0.0:9092", "0.0.0.0:19092", "localhost")),
             broker: broker("shop"),
-            listen: listen("0.0.0.0:9092", "0.0.0.0:19092", "localhost"),
         },
     )
     .with_schema_registry(SchemaRegistry::BuiltIn {
@@ -254,8 +229,8 @@ fn an_environment_writes_its_schema_registry() {
     writes(
         &shop,
         concat!(
-            r#"{"name":"shop","broker":{"world":"shop","#,
-            r#""listen":{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092","advertise":"localhost"}},"#,
+            r#"{"name":"shop","broker":{"world":"shop"},"#,
+            r#""proxy":{"listen":{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092","advertise":"localhost"}},"#,
             r#""schema_registry":{"listen":"0.0.0.0:8081"}}"#,
         ),
     );
@@ -283,12 +258,12 @@ fn an_environment_writes_its_schema_registry() {
     );
 }
 
-// The three shapes
+// The two shapes
 
 const LISTEN: &str = r#"{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092-19191","advertise":"localhost"}"#;
 
 #[test]
-fn blocks_that_make_none_of_the_three_shapes_are_an_error() {
+fn blocks_that_make_none_of_the_two_shapes_are_an_error() {
     let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
 
     rejects(
@@ -305,13 +280,31 @@ fn blocks_that_make_none_of_the_three_shapes_are_an_error() {
         ),
         "environment \"shop\" has a proxy with an upstream, and a broker too",
     );
+}
+
+#[test]
+fn no_broker_runs_alone() {
+    let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
+
+    // broker:
+    //   world: shop
     rejects(
         r#"{"name":"shop","broker":{"world":"shop"}}"#.to_owned(),
-        "environment \"shop\" has a broker alone, and a broker alone needs listeners",
+        "environment \"shop\" has a broker and no proxy: a broker stands behind a proxy",
     );
+    // broker:
+    //   world: shop
+    //   listen: { bootstrap: 0.0.0.0:9092, brokers: 0.0.0.0:19092-19191, advertise: localhost }
     rejects(
-        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
-        "environment \"shop\" has a broker behind a proxy, so only the proxy has listeners",
+        format!(r#"{{"name":"shop","broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
+        "environment \"shop\" has a broker with listeners of its own: clients reach a broker through its proxy",
+    );
+    // A `listen` of a broker is an error whatever it holds, and also behind a proxy.
+    rejects(
+        format!(
+            r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop","listen":"0.0.0.0:9092"}}}}"#
+        ),
+        "environment \"shop\" has a broker with listeners of its own: clients reach a broker through its proxy",
     );
 }
 
@@ -327,13 +320,13 @@ fn a_schema_registry_that_does_not_fit_the_shape_is_an_error() {
     );
     rejects(
         format!(
-            r#"{{"name":"shop","broker":{{"world":"shop","listen":{LISTEN}}},"schema_registry":{{"url":"http://registry:8081"}}}}"#
+            r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop"}},"schema_registry":{{"url":"http://registry:8081"}}}}"#
         ),
         "environment \"shop\" has a broker, so its schema registry is the built-in one",
     );
     rejects(
         format!(
-            r#"{{"name":"shop","broker":{{"world":"shop","listen":{LISTEN}}},"schema_registry":{{"listen":"127.0.0.1:9092"}}}}"#
+            r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop"}},"schema_registry":{{"listen":"127.0.0.1:9092"}}}}"#
         ),
         "environment \"shop\" has its schema registry and a Kafka listener both on 127.0.0.1:9092",
     );
@@ -344,11 +337,11 @@ fn a_key_that_no_block_has_is_an_error() {
     let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
 
     rejects(
-        format!(r#"{{"name":"shop","brokr":{{"world":"shop","listen":{LISTEN}}}}}"#),
+        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"brokr":{{"world":"shop"}}}}"#),
         "unknown field `brokr`",
     );
     rejects(
-        format!(r#"{{"name":"shop","broker":{{"wrld":"shop","listen":{LISTEN}}}}}"#),
+        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"wrld":"shop"}}}}"#),
         "unknown field `wrld`",
     );
     rejects(
@@ -356,13 +349,10 @@ fn a_key_that_no_block_has_is_an_error() {
         "unknown field `recordings`",
     );
     rejects(
-        format!(r#"{{"broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
+        format!(r#"{{"proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop"}}}}"#),
         "missing field `name`",
     );
-    rejects(
-        r#"{"name":"shop","broker":{"listen":null}}"#.to_owned(),
-        "missing field `world`",
-    );
+    rejects(r#"{"name":"shop","broker":{}}"#.to_owned(), "missing field `world`");
 }
 
 #[test]
@@ -370,11 +360,11 @@ fn a_value_that_breaks_the_rule_of_its_type_is_an_error() {
     let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
 
     rejects(
-        format!(r#"{{"name":"shop-","broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
+        format!(r#"{{"name":"shop-","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop"}}}}"#),
         "environment name \"shop-\" starts or ends with a hyphen",
     );
     rejects(
-        format!(r#"{{"name":"shop","broker":{{"world":"","listen":{LISTEN}}}}}"#),
+        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":""}}}}"#),
         "world name \"\" is empty",
     );
     rejects(

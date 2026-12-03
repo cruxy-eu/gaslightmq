@@ -64,8 +64,7 @@ impl ProxyDefinition {
 
 /// The broker of an environment: the world it answers from.
 ///
-/// A broker behind a proxy has no listeners, because clients reach it through the proxy.
-/// A broker alone has its own, and the [`Instances`] of the environment hold them.
+/// A broker has no listeners, because clients reach it through the proxy of its environment, and through nothing else.
 ///
 /// ```
 /// use gaslightmq_environment::prelude::*;
@@ -91,33 +90,33 @@ impl BrokerDefinition {
     }
 }
 
-/// The instances that run together in one environment: one of three shapes.
+/// The instances that run together in one environment: a proxy, and what stands behind it.
 ///
-/// | Shape | Clients connect to | Truth comes from |
-/// |---|---|---|
-/// | [`ProxyInFrontOfCluster`](Self::ProxyInFrontOfCluster) | The proxy. | A real cluster. |
-/// | [`ProxyInFrontOfBroker`](Self::ProxyInFrontOfBroker) | The proxy. | The broker, which the proxy reaches without a socket. |
-/// | [`BrokerAlone`](Self::BrokerAlone) | The broker. Nothing lies. | The broker. |
+/// | Shape | Truth comes from |
+/// |---|---|
+/// | [`ProxyInFrontOfCluster`](Self::ProxyInFrontOfCluster) | A real cluster. |
+/// | [`ProxyInFrontOfBroker`](Self::ProxyInFrontOfBroker) | The broker, which the proxy reaches without a socket. |
 ///
-/// Whatever the shape, there is one set of [`Listeners`]: those that clients connect to.
+/// Clients connect to the proxy, whatever the shape, so the [`Listeners`] of the proxy are the only ones.
+/// No broker runs alone: a fake cluster that nobody lies about is a proxy in front of a broker, with no rule armed.
 ///
 /// ```
 /// use gaslightmq_environment::prelude::*;
 ///
 /// let listen = Listeners::new(
-///     "0.0.0.0:39092".parse().expect("a listen address"),
-///     "0.0.0.0:39093-39192".parse().expect("broker listeners"),
+///     "0.0.0.0:29092".parse().expect("a listen address"),
+///     "0.0.0.0:29093-29192".parse().expect("broker listeners"),
 ///     "localhost".parse().expect("a host name"),
 /// )
 /// .expect("a bootstrap port outside the ports of the brokers");
-/// let instances = Instances::BrokerAlone {
-///     broker: BrokerDefinition::new("orders-sim".parse()?),
-///     listen: listen.clone(),
+/// let instances = Instances::ProxyInFrontOfBroker {
+///     proxy: ProxyDefinition::new(listen.clone()),
+///     broker: BrokerDefinition::new("orders-world".parse()?),
 /// };
 ///
 /// assert_eq!(instances.listeners(), &listen);
-/// assert!(instances.proxy().is_none());
-/// assert_eq!(instances.to_string(), "a broker alone");
+/// assert!(instances.upstream().is_none());
+/// assert_eq!(instances.to_string(), "a proxy in front of a broker");
 /// # Ok::<(), WorldNameError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,28 +128,20 @@ pub enum Instances {
         /// The real cluster behind it.
         upstream: Upstream,
     },
-    /// A proxy in front of a broker of the same environment: a fake cluster that lies.
+    /// A proxy in front of a broker of the same environment: a fake cluster.
     ProxyInFrontOfBroker {
         /// The proxy.
         proxy: ProxyDefinition,
         /// The broker behind it.
         broker: BrokerDefinition,
     },
-    /// A broker with its own listeners and no proxy: a truthful fake cluster.
-    BrokerAlone {
-        /// The broker.
-        broker: BrokerDefinition,
-        /// Where the broker listens.
-        listen: Listeners,
-    },
 }
 
 impl Instances {
-    /// The proxy, when the environment has one.
-    pub fn proxy(&self) -> Option<&ProxyDefinition> {
+    /// The proxy, which every environment has.
+    pub fn proxy(&self) -> &ProxyDefinition {
         match self {
-            Self::ProxyInFrontOfCluster { proxy, .. } | Self::ProxyInFrontOfBroker { proxy, .. } => Some(proxy),
-            Self::BrokerAlone { .. } => None,
+            Self::ProxyInFrontOfCluster { proxy, .. } | Self::ProxyInFrontOfBroker { proxy, .. } => proxy,
         }
     }
 
@@ -158,7 +149,7 @@ impl Instances {
     pub fn broker(&self) -> Option<&BrokerDefinition> {
         match self {
             Self::ProxyInFrontOfCluster { .. } => None,
-            Self::ProxyInFrontOfBroker { broker, .. } | Self::BrokerAlone { broker, .. } => Some(broker),
+            Self::ProxyInFrontOfBroker { broker, .. } => Some(broker),
         }
     }
 
@@ -166,16 +157,13 @@ impl Instances {
     pub fn upstream(&self) -> Option<&Upstream> {
         match self {
             Self::ProxyInFrontOfCluster { upstream, .. } => Some(upstream),
-            Self::ProxyInFrontOfBroker { .. } | Self::BrokerAlone { .. } => None,
+            Self::ProxyInFrontOfBroker { .. } => None,
         }
     }
 
-    /// The listeners that clients connect to: those of the proxy, or those of a broker alone.
+    /// The listeners that clients connect to: those of the proxy.
     pub fn listeners(&self) -> &Listeners {
-        match self {
-            Self::ProxyInFrontOfCluster { proxy, .. } | Self::ProxyInFrontOfBroker { proxy, .. } => proxy.listen(),
-            Self::BrokerAlone { listen, .. } => listen,
-        }
+        self.proxy().listen()
     }
 
     /// The recording mode when nothing sets one.
@@ -185,14 +173,13 @@ impl Instances {
     pub fn default_recording(&self) -> RecordingMode {
         match self {
             Self::ProxyInFrontOfCluster { .. } => RecordingMode::MetadataOnly,
-            Self::ProxyInFrontOfBroker { .. } | Self::BrokerAlone { .. } => RecordingMode::Full,
+            Self::ProxyInFrontOfBroker { .. } => RecordingMode::Full,
         }
     }
 
     fn listeners_mut(&mut self) -> &mut Listeners {
         match self {
             Self::ProxyInFrontOfCluster { proxy, .. } | Self::ProxyInFrontOfBroker { proxy, .. } => &mut proxy.listen,
-            Self::BrokerAlone { listen, .. } => listen,
         }
     }
 }
@@ -203,19 +190,18 @@ impl fmt::Display for Instances {
         f.write_str(match self {
             Self::ProxyInFrontOfCluster { .. } => "a proxy in front of a real cluster",
             Self::ProxyInFrontOfBroker { .. } => "a proxy in front of a broker",
-            Self::BrokerAlone { .. } => "a broker alone",
         })
     }
 }
 
-/// A named definition of instances that run together: a proxy, a broker, or a proxy in front of a broker.
+/// A named definition of instances that run together: a proxy in front of a real cluster, or in front of a broker.
 ///
 /// An environment says where its instances listen and what stands behind them.
 /// It can also name a [`SchemaRegistry`].
 ///
 /// An environment holds together:
 ///
-/// - its instances are one of the three shapes of [`Instances`],
+/// - its instances are one of the two shapes of [`Instances`],
 /// - a built-in schema registry stands next to a broker, and a real one next to a real cluster,
 /// - a built-in schema registry takes no port of a Kafka listener.
 ///
@@ -361,7 +347,7 @@ impl Environment {
     /// The recording mode that the environment names, or `None` when it leaves the mode to another
     /// [source](crate::SettingSource).
     pub fn recording(&self) -> Option<RecordingMode> {
-        self.instances.proxy().and_then(ProxyDefinition::recording)
+        self.instances.proxy().recording()
     }
 
     /// The first address that a listener of this environment and a listener of `other` would both listen on.
@@ -377,8 +363,11 @@ impl Environment {
     ///     let brokers = brokers.parse().expect("broker listeners");
     ///     let listen = Listeners::new(bootstrap, brokers, "localhost".parse().expect("a host name"))
     ///         .expect("a bootstrap port outside the ports of the brokers");
-    ///     let broker = BrokerDefinition::new("shop".parse().expect("a world name"));
-    ///     Environment::new(name.parse().expect("an environment name"), Instances::BrokerAlone { broker, listen })
+    ///     let instances = Instances::ProxyInFrontOfBroker {
+    ///         proxy: ProxyDefinition::new(listen),
+    ///         broker: BrokerDefinition::new("shop".parse().expect("a world name")),
+    ///     };
+    ///     Environment::new(name.parse().expect("an environment name"), instances)
     /// };
     /// let shop = broker("shop", "0.0.0.0:9092", "0.0.0.0:19092-19094");
     /// let tests = broker("tests", "127.0.0.1:29092", "127.0.0.1:19094-19096");
@@ -444,12 +433,15 @@ pub enum EnvironmentError {
         .name.as_str()
     )]
     TwoBackends { name: EnvironmentName },
-    /// The environment has a broker and no proxy, and the broker has no listeners.
-    #[error("environment {:?} has a broker alone, and a broker alone needs listeners", .name.as_str())]
-    BrokerWithoutListeners { name: EnvironmentName },
-    /// The broker stands behind a proxy, and it has listeners of its own.
-    #[error("environment {:?} has a broker behind a proxy, so only the proxy has listeners", .name.as_str())]
-    BrokerListensBehindProxy { name: EnvironmentName },
+    /// The environment has a broker and no proxy. No broker runs alone.
+    #[error("environment {:?} has a broker and no proxy: a broker stands behind a proxy", .name.as_str())]
+    BrokerWithoutProxy { name: EnvironmentName },
+    /// The broker has listeners of its own.
+    #[error(
+        "environment {:?} has a broker with listeners of its own: clients reach a broker through its proxy",
+        .name.as_str()
+    )]
+    BrokerListens { name: EnvironmentName },
     /// The schema registry is the built-in one, and the environment has no broker.
     #[error("environment {:?} has no broker, so its schema registry is the real one, with a URL", .name.as_str())]
     BuiltInRegistryWithoutBroker { name: EnvironmentName },
@@ -474,8 +466,8 @@ impl EnvironmentError {
             Self::NoInstance { name }
             | Self::ProxyWithoutBackend { name }
             | Self::TwoBackends { name }
-            | Self::BrokerWithoutListeners { name }
-            | Self::BrokerListensBehindProxy { name }
+            | Self::BrokerWithoutProxy { name }
+            | Self::BrokerListens { name }
             | Self::BuiltInRegistryWithoutBroker { name }
             | Self::RealRegistryNextToBroker { name }
             | Self::RegistryAmongListeners { name, .. } => name,
@@ -518,13 +510,6 @@ mod tests {
         }
     }
 
-    fn alone() -> Instances {
-        Instances::BrokerAlone {
-            broker: broker("orders-sim"),
-            listen: listen("0.0.0.0:39092", "0.0.0.0:39093-39192"),
-        }
-    }
-
     fn built_in(address: &str) -> SchemaRegistry {
         SchemaRegistry::BuiltIn {
             listen: address.parse().unwrap(),
@@ -540,26 +525,20 @@ mod tests {
     #[test]
     fn each_shape_says_what_it_has() {
         let cluster = in_front_of_cluster();
-        assert!(cluster.proxy().is_some() && cluster.broker().is_none() && cluster.upstream().is_some());
+        assert!(cluster.broker().is_none() && cluster.upstream().is_some());
         assert_eq!(cluster.listeners(), &listen("0.0.0.0:9092", "0.0.0.0:19092-19191"));
         assert_eq!(cluster.to_string(), "a proxy in front of a real cluster");
 
         let fake = in_front_of_broker();
-        assert!(fake.proxy().is_some() && fake.broker().is_some() && fake.upstream().is_none());
+        assert!(fake.broker().is_some() && fake.upstream().is_none());
         assert_eq!(fake.listeners(), &listen("0.0.0.0:29092", "0.0.0.0:29093-29192"));
         assert_eq!(fake.to_string(), "a proxy in front of a broker");
-
-        let truthful = alone();
-        assert!(truthful.proxy().is_none() && truthful.broker().is_some() && truthful.upstream().is_none());
-        assert_eq!(truthful.listeners(), &listen("0.0.0.0:39092", "0.0.0.0:39093-39192"));
-        assert_eq!(truthful.to_string(), "a broker alone");
     }
 
     #[test]
     fn a_recording_in_front_of_a_real_cluster_keeps_metadata_only_by_default() {
         assert_eq!(in_front_of_cluster().default_recording(), RecordingMode::MetadataOnly);
         assert_eq!(in_front_of_broker().default_recording(), RecordingMode::Full);
-        assert_eq!(alone().default_recording(), RecordingMode::Full);
     }
 
     #[test]
@@ -583,14 +562,13 @@ mod tests {
         let staging = Environment::new(name("staging"), in_front_of_cluster());
         assert_eq!(staging.world(), None);
         assert_eq!(staging.recording(), None);
-        assert_eq!(Environment::new(name("plain"), alone()).recording(), None);
     }
 
     #[test]
     fn another_advertised_host_changes_the_listeners_that_clients_connect_to() {
         let host: HostName = "gaslight.staging".parse().unwrap();
 
-        for instances in [in_front_of_cluster(), in_front_of_broker(), alone()] {
+        for instances in [in_front_of_cluster(), in_front_of_broker()] {
             let before = Environment::new(name("shop"), instances);
             let after = before.clone().with_advertised_host(host.clone());
 
@@ -602,12 +580,10 @@ mod tests {
 
     #[test]
     fn a_built_in_registry_stands_next_to_a_broker() {
-        for instances in [in_front_of_broker(), alone()] {
-            let environment = Environment::new(name("shop"), instances)
-                .with_schema_registry(built_in("0.0.0.0:8081"))
-                .unwrap();
-            assert_eq!(environment.schema_registry(), Some(&built_in("0.0.0.0:8081")));
-        }
+        let environment = Environment::new(name("shop"), in_front_of_broker())
+            .with_schema_registry(built_in("0.0.0.0:8081"))
+            .unwrap();
+        assert_eq!(environment.schema_registry(), Some(&built_in("0.0.0.0:8081")));
         assert_eq!(
             Environment::new(name("staging"), in_front_of_cluster()).with_schema_registry(built_in("0.0.0.0:8081")),
             Err(EnvironmentError::BuiltInRegistryWithoutBroker { name: name("staging") })
@@ -621,30 +597,28 @@ mod tests {
             .unwrap();
         assert_eq!(staging.schema_registry(), Some(&real()));
 
-        for instances in [in_front_of_broker(), alone()] {
-            assert_eq!(
-                Environment::new(name("shop"), instances).with_schema_registry(real()),
-                Err(EnvironmentError::RealRegistryNextToBroker { name: name("shop") })
-            );
-        }
+        assert_eq!(
+            Environment::new(name("shop"), in_front_of_broker()).with_schema_registry(real()),
+            Err(EnvironmentError::RealRegistryNextToBroker { name: name("shop") })
+        );
     }
 
     #[test]
     fn a_built_in_registry_takes_no_port_of_a_kafka_listener() {
-        let environment = || Environment::new(name("shop"), alone());
+        let environment = || Environment::new(name("shop"), in_front_of_broker());
 
         assert_eq!(
-            environment().with_schema_registry(built_in("127.0.0.1:39092")),
+            environment().with_schema_registry(built_in("127.0.0.1:29092")),
             Err(EnvironmentError::RegistryAmongListeners {
                 name: name("shop"),
-                address: "127.0.0.1:39092".parse().unwrap()
+                address: "127.0.0.1:29092".parse().unwrap()
             })
         );
         assert_eq!(
-            environment().with_schema_registry(built_in("0.0.0.0:39100")),
+            environment().with_schema_registry(built_in("0.0.0.0:29100")),
             Err(EnvironmentError::RegistryAmongListeners {
                 name: name("shop"),
-                address: "0.0.0.0:39100".parse().unwrap()
+                address: "0.0.0.0:29100".parse().unwrap()
             })
         );
         assert!(environment().with_schema_registry(built_in("0.0.0.0:0")).is_ok());
@@ -652,15 +626,15 @@ mod tests {
 
     #[test]
     fn environments_share_a_listener_when_their_ports_meet() {
-        let shop = Environment::new(name("shop"), alone())
+        let shop = Environment::new(name("shop"), in_front_of_broker())
             .with_schema_registry(built_in("0.0.0.0:8081"))
             .unwrap();
         let on = |bootstrap: &str, brokers: &str| {
             Environment::new(
                 name("other"),
-                Instances::BrokerAlone {
+                Instances::ProxyInFrontOfBroker {
+                    proxy: ProxyDefinition::new(listen(bootstrap, brokers)),
                     broker: broker("other"),
-                    listen: listen(bootstrap, brokers),
                 },
             )
         };
@@ -672,12 +646,12 @@ mod tests {
 
         assert_eq!(shared(&on("0.0.0.0:9092", "0.0.0.0:19092-19191")), None);
         assert_eq!(
-            shared(&on("0.0.0.0:39092", "0.0.0.0:19092-19191")).as_deref(),
-            Some("0.0.0.0:39092")
+            shared(&on("0.0.0.0:29092", "0.0.0.0:19092-19191")).as_deref(),
+            Some("0.0.0.0:29092")
         );
         assert_eq!(
-            shared(&on("0.0.0.0:9092", "0.0.0.0:39192-39200")).as_deref(),
-            Some("0.0.0.0:39192")
+            shared(&on("0.0.0.0:9092", "0.0.0.0:29192-29200")).as_deref(),
+            Some("0.0.0.0:29192")
         );
         // The schema registry is a listener too.
         assert_eq!(
@@ -693,7 +667,7 @@ mod tests {
             .as_deref(),
             Some("0.0.0.0:8081")
         );
-        assert_eq!(shared(&shop.clone()).as_deref(), Some("0.0.0.0:39093"));
+        assert_eq!(shared(&shop.clone()).as_deref(), Some("0.0.0.0:29093"));
     }
 
     #[test]
@@ -714,12 +688,12 @@ mod tests {
             "environment \"shop\" has a proxy with an upstream, and a broker too: a proxy stands in front of one of them"
         );
         assert_eq!(
-            message(EnvironmentError::BrokerWithoutListeners { name: shop.clone() }),
-            "environment \"shop\" has a broker alone, and a broker alone needs listeners"
+            message(EnvironmentError::BrokerWithoutProxy { name: shop.clone() }),
+            "environment \"shop\" has a broker and no proxy: a broker stands behind a proxy"
         );
         assert_eq!(
-            message(EnvironmentError::BrokerListensBehindProxy { name: shop.clone() }),
-            "environment \"shop\" has a broker behind a proxy, so only the proxy has listeners"
+            message(EnvironmentError::BrokerListens { name: shop.clone() }),
+            "environment \"shop\" has a broker with listeners of its own: clients reach a broker through its proxy"
         );
         assert_eq!(
             message(EnvironmentError::RealRegistryNextToBroker { name: shop.clone() }),

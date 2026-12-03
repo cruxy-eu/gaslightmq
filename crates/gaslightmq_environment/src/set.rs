@@ -21,8 +21,11 @@ use crate::name::EnvironmentName;
 ///     let brokers = brokers.parse().expect("broker listeners");
 ///     let listen = Listeners::new(bootstrap, brokers, "localhost".parse().expect("a host name"))
 ///         .expect("a bootstrap port outside the ports of the brokers");
-///     let broker = BrokerDefinition::new("shop".parse().expect("a world name"));
-///     Environment::new(name(environment), Instances::BrokerAlone { broker, listen })
+///     let instances = Instances::ProxyInFrontOfBroker {
+///         proxy: ProxyDefinition::new(listen),
+///         broker: BrokerDefinition::new("shop".parse().expect("a world name")),
+///     };
+///     Environment::new(name(environment), instances)
 /// };
 /// let set = EnvironmentSet::new([
 ///     broker("shop", "0.0.0.0:9092", "0.0.0.0:19092-19094"),
@@ -163,7 +166,7 @@ pub enum EnvironmentSetError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::{BrokerDefinition, Instances};
+    use crate::environment::{BrokerDefinition, Instances, ProxyDefinition};
     use crate::listeners::Listeners;
     use crate::name::WorldName;
 
@@ -175,7 +178,7 @@ mod tests {
         text.parse().unwrap()
     }
 
-    /// A broker alone, on a bootstrap port and the three ports after it.
+    /// A proxy in front of a broker, on a bootstrap port and the three ports after it.
     fn environment(text: &str, port: u16) -> Environment {
         let listen = Listeners::new(
             format!("0.0.0.0:{port}").parse().unwrap(),
@@ -184,7 +187,8 @@ mod tests {
         )
         .unwrap();
         let broker = BrokerDefinition::new(world(text));
-        Environment::new(name(text), Instances::BrokerAlone { broker, listen })
+        let proxy = ProxyDefinition::new(listen);
+        Environment::new(name(text), Instances::ProxyInFrontOfBroker { proxy, broker })
     }
 
     fn set() -> EnvironmentSet {

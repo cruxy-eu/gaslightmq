@@ -525,6 +525,5 @@ fn kind(instances: &Instances) -> String {
     match instances {
         Instances::ProxyInFrontOfCluster { upstream, .. } => format!("Proxy in front of {}", upstream.bootstrap()),
         Instances::ProxyInFrontOfBroker { .. } => "Proxy in front of a broker".to_owned(),
-        Instances::BrokerAlone { .. } => "Broker".to_owned(),
     }
 }
