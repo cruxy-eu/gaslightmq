@@ -121,7 +121,7 @@
 //! name: orders-sim
 //! title: The order cluster behind a proxy
 //! broker:
-//!   world: orders-sim
+//!   world: orders-world
 //! proxy:
 //!   listen:
 //!     bootstrap: 0.0.0.0:29092

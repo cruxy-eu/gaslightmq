@@ -69,8 +69,8 @@ impl ProxyDefinition {
 /// ```
 /// use gaslightmq_environment::prelude::*;
 ///
-/// let broker = BrokerDefinition::new("orders-sim".parse()?);
-/// assert_eq!(broker.world(), &WorldName::new("orders-sim")?);
+/// let broker = BrokerDefinition::new("orders-world".parse()?);
+/// assert_eq!(broker.world(), &WorldName::new("orders-world")?);
 /// # Ok::<(), WorldNameError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,14 +365,14 @@ impl Environment {
     ///         .expect("a bootstrap port outside the ports of the brokers");
     ///     let instances = Instances::ProxyInFrontOfBroker {
     ///         proxy: ProxyDefinition::new(listen),
-    ///         broker: BrokerDefinition::new("shop".parse().expect("a world name")),
+    ///         broker: BrokerDefinition::new("orders-world".parse().expect("a world name")),
     ///     };
     ///     Environment::new(name.parse().expect("an environment name"), instances)
     /// };
-    /// let shop = broker("shop", "0.0.0.0:9092", "0.0.0.0:19092-19094");
+    /// let checkout = broker("checkout-test", "0.0.0.0:9092", "0.0.0.0:19092-19094");
     /// let tests = broker("tests", "127.0.0.1:29092", "127.0.0.1:19094-19096");
     ///
-    /// assert_eq!(shop.shared_listener(&tests), Some("127.0.0.1:19094".parse()?));
+    /// assert_eq!(checkout.shared_listener(&tests), Some("127.0.0.1:19094".parse()?));
     /// # Ok::<(), ListenAddressError>(())
     /// ```
     pub fn shared_listener(&self, other: &Environment) -> Option<ListenAddress> {
@@ -506,7 +506,7 @@ mod tests {
     fn in_front_of_broker() -> Instances {
         Instances::ProxyInFrontOfBroker {
             proxy: ProxyDefinition::new(listen("0.0.0.0:29092", "0.0.0.0:29093-29192")),
-            broker: broker("orders-sim"),
+            broker: broker("orders-world"),
         }
     }
 
@@ -549,12 +549,12 @@ mod tests {
             name("orders-sim"),
             Instances::ProxyInFrontOfBroker {
                 proxy,
-                broker: broker("orders-sim"),
+                broker: broker("orders-world"),
             },
         );
 
         assert_eq!(fake.name(), "orders-sim");
-        assert_eq!(fake.world(), Some(&"orders-sim".parse().unwrap()));
+        assert_eq!(fake.world(), Some(&"orders-world".parse().unwrap()));
         assert_eq!(fake.recording(), Some(RecordingMode::Full));
         assert_eq!(fake.schema_registry(), None);
         assert_eq!(fake.listeners().bootstrap(), "0.0.0.0:29092".parse().unwrap());
@@ -569,7 +569,7 @@ mod tests {
         let host: HostName = "gaslight.staging".parse().unwrap();
 
         for instances in [in_front_of_cluster(), in_front_of_broker()] {
-            let before = Environment::new(name("shop"), instances);
+            let before = Environment::new(name("checkout-test"), instances);
             let after = before.clone().with_advertised_host(host.clone());
 
             assert_eq!(after.listeners().advertised_host(), &host);
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_built_in_registry_stands_next_to_a_broker() {
-        let environment = Environment::new(name("shop"), in_front_of_broker())
+        let environment = Environment::new(name("checkout-test"), in_front_of_broker())
             .with_schema_registry(built_in("0.0.0.0:8081"))
             .unwrap();
         assert_eq!(environment.schema_registry(), Some(&built_in("0.0.0.0:8081")));
@@ -598,26 +598,28 @@ mod tests {
         assert_eq!(staging.schema_registry(), Some(&real()));
 
         assert_eq!(
-            Environment::new(name("shop"), in_front_of_broker()).with_schema_registry(real()),
-            Err(EnvironmentError::RealRegistryNextToBroker { name: name("shop") })
+            Environment::new(name("checkout-test"), in_front_of_broker()).with_schema_registry(real()),
+            Err(EnvironmentError::RealRegistryNextToBroker {
+                name: name("checkout-test")
+            })
         );
     }
 
     #[test]
     fn a_built_in_registry_takes_no_port_of_a_kafka_listener() {
-        let environment = || Environment::new(name("shop"), in_front_of_broker());
+        let environment = || Environment::new(name("checkout-test"), in_front_of_broker());
 
         assert_eq!(
             environment().with_schema_registry(built_in("127.0.0.1:29092")),
             Err(EnvironmentError::RegistryAmongListeners {
-                name: name("shop"),
+                name: name("checkout-test"),
                 address: "127.0.0.1:29092".parse().unwrap()
             })
         );
         assert_eq!(
             environment().with_schema_registry(built_in("0.0.0.0:29100")),
             Err(EnvironmentError::RegistryAmongListeners {
-                name: name("shop"),
+                name: name("checkout-test"),
                 address: "0.0.0.0:29100".parse().unwrap()
             })
         );
@@ -626,7 +628,7 @@ mod tests {
 
     #[test]
     fn environments_share_a_listener_when_their_ports_meet() {
-        let shop = Environment::new(name("shop"), in_front_of_broker())
+        let checkout = Environment::new(name("checkout-test"), in_front_of_broker())
             .with_schema_registry(built_in("0.0.0.0:8081"))
             .unwrap();
         let on = |bootstrap: &str, brokers: &str| {
@@ -634,13 +636,13 @@ mod tests {
                 name("other"),
                 Instances::ProxyInFrontOfBroker {
                     proxy: ProxyDefinition::new(listen(bootstrap, brokers)),
-                    broker: broker("other"),
+                    broker: broker("orders-world"),
                 },
             )
         };
         let shared = |other: &Environment| {
-            let shared = shop.shared_listener(other);
-            assert_eq!(other.shared_listener(&shop).is_some(), shared.is_some());
+            let shared = checkout.shared_listener(other);
+            assert_eq!(other.shared_listener(&checkout).is_some(), shared.is_some());
             shared.map(|address| address.to_string())
         };
 
@@ -667,44 +669,44 @@ mod tests {
             .as_deref(),
             Some("0.0.0.0:8081")
         );
-        assert_eq!(shared(&shop.clone()).as_deref(), Some("0.0.0.0:29093"));
+        assert_eq!(shared(&checkout.clone()).as_deref(), Some("0.0.0.0:29093"));
     }
 
     #[test]
     fn the_error_names_the_environment() {
-        let shop = name("shop");
+        let checkout = name("checkout-test");
         let message = |error: EnvironmentError| error.to_string();
 
         assert_eq!(
-            message(EnvironmentError::NoInstance { name: shop.clone() }),
-            "environment \"shop\" has neither a proxy nor a broker"
+            message(EnvironmentError::NoInstance { name: checkout.clone() }),
+            "environment \"checkout-test\" has neither a proxy nor a broker"
         );
         assert_eq!(
-            message(EnvironmentError::ProxyWithoutBackend { name: shop.clone() }),
-            "environment \"shop\" has a proxy without an upstream, and no broker for it to stand in front of"
+            message(EnvironmentError::ProxyWithoutBackend { name: checkout.clone() }),
+            "environment \"checkout-test\" has a proxy without an upstream, and no broker for it to stand in front of"
         );
         assert_eq!(
-            message(EnvironmentError::TwoBackends { name: shop.clone() }),
-            "environment \"shop\" has a proxy with an upstream, and a broker too: a proxy stands in front of one of them"
+            message(EnvironmentError::TwoBackends { name: checkout.clone() }),
+            "environment \"checkout-test\" has a proxy with an upstream, and a broker too: a proxy stands in front of one of them"
         );
         assert_eq!(
-            message(EnvironmentError::BrokerWithoutProxy { name: shop.clone() }),
-            "environment \"shop\" has a broker and no proxy: a broker stands behind a proxy"
+            message(EnvironmentError::BrokerWithoutProxy { name: checkout.clone() }),
+            "environment \"checkout-test\" has a broker and no proxy: a broker stands behind a proxy"
         );
         assert_eq!(
-            message(EnvironmentError::BrokerListens { name: shop.clone() }),
-            "environment \"shop\" has a broker with listeners of its own: clients reach a broker through its proxy"
+            message(EnvironmentError::BrokerListens { name: checkout.clone() }),
+            "environment \"checkout-test\" has a broker with listeners of its own: clients reach a broker through its proxy"
         );
         assert_eq!(
-            message(EnvironmentError::RealRegistryNextToBroker { name: shop.clone() }),
-            "environment \"shop\" has a broker, so its schema registry is the built-in one, with an address to listen on"
+            message(EnvironmentError::RealRegistryNextToBroker { name: checkout.clone() }),
+            "environment \"checkout-test\" has a broker, so its schema registry is the built-in one, with an address to listen on"
         );
         assert_eq!(
             message(EnvironmentError::RegistryAmongListeners {
-                name: shop,
+                name: checkout,
                 address: "0.0.0.0:9092".parse().unwrap()
             }),
-            "environment \"shop\" has its schema registry and a Kafka listener both on 0.0.0.0:9092"
+            "environment \"checkout-test\" has its schema registry and a Kafka listener both on 0.0.0.0:9092"
         );
     }
 

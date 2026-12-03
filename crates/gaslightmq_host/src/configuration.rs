@@ -312,7 +312,7 @@ impl EnvironmentConfiguration {
 ///     "orders-sim".parse().expect("an environment name"),
 ///     Instances::ProxyInFrontOfBroker {
 ///         proxy: ProxyDefinition::new(listen),
-///         broker: BrokerDefinition::new("orders-sim".parse().expect("a world name")),
+///         broker: BrokerDefinition::new("orders-world".parse().expect("a world name")),
 ///     },
 /// );
 ///
