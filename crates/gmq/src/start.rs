@@ -1,125 +1,332 @@
-//! `gmq start --upstream`: a proxy in front of a real cluster, with the control plane and the UI in front of it.
+//! `gmq start` and `gmq run`: the environments of a process, with the control plane and the UI in front of them.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use gaslightmq_control_api::journal::ChangeSurface;
+use gaslightmq_control_api::scenario::{Mode, ScenarioName, ScenarioPosition};
 use gaslightmq_control_server::{ControlServer, ControlServerConfiguration};
 use gaslightmq_definition_api::Store;
 use gaslightmq_engine::Recordings;
-use gaslightmq_environment::{AdvertisedListeners, Environment};
-use gaslightmq_host::{EnvironmentConfiguration, Host, HostConfiguration, RunId};
+use gaslightmq_environment::{AdvertisedListeners, Environment, EnvironmentSet, WorkspaceSettings};
+use gaslightmq_host::{EnvironmentConfiguration, Host, HostChange, HostChangesError, HostConfiguration, RunId};
 use gaslightmq_lie_api::Lies;
-use gaslightmq_recording_segments::{SegmentConfiguration, SegmentStorage};
-use gaslightmq_recording_segments_fs::{FileBacking, FileConfiguration};
+use gaslightmq_recording_segments::SegmentStorage;
+use gaslightmq_recording_segments_fs::FileBacking;
 use gaslightmq_workspace::{MemoryContext, Stores, WorkspaceContext};
-use gaslightmq_workspace_fs::{FileContext, FileStores};
-
+use gaslightmq_workspace_fs::{FileContext, FileStores, SettingsFile};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::advertised::AdvertisedListenersFlag;
-use crate::cli::StartFlags;
+use crate::cli::{EnvironmentFlags, ProcessFlags, RunFlags, Start, StartFlags};
+use crate::configuration::{self, RecordingsConfiguration};
 use crate::error::StartError;
-use crate::report::{Holding, Running};
+use crate::report::{Ended, Holding, Running, RunningEnvironment, Step};
 use crate::stop::StopSignals;
 
-/// Runs the proxy that the flags describe, until a signal stops it.
-///
-/// It opens the files of the workspace when the flags name one, and keeps every definition in memory otherwise.
-/// A workspace keeps the recordings too, in the segment layout on files under `recordings.directory`, and a process
-/// without one keeps them in memory: a proxy that someone starts in any directory writes nothing there.
-/// The proxy starts first, and the control plane in front of it once it accepts connections.
-/// It prints where everything listens, and `ready` last.
+/// Runs the environments that the flags start, until a signal stops them.
 ///
 /// # Errors
 ///
 /// [`StartError`] when something did not start. Nothing runs then.
 pub(crate) async fn start(flags: StartFlags) -> Result<(), StartError> {
-    let environment = flags
-        .environment()
-        .map_err(|error| StartError::ListenersMeet { error })?;
-    let environment = match flags.advertised_listeners {
-        AdvertisedListenersFlag::Given(_) => environment,
-        AdvertisedListenersFlag::FromTheInput => {
-            environment.with_advertised_listeners(advertised_of_the_input().await?)
-        }
+    let start = flags.start();
+    let launch = Launch {
+        start,
+        environment: &flags.environment,
+        scenario: flags.scenario.clone(),
+        process: &flags.process,
+        ending: Ending::Signal,
     };
-    let control = flags.control.configuration();
-    match flags.workspace.workspace.clone() {
-        Some(directory) => {
-            let access = flags.workspace.access();
-            let stores =
-                FileStores::open(directory.clone(), access)
-                    .await
-                    .map_err(|error| StartError::WorkspaceUnreadable {
-                        directory: directory.clone(),
-                        error,
-                    })?;
-            // `recordings.directory`, which is `recordings` until `gaslight.yaml` is read and says otherwise.
-            let recordings = directory.join(RECORDINGS_DIRECTORY);
-            let backing = FileBacking::new(recordings.clone(), FileConfiguration::new());
-            let storage = Recordings::new(SegmentStorage::new(backing, SegmentConfiguration::new()));
-            let holding = Holding::Files {
-                directory,
-                access,
-                recordings,
-            };
-            serve(FileContext::new(stores), Some(storage), holding, &environment, control).await
+    launch.run().await
+}
+
+/// Runs one environment with the scenario of the flags, until the scenario ends or a signal stops it.
+///
+/// # Errors
+///
+/// [`StartError`] when something did not start, the scenario among them. Nothing runs then.
+pub(crate) async fn run(flags: RunFlags) -> Result<(), StartError> {
+    let start = flags.start();
+    let launch = Launch {
+        start,
+        environment: &flags.flags,
+        scenario: Some(flags.scenario.clone()),
+        process: &flags.process,
+        ending: Ending::Scenario,
+    };
+    launch.run().await
+}
+
+/// What ends a process that runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// A signal: `gmq start`.
+    Signal,
+    /// A Sequence that ran its last step, or a signal: `gmq run`, which runs one environment.
+    Scenario,
+}
+
+/// A start of `gmq`, with the flags it reads.
+struct Launch<'a> {
+    start: Start,
+    environment: &'a EnvironmentFlags,
+    scenario: Option<ScenarioName>,
+    process: &'a ProcessFlags,
+    ending: Ending,
+}
+
+impl Launch<'_> {
+    /// Reads the settings and the files of the workspace, when the start has one, and runs the environments over
+    /// them.
+    ///
+    /// The workspace is the directory of `--workspace`, or the directory that the command runs in when the start
+    /// names something of a workspace: a saved environment or a scenario. A start that names nothing of one, such
+    /// as `--upstream` alone, keeps every definition and every recording in memory: it writes nothing in the
+    /// directory that someone starts it in.
+    async fn run(self) -> Result<(), StartError> {
+        // The input names the advertised listeners before anything starts: the ports of a container are published
+        // only once it runs.
+        let from_the_input = match self.environment.reached.advertised_listeners {
+            Some(AdvertisedListenersFlag::FromTheInput) => Some(advertised_of_the_input().await?),
+            _ => None,
+        };
+        let names_something = matches!(self.start, Start::Saved { .. }) || self.scenario.is_some();
+        let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let Some(directory) = self.process.workspace.directory(names_something, &here) else {
+            let settings = WorkspaceSettings::default();
+            return self
+                .serve(MemoryContext::new(), None, Holding::Memory, &settings, from_the_input)
+                .await;
+        };
+
+        let settings =
+            SettingsFile::in_workspace(&directory)
+                .read()
+                .await
+                .map_err(|error| StartError::SettingsUnreadable {
+                    directory: directory.clone(),
+                    error,
+                })?;
+        let access = configuration::access(&self.process.workspace, &settings);
+        let recordings = RecordingsConfiguration::of(&directory, &settings.recordings)?;
+        let stores =
+            FileStores::open(directory.clone(), access)
+                .await
+                .map_err(|error| StartError::WorkspaceUnreadable {
+                    directory: directory.clone(),
+                    error,
+                })?;
+        let holding = Holding::Files {
+            directory,
+            access,
+            recordings: recordings.directory.clone(),
+        };
+        let backing = FileBacking::new(recordings.directory, recordings.files);
+        let storage =
+            Recordings::with_configuration(SegmentStorage::new(backing, recordings.segments), recordings.reading);
+        self.serve(
+            FileContext::new(stores),
+            Some(storage),
+            holding,
+            &settings,
+            from_the_input,
+        )
+        .await
+    }
+
+    /// Starts the environments of the start over the stores of `context`, with their recordings in `recordings` or
+    /// in memory, and the control plane in front of them, and stops everything once the start ends.
+    async fn serve<C: WorkspaceContext + 'static>(
+        self,
+        context: C,
+        recordings: Option<Recordings>,
+        holding: Holding,
+        settings: &WorkspaceSettings,
+        from_the_input: Option<AdvertisedListeners>,
+    ) -> Result<(), StartError> {
+        let environments = self.environments(&context, &holding, settings).await?;
+        configuration::one_environment(&environments, self.environment, self.scenario.as_ref())?;
+        let environments: Vec<Environment> = environments
+            .into_iter()
+            .map(|environment| configuration::reached(environment, &self.environment.reached, from_the_input.clone()))
+            .collect();
+        let configurations = environments
+            .iter()
+            .map(|environment| configuration::environment(environment, settings))
+            .collect::<Result<Vec<EnvironmentConfiguration>, StartError>>()?;
+        let control = configuration::control(&self.process.control, settings)?;
+
+        let run = random_run()?;
+        let signals = StopSignals::listen()?;
+        let host = Host::new(HostConfiguration::default(), context, lies(), run);
+        // Without a workspace, the host keeps its recordings in memory.
+        let host = Arc::new(match recordings {
+            Some(recordings) => host.with_recordings(recordings),
+            None => host,
+        });
+        // The changes from before the scenario activates, so that `gmq run` misses no step of it.
+        let mut changes = host.changes();
+        let started = match self.start_all(&host, configurations, control).await {
+            Ok(started) => started,
+            Err(error) => {
+                host.stop_all().await;
+                return Err(error);
+            }
+        };
+        let Started {
+            server,
+            scenario,
+            recording,
+        } = started;
+
+        let running = Running {
+            run,
+            holding,
+            environments: environments
+                .iter()
+                .map(|environment| running_environment(&host, environment, scenario.clone(), recording.clone()))
+                .collect(),
+            control: server.as_ref().map(ControlServer::address),
+        };
+        println!("{running}");
+
+        match (self.ending, &environments[..]) {
+            (Ending::Scenario, [environment]) => {
+                let scenario = scenario.expect("a run activates its scenario");
+                let mode = mode_of(&host, &scenario.scenario).await?;
+                tokio::select! {
+                    () = signals.wait() => {}
+                    () = follow(&host, &mut changes, environment, scenario, mode) => {}
+                }
+            }
+            _ => signals.wait().await,
         }
-        None => serve(MemoryContext::new(), None, Holding::Memory, &environment, control).await,
+        // The control plane stops first, so nobody starts an environment that is about to stop.
+        if let Some(server) = server {
+            server.stop().await;
+        }
+        host.stop_all().await;
+        Ok(())
+    }
+
+    /// The environments that the start starts: the saved environments of its names, or of `gaslight.yaml`, or the
+    /// one environment that its flags describe.
+    async fn environments<C: WorkspaceContext>(
+        &self,
+        context: &C,
+        holding: &Holding,
+        settings: &WorkspaceSettings,
+    ) -> Result<Vec<Environment>, StartError> {
+        let store = context.stores().environments();
+        match &self.start {
+            Start::Upstream { bootstrap } => {
+                let environment = configuration::described(self.environment, bootstrap)?;
+                // The environment of the flags is no definition of the workspace, so the workspace holds none of its
+                // name.
+                if store
+                    .get(environment.name())
+                    .await
+                    .map_err(|error| unread(&error))?
+                    .is_some()
+                {
+                    return Err(StartError::NameTaken {
+                        name: environment.name().clone(),
+                    });
+                }
+                Ok(vec![environment])
+            }
+            Start::Saved { names } => {
+                let file = match holding {
+                    Holding::Files { directory, .. } => directory.join(SettingsFile::NAME),
+                    Holding::Memory => PathBuf::from(SettingsFile::NAME),
+                };
+                let names = configuration::saved_names(names.clone(), settings, &file)?;
+                if self.ending == Ending::Scenario && names.len() > 1 {
+                    return Err(StartError::OneToRun { environments: names });
+                }
+                let mut saved = Vec::with_capacity(names.len());
+                for name in &names {
+                    let environment = store
+                        .get(name)
+                        .await
+                        .map_err(|error| unread(&error))?
+                        .ok_or_else(|| StartError::UnknownEnvironment { name: name.clone() })?;
+                    saved.push(environment);
+                }
+                let saved = EnvironmentSet::new(saved).map_err(|error| StartError::EnvironmentsMeet { error })?;
+                let together = saved
+                    .to_start(&names)
+                    .map_err(|error| StartError::EnvironmentsMeet { error })?;
+                Ok(together.into_iter().cloned().collect())
+            }
+        }
+    }
+
+    /// Starts every environment, the control plane in front of them, the scenario and the recording, in that order.
+    /// Whoever calls it stops the host when it fails.
+    async fn start_all<C: WorkspaceContext + 'static>(
+        &self,
+        host: &Arc<Host<C>>,
+        configurations: Vec<EnvironmentConfiguration>,
+        control: Option<ControlServerConfiguration>,
+    ) -> Result<Started, StartError> {
+        let names: Vec<_> = configurations
+            .iter()
+            .map(|configuration| configuration.name().clone())
+            .collect();
+        // The environments of the start are the ones that the process is healthy with.
+        host.start_with(configurations)
+            .await
+            .map_err(|error| StartError::ProxyNotStarted { error })?;
+        // One environment at most takes a scenario or a recording: `one_environment` refused the others.
+        let mut scenario = None;
+        let mut recording = None;
+        if let [name] = &names[..] {
+            if let Some(activated) = &self.scenario {
+                host.activate_scenario(name, activated, None, ChangeSurface::Cli)
+                    .await
+                    .map_err(|error| StartError::ScenarioNotActivated { error })?;
+                scenario = host.scenario_of(name).expect("the environment runs").active;
+            }
+            if self.environment.record {
+                let id = host
+                    .start_recording(name, None, ChangeSurface::Cli)
+                    .await
+                    .map_err(|error| StartError::RecordingNotStarted { error })?;
+                recording = Some(id);
+            }
+        }
+        let server = match control {
+            Some(configuration) => Some(
+                ControlServer::start(configuration, Arc::clone(host))
+                    .await
+                    .map_err(|error| StartError::ControlPlaneNotStarted { error })?,
+            ),
+            None => None,
+        };
+        Ok(Started {
+            server,
+            scenario,
+            recording,
+        })
     }
 }
 
-/// `recordings.directory`: where the recordings of a workspace are, below its directory.
-const RECORDINGS_DIRECTORY: &str = "recordings";
+/// What a start started next to its environments.
+struct Started {
+    server: Option<ControlServer>,
+    scenario: Option<ScenarioPosition>,
+    recording: Option<gaslightmq_control_api::journal::RecordingId>,
+}
 
-/// Starts the environment over the stores of `context`, with its recordings in `recordings` or in memory, and the
-/// control plane in front of it, and stops both once a signal comes.
-async fn serve<C: WorkspaceContext + 'static>(
-    context: C,
-    recordings: Option<Recordings>,
-    holding: Holding,
+/// An environment that runs, with where it listens, for the lines of the start.
+fn running_environment<C: WorkspaceContext>(
+    host: &Host<C>,
     environment: &Environment,
-    control: Option<ControlServerConfiguration>,
-) -> Result<(), StartError> {
-    // The environment of the flags is no definition of the workspace, so the workspace holds none of its name.
-    let held = context.stores().environments().get(environment.name()).await;
-    match held {
-        Ok(None) => {}
-        Ok(Some(_)) => {
-            return Err(StartError::NameTaken {
-                name: environment.name().clone(),
-            });
-        }
-        Err(error) => {
-            return Err(StartError::WorkspaceNotRead {
-                reason: error.to_string(),
-            });
-        }
-    }
-    let run = random_run()?;
-    let signals = StopSignals::listen()?;
-    let host = Host::new(HostConfiguration::default(), context, lies(), run);
-    // Without a workspace, the host keeps its recordings in memory.
-    let host = Arc::new(match recordings {
-        Some(recordings) => host.with_recordings(recordings),
-        None => host,
-    });
-    let configuration =
-        EnvironmentConfiguration::new(environment).expect("a host configures a proxy in front of a real cluster");
-    // The environment of the flags is the one that the process starts with: it is healthy while it runs.
-    host.start_with([configuration])
-        .await
-        .map_err(|error| StartError::ProxyNotStarted { error })?;
-    let server = match control {
-        Some(configuration) => match ControlServer::start(configuration, Arc::clone(&host)).await {
-            Ok(server) => Some(server),
-            Err(error) => {
-                host.stop_all().await;
-                return Err(StartError::ControlPlaneNotStarted { error });
-            }
-        },
-        None => None,
-    };
-
+    scenario: Option<ScenarioPosition>,
+    recording: Option<gaslightmq_control_api::journal::RecordingId>,
+) -> RunningEnvironment {
     let name = environment.name();
     let endpoints = host
         .endpoints(name)
@@ -133,26 +340,79 @@ async fn serve<C: WorkspaceContext + 'static>(
     let upstream = environment
         .instances()
         .upstream()
-        .expect("the flags describe a proxy in front of a real cluster")
+        .expect("a host runs a proxy in front of a real cluster alone")
         .bootstrap()
         .clone();
-    let running = Running {
-        run,
-        holding,
-        environment: name.clone(),
+    RunningEnvironment {
+        name: name.clone(),
         upstream,
         endpoints,
-        control: server.as_ref().map(ControlServer::address),
-    };
-    println!("{running}");
-
-    signals.wait().await;
-    // The control plane stops first, so nobody starts an environment that is about to stop.
-    if let Some(server) = server {
-        server.stop().await;
+        scenario,
+        recording,
     }
-    host.stop_all().await;
-    Ok(())
+}
+
+/// The mode of the scenario of that name, as the workspace holds it.
+async fn mode_of<C: WorkspaceContext>(host: &Host<C>, scenario: &ScenarioName) -> Result<Mode, StartError> {
+    let workspace = host.workspace().await;
+    let definition =
+        workspace
+            .stores()
+            .scenarios()
+            .get(scenario)
+            .await
+            .map_err(|error| StartError::WorkspaceNotRead {
+                reason: error.to_string(),
+            })?;
+    // The scenario activated, so the workspace has it: someone deleted it since, and it runs as it was.
+    Ok(definition.map_or(Mode::Live, |definition| definition.mode().clone()))
+}
+
+/// Prints each step of the scenario of the environment as it starts, and returns once a Sequence ran its last step.
+/// A scenario of another mode has no end, and this never returns for it.
+async fn follow<C: WorkspaceContext>(
+    host: &Host<C>,
+    changes: &mut gaslightmq_host::HostChanges,
+    environment: &Environment,
+    mut position: ScenarioPosition,
+    mode: Mode,
+) {
+    let name = environment.name();
+    let is_sequence = matches!(mode, Mode::Sequence(_));
+    loop {
+        if is_sequence && position.step.is_none() {
+            println!("{}", Ended(&position.scenario));
+            return;
+        }
+        match changes.next().await {
+            Ok(HostChange::ScenarioChanged { environment }) if environment == *name => {}
+            Ok(_) => continue,
+            // The changes that were missed may hold a step: ask where the scenario stands.
+            Err(HostChangesError::Missed { .. }) => {}
+            Err(HostChangesError::HostGone) => return std::future::pending().await,
+        }
+        let Ok(scenario) = host.scenario_of(name) else {
+            return std::future::pending().await;
+        };
+        match scenario.active {
+            Some(now) if now != position => {
+                if now.step.is_some() {
+                    println!("{}", Step(&now));
+                }
+                position = now;
+            }
+            Some(_) => {}
+            // Someone deactivated the scenario: it runs no more steps, and the process runs until a signal stops it.
+            None => return std::future::pending().await,
+        }
+    }
+}
+
+/// The definitions of the workspace could not be read: what the store said.
+fn unread(error: &impl ToString) -> StartError {
+    StartError::WorkspaceNotRead {
+        reason: error.to_string(),
+    }
 }
 
 /// The advertised listeners that the first line of the standard input names.

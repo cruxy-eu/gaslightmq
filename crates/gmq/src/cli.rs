@@ -1,18 +1,17 @@
 //! The commands of `gmq`, with their flags and the environment variables that stand in for them.
 //!
-//! A flag wins over its variable, and the variable over the default.
+//! A flag wins over its variable. Both win over the files of the workspace, and those over the default:
+//! [`configuration`](crate::configuration) puts them together.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use gaslightmq_control_api::scenario::ScenarioName;
 use gaslightmq_control_client::ControlPlaneAddress;
 use gaslightmq_control_server::ControlServerConfiguration;
-use gaslightmq_environment::{
-    AdvertisedListeners, BrokerListeners, Environment, EnvironmentName, HostName, Instances, ListenAddress, Listeners,
-    ListenersError, ProxyDefinition, ServerAddress, Upstream,
-};
-use gaslightmq_workspace_fs::Access;
+use gaslightmq_definition_api::WriteBack;
+use gaslightmq_environment::{BrokerListeners, EnvironmentName, HostName, ListenAddress, ServerAddress};
 
 use crate::advertised::{AdvertisedListenersFlag, advertised_listeners};
 use crate::brokers::broker_listeners;
@@ -48,12 +47,18 @@ pub(crate) enum LogLevel {
 /// What `gmq` does.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Start a proxy in front of a real Kafka cluster, whose bootstrap server `--upstream` names, with the control
-    /// plane and the UI in front of it.
+    /// Start environments, with the control plane and the UI in front of them, until a signal stops them.
     ///
-    /// The flags describe the environment of the proxy, without a file.
-    /// Without `--workspace`, every definition lives in memory, and nothing is written to disk.
+    /// `gmq start [<environment>…]` starts the saved environments of the workspace by their names, or the
+    /// `environments` of its `gaslight.yaml` when it names none. `gmq start --upstream <cluster>` starts a proxy in
+    /// front of a real cluster that no file describes: its flags do. The two forms do not mix.
     Start(StartFlags),
+    /// Start one environment with a scenario, and end once the scenario ended.
+    ///
+    /// `gmq run <environment> --scenario <scenario>`, or `gmq run --upstream <cluster> --scenario <scenario>`.
+    /// Without either, the environment is the one environment of `gaslight.yaml`.
+    /// A Sequence ends after its last step; a scenario of another mode runs until a signal stops it.
+    Run(RunFlags),
     /// Ask a process that runs to read the files of its workspace again, and print what changed.
     ///
     /// It fails with every error when the files do not read, or do not fit each other, and the process then
@@ -66,80 +71,174 @@ pub(crate) enum Command {
     Health(ControlFlags),
 }
 
-/// The flags of `gmq start --upstream`.
+/// The flags of `gmq start`.
 #[derive(Debug, Args)]
 pub(crate) struct StartFlags {
-    /// The bootstrap server of the real cluster: a host and a port.
-    #[arg(long, env = "GMQ_UPSTREAM", value_name = "HOST:PORT")]
-    pub(crate) upstream: ServerAddress,
-    /// The name of the environment of the proxy, which the control plane and the UI know it by.
-    #[arg(long, env = "GMQ_NAME", value_name = "NAME", default_value = "proxy")]
-    pub(crate) name: EnvironmentName,
-    /// Where clients connect first: the bootstrap listener of the proxy.
-    #[arg(long, env = "GMQ_LISTEN", value_name = "IP:PORT", default_value = "0.0.0.0:9092")]
-    pub(crate) listen: ListenAddress,
-    /// Where the brokers of the cluster listen in the proxy: a range of ports, one for each broker that the proxy
-    /// discovers; port 0, such as `127.0.0.1:0`, for a free port for each broker that the proxy discovers; or a pin
-    /// for every broker, such as `1=0.0.0.0:19092,2=0.0.0.0:19093`.
+    /// The saved environments of the workspace to start, by their names. Default: `environments` of
+    /// `gaslight.yaml`. `GMQ_ENV` names them with commas between them.
+    #[arg(id = NAMES, value_name = "ENVIRONMENT", env = "GMQ_ENV", value_delimiter = ',')]
+    pub(crate) environments: Vec<EnvironmentName>,
+    #[command(flatten)]
+    pub(crate) environment: EnvironmentFlags,
+    /// The scenario to activate once the environment runs. Default: none, and nothing is armed. It needs one
+    /// environment.
+    #[arg(long, env = "GMQ_SCENARIO", value_name = "SCENARIO")]
+    pub(crate) scenario: Option<ScenarioName>,
+    #[command(flatten)]
+    pub(crate) process: ProcessFlags,
+}
+
+/// The flags of `gmq run`.
+#[derive(Debug, Args)]
+pub(crate) struct RunFlags {
+    /// The saved environment of the workspace to run the scenario in, by its name. Default: the one environment of
+    /// `environments` of `gaslight.yaml`.
+    #[arg(id = NAMES, value_name = "ENVIRONMENT", env = "GMQ_ENV")]
+    pub(crate) environment: Option<EnvironmentName>,
+    #[command(flatten)]
+    pub(crate) flags: EnvironmentFlags,
+    /// The scenario to activate once the environment runs. The command ends with it.
+    #[arg(long, env = "GMQ_SCENARIO", value_name = "SCENARIO")]
+    pub(crate) scenario: ScenarioName,
+    #[command(flatten)]
+    pub(crate) process: ProcessFlags,
+}
+
+/// The ID of the names of saved environments, which the flags of an environment without a file are refused next to.
+const NAMES: &str = "names";
+
+/// The ID of the flags that say what stands behind the proxy of an environment without a file.
+const BEHIND: &str = "behind";
+
+/// What a start starts: saved environments of the workspace by their names, or one environment without a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The saved environments of these names, or of `environments` of `gaslight.yaml` when there are none.
+    Saved { names: Vec<EnvironmentName> },
+    /// A proxy in front of the real cluster of this bootstrap server, which no file describes.
+    Upstream { bootstrap: ServerAddress },
+}
+
+impl StartFlags {
+    /// What the flags start.
+    pub(crate) fn start(&self) -> Start {
+        self.environment.start(self.environments.clone())
+    }
+}
+
+impl RunFlags {
+    /// What the flags start.
+    pub(crate) fn start(&self) -> Start {
+        self.flags.start(self.environment.iter().cloned().collect())
+    }
+}
+
+/// The flags of one environment: what stands behind an environment without a file, what describes it, and where
+/// clients reach any environment.
+#[derive(Debug, Args)]
+pub(crate) struct EnvironmentFlags {
+    #[command(flatten)]
+    pub(crate) behind: BehindFlags,
+    /// The name of an environment without a file, which the control plane and the UI know it by. Default: `proxy`
+    /// in front of a real cluster.
+    #[arg(long, env = "GMQ_NAME", value_name = "NAME", requires = BEHIND)]
+    pub(crate) name: Option<EnvironmentName>,
+    /// Where clients connect first: the bootstrap listener of an environment without a file. Default:
+    /// `0.0.0.0:9092`.
+    #[arg(long, env = "GMQ_LISTEN", value_name = "IP:PORT", requires = BEHIND)]
+    pub(crate) listen: Option<ListenAddress>,
+    /// Where the brokers listen in the proxy of an environment without a file: a range of ports, one for each
+    /// broker that the proxy discovers; port 0, such as `127.0.0.1:0`, for a free port for each broker that the
+    /// proxy discovers; or a pin for every broker, such as `1=0.0.0.0:19092,2=0.0.0.0:19093`. Default:
+    /// `0.0.0.0:19092-19191`.
     #[arg(
         long,
         env = "GMQ_BROKERS",
         value_name = "IP:PORTS",
-        default_value = "0.0.0.0:19092-19191",
+        requires = BEHIND,
         value_parser = broker_listeners
     )]
-    pub(crate) brokers: BrokerListeners,
-    /// The host that clients see in Metadata, under which they reach the brokers of the proxy.
-    #[arg(long, env = "GMQ_ADVERTISE", value_name = "HOST", default_value = "localhost")]
-    pub(crate) advertise: HostName,
+    pub(crate) brokers: Option<BrokerListeners>,
+    #[command(flatten)]
+    pub(crate) reached: ReachedFlags,
+    /// A recording starts with the environment. It needs one environment.
+    #[arg(long, env = "GMQ_RECORD")]
+    pub(crate) record: bool,
+}
+
+impl EnvironmentFlags {
+    /// What the flags start, next to the names of saved environments that the command names.
+    fn start(&self, names: Vec<EnvironmentName>) -> Start {
+        match &self.behind.upstream {
+            Some(bootstrap) => Start::Upstream {
+                bootstrap: bootstrap.clone(),
+            },
+            None => Start::Saved { names },
+        }
+    }
+}
+
+/// What stands behind the proxy of an environment without a file. Next to the name of a saved environment, it is
+/// refused: a saved environment says in its file what stands behind its proxy.
+#[derive(Debug, Args)]
+#[group(id = BEHIND, multiple = false, conflicts_with = NAMES)]
+pub(crate) struct BehindFlags {
+    /// No saved environment: a proxy in front of a real cluster, whose bootstrap server this is.
+    #[arg(long, env = "GMQ_UPSTREAM", value_name = "HOST:PORT")]
+    pub(crate) upstream: Option<ServerAddress>,
+}
+
+/// Where clients reach the proxy of one environment: these win over the file of a saved environment.
+#[derive(Debug, Args)]
+pub(crate) struct ReachedFlags {
+    /// The host that clients see in Metadata, under which they reach the brokers of the proxy. Default: what the
+    /// file of the environment says, or `localhost` for an environment without a file. It needs one environment.
+    #[arg(long, env = "GMQ_ADVERTISE", value_name = "HOST")]
+    pub(crate) advertise: Option<HostName>,
     /// Kafka's `advertised.listeners`: the address that clients see in Metadata for a broker whose listener they
     /// reach through another port, by the port it listens on, such as a port that a container publishes:
     /// `19092=localhost:55002,19093=localhost:55003`. A broker whose port it does not name is seen under
     /// `--advertise` and the port of its listener. `-` reads them from the first line of the standard input, and the
-    /// proxy waits for it before it starts.
+    /// command waits for it before it starts. Default: what the file of the environment says, or none. It needs one
+    /// environment.
     #[arg(
         long,
         env = "GMQ_ADVERTISED_LISTENERS",
         value_name = "PORT=HOST:PORT,...",
-        default_value = "",
         value_parser = advertised_listeners
     )]
-    pub(crate) advertised_listeners: AdvertisedListenersFlag,
+    pub(crate) advertised_listeners: Option<AdvertisedListenersFlag>,
+}
+
+impl ReachedFlags {
+    /// The flags that are given, by their names, each of which needs one environment.
+    pub(crate) fn given(&self) -> Vec<&'static str> {
+        let mut given = Vec::new();
+        if self.advertise.is_some() {
+            given.push("--advertise");
+        }
+        if self.advertised_listeners.is_some() {
+            given.push("--advertised-listeners");
+        }
+        given
+    }
+}
+
+/// The flags of the process: its workspace and its control plane.
+#[derive(Debug, Args)]
+pub(crate) struct ProcessFlags {
     #[command(flatten)]
     pub(crate) workspace: WorkspaceFlags,
     #[command(flatten)]
     pub(crate) control: ControlPlaneFlags,
 }
 
-impl StartFlags {
-    /// The environment that the flags describe: a proxy in front of the real cluster.
-    /// Its brokers are advertised under the listeners that the flag names, and under none when it names the input.
-    ///
-    /// # Errors
-    ///
-    /// [`ListenersError`] when the bootstrap listener takes a port of the brokers.
-    pub(crate) fn environment(&self) -> Result<Environment, ListenersError> {
-        let advertised = match &self.advertised_listeners {
-            AdvertisedListenersFlag::Given(advertised) => advertised.clone(),
-            AdvertisedListenersFlag::FromTheInput => AdvertisedListeners::none(),
-        };
-        let listeners = Listeners::new(self.listen, self.brokers.clone(), self.advertise.clone())?
-            .with_advertised_listeners(advertised);
-        Ok(Environment::new(
-            self.name.clone(),
-            Instances::ProxyInFrontOfCluster {
-                proxy: ProxyDefinition::new(listeners),
-                upstream: Upstream::new(self.upstream.clone()),
-            },
-        ))
-    }
-}
-
 /// Which workspace a process holds, and whether it writes back to its files.
 #[derive(Debug, Args)]
 pub(crate) struct WorkspaceFlags {
-    /// The directory of the workspace, whose files hold the definitions. Without it, every definition lives in
-    /// memory.
+    /// The directory of the workspace, whose files hold the definitions and `gaslight.yaml`. Default: the directory
+    /// that the command runs in. A start that names nothing of a workspace, such as `--upstream` without
+    /// `--scenario`, holds every definition in memory without it.
     #[arg(long, env = "GMQ_WORKSPACE", value_name = "DIRECTORY")]
     pub(crate) workspace: Option<PathBuf>,
     /// Read the files of the workspace, and never write them: the UI keeps no rule, and every change of a
@@ -147,7 +246,7 @@ pub(crate) struct WorkspaceFlags {
     #[arg(long, env = "GMQ_READ_ONLY", requires = "workspace")]
     pub(crate) read_only: bool,
     /// When an edit of the UI reaches the files: as it happens, or when someone saves every edit that waits, in one
-    /// go. `write_back` of `gaslight.yaml`. Default: `each-change`.
+    /// go. Default: `write_back` of `gaslight.yaml`, or `each-change`.
     #[arg(
         long,
         env = "GMQ_WRITE_BACK",
@@ -155,25 +254,35 @@ pub(crate) struct WorkspaceFlags {
         requires = "workspace",
         conflicts_with = "read_only"
     )]
-    pub(crate) write_back: Option<WriteBack>,
+    pub(crate) write_back: Option<WriteBackFlag>,
 }
 
-/// When an edit of the UI reaches the files of the workspace.
+impl WorkspaceFlags {
+    /// The directory of the workspace: the one that the flags name, or `here` when the start names something of a
+    /// workspace, or none.
+    pub(crate) fn directory(&self, names_something: bool, here: &Path) -> Option<PathBuf> {
+        match &self.workspace {
+            Some(directory) => Some(directory.clone()),
+            None if names_something => Some(here.to_path_buf()),
+            None => None,
+        }
+    }
+}
+
+/// When an edit of the UI reaches the files of the workspace, as `--write-back` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum WriteBack {
+pub(crate) enum WriteBackFlag {
     /// Every edit writes its file before it answers.
     EachChange,
     /// Every edit waits in memory, and one save writes them all.
     OnSave,
 }
 
-impl WorkspaceFlags {
-    /// Whether the stores of the workspace write back to its files, and when.
-    pub(crate) fn access(&self) -> Access {
-        match (self.read_only, self.write_back) {
-            (true, _) => Access::ReadOnly,
-            (false, None | Some(WriteBack::EachChange)) => Access::ReadWrite,
-            (false, Some(WriteBack::OnSave)) => Access::WriteOnSave,
+impl From<WriteBackFlag> for WriteBack {
+    fn from(flag: WriteBackFlag) -> Self {
+        match flag {
+            WriteBackFlag::EachChange => Self::EachChange,
+            WriteBackFlag::OnSave => Self::OnSave,
         }
     }
 }
@@ -181,26 +290,13 @@ impl WorkspaceFlags {
 /// Where the control plane of a process listens, and whether it has one.
 #[derive(Debug, Args)]
 pub(crate) struct ControlPlaneFlags {
-    /// Where the control plane and the UI listen. Default: `127.0.0.1:7092`.
+    /// Where the control plane and the UI listen. Default: `control.listen` of `gaslight.yaml`, or
+    /// `127.0.0.1:7092`.
     #[arg(long, env = "GMQ_CONTROL_LISTEN", value_name = "IP:PORT")]
     pub(crate) control_listen: Option<SocketAddr>,
     /// Run without a control plane, and without the UI.
     #[arg(long, env = "GMQ_NO_CONTROL", conflicts_with = "control_listen")]
     pub(crate) no_control: bool,
-}
-
-impl ControlPlaneFlags {
-    /// What the control server is configured with, or `None` for a process without one.
-    pub(crate) fn configuration(&self) -> Option<ControlServerConfiguration> {
-        if self.no_control {
-            return None;
-        }
-        let mut configuration = ControlServerConfiguration::default();
-        if let Some(listen) = self.control_listen {
-            configuration.listen = listen;
-        }
-        Some(configuration)
-    }
 }
 
 /// The control plane of a process that runs, which a command asks.
@@ -235,8 +331,20 @@ impl ControlFlags {
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
+    use clap::error::ErrorKind;
 
     use super::*;
+
+    /// A cluster that the tests name, and that nothing reaches.
+    const CLUSTER: &str = "kafka:9092";
+
+    fn start(arguments: &[&str]) -> StartFlags {
+        let gmq = Gmq::try_parse_from(["gmq", "start"].iter().chain(arguments)).unwrap();
+        let Command::Start(flags) = gmq.command else {
+            panic!("gmq start starts");
+        };
+        flags
+    }
 
     #[test]
     fn the_commands_hold_together() {
@@ -248,110 +356,139 @@ mod tests {
         let gmq = Gmq::try_parse_from(["gmq", "reload"]).unwrap();
         assert_eq!(gmq.log, LogLevel::Warn);
 
-        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--log", "debug"]).unwrap();
+        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", CLUSTER, "--log", "debug"]).unwrap();
         assert_eq!(gmq.log, LogLevel::Debug);
     }
 
     #[test]
-    fn a_proxy_needs_its_upstream_alone() {
-        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092"]).unwrap();
-
-        let Command::Start(flags) = gmq.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        let environment = flags.environment().unwrap();
-        assert_eq!(environment.name().as_str(), "proxy");
-        let listeners = environment.listeners();
-        assert_eq!(listeners.bootstrap(), "0.0.0.0:9092".parse().unwrap());
-        assert_eq!(listeners.brokers(), &"0.0.0.0:19092-19191".parse().unwrap());
-        assert_eq!(listeners.advertised_host(), &"localhost".parse::<HostName>().unwrap());
-        assert!(listeners.advertised_listeners().is_empty());
-        assert_eq!(flags.workspace.workspace, None);
-        assert_eq!(flags.workspace.access(), Access::ReadWrite);
+    fn a_start_names_saved_environments_or_what_stands_behind_its_proxy() {
+        let saved = start(&["checkout-test", "orders-sim"]);
         assert_eq!(
-            flags.control.configuration(),
-            Some(ControlServerConfiguration::default())
+            saved.start(),
+            Start::Saved {
+                names: vec!["checkout-test".parse().unwrap(), "orders-sim".parse().unwrap()]
+            }
+        );
+
+        assert_eq!(start(&[]).start(), Start::Saved { names: Vec::new() });
+
+        assert_eq!(
+            start(&["--upstream", CLUSTER]).start(),
+            Start::Upstream {
+                bootstrap: CLUSTER.parse().unwrap()
+            }
         );
     }
 
     #[test]
-    fn a_proxy_whose_ports_are_published_advertises_the_published_ones() {
-        let gmq = Gmq::try_parse_from([
-            "gmq",
-            "start",
-            "--upstream",
-            "kafka:9092",
-            "--brokers",
-            "0.0.0.0:19092-19093",
-            "--advertised-listeners",
-            "19092=localhost:55002,19093=localhost:55003",
-        ])
-        .unwrap();
+    fn the_two_forms_of_a_start_do_not_mix() {
+        let both = Gmq::try_parse_from(["gmq", "start", "checkout-test", "--upstream", CLUSTER]).unwrap_err();
+        assert_eq!(both.kind(), ErrorKind::ArgumentConflict);
 
-        let Command::Start(flags) = gmq.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        let environment = flags.environment().unwrap();
+        for describing in [
+            ["--name", "orders"],
+            ["--listen", "0.0.0.0:9093"],
+            ["--brokers", "0.0.0.0:19092-19093"],
+        ] {
+            let next_to_a_name =
+                Gmq::try_parse_from(["gmq", "start", "checkout-test"].iter().chain(&describing)).unwrap_err();
+            assert_eq!(
+                next_to_a_name.kind(),
+                ErrorKind::MissingRequiredArgument,
+                "{describing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flag_may_say_where_a_saved_environment_is_reached() {
+        let flags = start(&[
+            "checkout-test",
+            "--advertise",
+            "gaslight.local",
+            "--advertised-listeners",
+            "-",
+        ]);
+
         assert_eq!(
-            environment.listeners().advertised_listeners(),
-            &"19092=localhost:55002,19093=localhost:55003".parse().unwrap()
+            flags.environment.reached.advertise,
+            Some("gaslight.local".parse().unwrap())
+        );
+        assert_eq!(
+            flags.environment.reached.given(),
+            ["--advertise", "--advertised-listeners"]
+        );
+    }
+
+    #[test]
+    fn a_run_names_one_environment_and_needs_its_scenario() {
+        let gmq = Gmq::try_parse_from(["gmq", "run", "checkout-test", "--scenario", "flaky-orders"]).unwrap();
+        let Command::Run(flags) = gmq.command else {
+            panic!("gmq run runs");
+        };
+        assert_eq!(
+            flags.start(),
+            Start::Saved {
+                names: vec!["checkout-test".parse().unwrap()]
+            }
+        );
+        assert_eq!(flags.scenario, "flaky-orders");
+
+        let without = Gmq::try_parse_from(["gmq", "run", "checkout-test"]).unwrap_err();
+        assert_eq!(without.kind(), ErrorKind::MissingRequiredArgument);
+        let two = Gmq::try_parse_from([
+            "gmq",
+            "run",
+            "checkout-test",
+            "orders-sim",
+            "--scenario",
+            "flaky-orders",
+        ]);
+        assert!(two.is_err());
+    }
+
+    #[test]
+    fn a_workspace_is_the_directory_of_the_command_when_the_start_names_something_of_one() {
+        let here = Path::new("/srv/gaslight");
+        let flags = start(&["--upstream", CLUSTER]);
+        assert_eq!(flags.process.workspace.directory(false, here), None);
+        assert_eq!(flags.process.workspace.directory(true, here), Some(here.to_path_buf()));
+
+        let flags = start(&["--workspace", "ci"]);
+        assert_eq!(
+            flags.process.workspace.directory(false, here),
+            Some(PathBuf::from("ci"))
         );
     }
 
     #[test]
     fn a_read_only_workspace_names_its_directory() {
-        let without = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--read-only"]);
+        let without = Gmq::try_parse_from(["gmq", "start", "--upstream", CLUSTER, "--read-only"]);
         assert!(without.is_err());
 
-        let gmq = Gmq::try_parse_from([
+        let flags = start(&["--upstream", CLUSTER, "--workspace", "gaslight", "--read-only"]);
+        assert!(flags.process.workspace.read_only);
+
+        // A read-only workspace writes nothing, so nothing waits for a save either.
+        let both = Gmq::try_parse_from([
             "gmq",
             "start",
-            "--upstream",
-            "kafka:9092",
             "--workspace",
             "gaslight",
             "--read-only",
-        ])
-        .unwrap();
-        let Command::Start(flags) = gmq.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        assert_eq!(flags.workspace.access(), Access::ReadOnly);
-    }
-
-    #[test]
-    fn a_workspace_writes_each_change_until_the_flags_say_on_save() {
-        let proxy = ["gmq", "start", "--upstream", "kafka:9092", "--workspace", "gaslight"];
-        let on_save = Gmq::try_parse_from(proxy.iter().chain(&["--write-back", "on-save"])).unwrap();
-        let Command::Start(flags) = on_save.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        assert_eq!(flags.workspace.access(), Access::WriteOnSave);
-
-        let each_change = Gmq::try_parse_from(proxy.iter().chain(&["--write-back", "each-change"])).unwrap();
-        let Command::Start(flags) = each_change.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        assert_eq!(flags.workspace.access(), Access::ReadWrite);
-
-        // A read-only workspace writes nothing, so nothing waits for a save either.
-        let both = Gmq::try_parse_from(proxy.iter().chain(&["--read-only", "--write-back", "on-save"]));
+            "--write-back",
+            "on-save",
+        ]);
         assert!(both.is_err());
     }
 
     #[test]
     fn a_process_without_a_control_plane_names_no_address_for_it() {
-        let gmq = Gmq::try_parse_from(["gmq", "start", "--upstream", "kafka:9092", "--no-control"]).unwrap();
-        let Command::Start(flags) = gmq.command else {
-            panic!("gmq start --upstream starts a proxy");
-        };
-        assert_eq!(flags.control.configuration(), None);
-
         let both = Gmq::try_parse_from([
             "gmq",
             "start",
             "--upstream",
-            "kafka:9092",
+            CLUSTER,
             "--no-control",
             "--control-listen",
             "127.0.0.1:7093",

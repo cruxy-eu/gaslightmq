@@ -14,6 +14,7 @@
 //! | [`RecordingMode`] | How much of a call a recording keeps. |
 //! | [`EnvironmentSet`] | The environments of a workspace by [`EnvironmentName`], and the ones a process can start together. |
 //! | [`Setting`] | One setting with what each [`SettingSource`] gave for it, and the [`EffectiveSetting`] that wins. |
+//! | [`WorkspaceSettings`] | The settings of a workspace, as its `gaslight.yaml` holds them: [`ControlSettings`], [`RecordingSettings`], with sizes as a [`ByteSize`] and the [`RecordingCodec`] of a recording. |
 //! | [`EnvironmentStore`] | What keeps the environments: the store contract. |
 //!
 //! ```
@@ -112,6 +113,8 @@
 //! | [`SchemaRegistry`] | A map with `listen`, or a map with `url`. |
 //! | [`Environment`] | A map with `name`, with `title` when it has one, and with the `broker`, `proxy` and `schema_registry` blocks it has. |
 //! | [`EffectiveSetting`] | A map with `value` and `source`. |
+//! | [`RecordingCodec`], [`ByteSize`] | The text. |
+//! | [`WorkspaceSettings`] | A map with the keys of `gaslight.yaml`, each optional: `environments`, `seed`, `write_back`, `control` and `recordings`. |
 //!
 //! The `proxy` block has `listen`, and `upstream` and `recording` when the proxy has them.
 //! The `broker` block has `world` when the broker names one, and no `listen`: clients reach a broker through its proxy.
@@ -150,7 +153,8 @@
 //! | [`FilePath`], [`VariableName`] | [`FilePathError`], [`VariableNameError`] | The text is empty, or holds a character it cannot hold. |
 //! | [`SecretRef`] | [`SecretRefError`] | A value stands where a reference belongs, or the reference names no place or two. |
 //! | [`SaslMechanism`], [`SaslUsername`] | [`SaslMechanismError`], [`SaslUsernameError`] | No mechanism has this name, or the user name is empty. |
-//! | [`RecordingMode`], [`SettingSource`] | [`RecordingModeError`], [`SettingSourceError`] | Nothing has this name. |
+//! | [`RecordingMode`], [`SettingSource`], [`RecordingCodec`] | [`RecordingModeError`], [`SettingSourceError`], [`RecordingCodecError`] | Nothing has this name. |
+//! | [`ByteSize`] | [`ByteSizeError`] | The text is no whole number with a unit of 1024s. |
 //! | [`SchemaRegistry`] | [`SchemaRegistryError`] | The registry names no place, or two. |
 //! | [`Environment`] | [`EnvironmentError`] | The blocks make none of the two shapes, or the schema registry does not fit. |
 //! | [`EnvironmentSet`] | [`EnvironmentSetError`] | Two environments share a name or a listener, or a name is unknown. |
@@ -171,7 +175,7 @@
 //! # No IO
 //!
 //! The crate depends on `gaslightmq_kernel` for the broker ID that a broker listener belongs to,
-//! and on `gaslightmq_definition_api` for the store contract.
+//! on `gaslightmq_definition_api` for the store contract, and on `gaslightmq_clock` for the waits of the settings.
 //! It has no IO, no system clock and no randomness, and it compiles to WebAssembly.
 //! It has no async code: an [`EnvironmentStore`] asks nothing more than the store contract.
 //! An address is a value here: nothing listens, connects or resolves a name.
@@ -190,6 +194,7 @@ mod secret;
 mod serde;
 mod set;
 mod setting;
+mod settings;
 mod store;
 mod text;
 mod title;
@@ -207,6 +212,9 @@ pub use schema_registry::{SchemaRegistry, SchemaRegistryError, SchemaRegistryUrl
 pub use secret::{FilePath, FilePathError, SecretRef, SecretRefError, VariableName, VariableNameError};
 pub use set::{EnvironmentSet, EnvironmentSetError};
 pub use setting::{EffectiveSetting, Setting, SettingSource, SettingSourceError};
+pub use settings::{
+    ByteSize, ByteSizeError, ControlSettings, RecordingCodec, RecordingCodecError, RecordingSettings, WorkspaceSettings,
+};
 pub use store::EnvironmentStore;
 pub use title::{EnvironmentTitle, EnvironmentTitleError};
 pub use upstream::{Sasl, SaslMechanism, SaslMechanismError, SaslUsername, SaslUsernameError, Tls, Upstream};
@@ -230,12 +238,14 @@ pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
         AdvertisedListeners, AdvertisedListenersError, BrokerDefinition, BrokerListeners, BrokerListenersError,
-        EffectiveSetting, Environment, EnvironmentError, EnvironmentName, EnvironmentNameError, EnvironmentSet,
-        EnvironmentSetError, EnvironmentStore, EnvironmentTitle, EnvironmentTitleError, FilePath, FilePathError,
-        HostName, HostNameError, Instances, ListenAddress, ListenAddressError, Listeners, ListenersError, PortRange,
-        PortRangeError, ProxyDefinition, RecordingMode, RecordingModeError, Sasl, SaslMechanism, SaslMechanismError,
-        SaslUsername, SaslUsernameError, SchemaRegistry, SchemaRegistryError, SchemaRegistryUrl,
+        ByteSize, ByteSizeError, ControlSettings, EffectiveSetting, Environment, EnvironmentError, EnvironmentName,
+        EnvironmentNameError, EnvironmentSet, EnvironmentSetError, EnvironmentStore, EnvironmentTitle,
+        EnvironmentTitleError, FilePath, FilePathError, HostName, HostNameError, Instances, ListenAddress,
+        ListenAddressError, Listeners, ListenersError, PortRange, PortRangeError, ProxyDefinition, RecordingCodec,
+        RecordingCodecError, RecordingMode, RecordingModeError, RecordingSettings, Sasl, SaslMechanism,
+        SaslMechanismError, SaslUsername, SaslUsernameError, SchemaRegistry, SchemaRegistryError, SchemaRegistryUrl,
         SchemaRegistryUrlError, SecretRef, SecretRefError, ServerAddress, ServerAddressError, Setting, SettingSource,
-        SettingSourceError, Tls, Upstream, VariableName, VariableNameError, WorldName, WorldNameError,
+        SettingSourceError, Tls, Upstream, VariableName, VariableNameError, WorkspaceSettings, WorldName,
+        WorldNameError,
     };
 }

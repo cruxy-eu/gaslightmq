@@ -5,13 +5,15 @@ use std::path::PathBuf;
 use gaslightmq_control_api::{ReloadWorkspaceError, Unhealthy};
 use gaslightmq_control_client::SendError;
 use gaslightmq_control_server::ControlServerError;
-use gaslightmq_environment::{AdvertisedListenersError, EnvironmentName, ListenersError};
-use gaslightmq_host::EnvironmentStartError;
-use gaslightmq_workspace_fs::OpenError;
+use gaslightmq_environment::{AdvertisedListenersError, EnvironmentName, EnvironmentSetError, ListenersError};
+use gaslightmq_host::{
+    EnvironmentConfigurationError, EnvironmentStartError, RecordingStartError, ScenarioActivationError,
+};
+use gaslightmq_workspace_fs::{FileError, OpenError};
 
-/// Why `gmq start --upstream` did not start, or did not wait for its stop.
+/// Why `gmq start` or `gmq run` did not start, or did not wait for its stop.
 ///
-/// Nothing of it runs then: whatever had started stopped again.
+/// Nothing of it runs then: whatever had started stopped again. A start is all or nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum StartError {
     /// The bootstrap listener of the flags takes a port of the brokers.
@@ -28,6 +30,54 @@ pub(crate) enum StartError {
     /// per line.
     #[error("{}: {error}", .directory.display())]
     WorkspaceUnreadable { directory: PathBuf, error: OpenError },
+    /// `gaslight.yaml` of the workspace does not read. `error` names the file and the key that failed.
+    #[error("the settings of the workspace in {}: {error}", .directory.display())]
+    SettingsUnreadable { directory: PathBuf, error: FileError },
+    /// A setting of `gaslight.yaml` holds a value that what it configures does not take. `key` is its path, and
+    /// `reason` says what is wrong with it.
+    #[error("{key} of gaslight.yaml: {reason}")]
+    InvalidSetting { key: String, reason: String },
+    /// The command names no environment, and no flag for what stands behind a proxy, and `environments` of
+    /// `gaslight.yaml`, the file `settings`, names none either.
+    #[error(
+        "nothing to start: name the saved environments to start, as `gmq start <environment>…`, or what stands behind \
+         the proxy, as `gmq start --upstream <cluster>`; `environments` of {} names none",
+        .settings.display()
+    )]
+    NothingToStart { settings: PathBuf },
+    /// `gmq run` names no environment, and `environments` of `gaslight.yaml` names several, of which it would run
+    /// one.
+    #[error(
+        "gmq run runs one environment, and `environments` of gaslight.yaml names {}: name the one to run",
+        names(.environments)
+    )]
+    OneToRun { environments: Vec<EnvironmentName> },
+    /// The workspace has no environment of a name that the start names.
+    #[error("the workspace has no environment named {:?}", .name.as_str())]
+    UnknownEnvironment { name: EnvironmentName },
+    /// Two environments of the start would listen on the same port of the same address.
+    #[error("{error}")]
+    EnvironmentsMeet { error: EnvironmentSetError },
+    /// A flag that sets something of one environment, on a start of several.
+    #[error(
+        "{flag} sets something of one environment, and the start has {}: {}",
+        .environments.len(),
+        names(.environments)
+    )]
+    FlagOfOneEnvironment {
+        flag: String,
+        environments: Vec<EnvironmentName>,
+    },
+    /// An environment of the start runs a broker, which the host cannot run yet.
+    #[error("{error}")]
+    BrokerNotYet { error: EnvironmentConfigurationError },
+    /// The scenario of `--scenario` did not activate: the workspace does not have it, it does not resolve, or the
+    /// backend does not support its incidents.
+    #[error("{error}")]
+    ScenarioNotActivated { error: ScenarioActivationError },
+    /// The recording of `--record` did not start.
+    #[error("{error}")]
+    RecordingNotStarted { error: RecordingStartError },
     /// The workspace holds an environment with the name of the proxy of the flags, which the control plane would take
     /// for it.
     #[error(
@@ -35,14 +85,14 @@ pub(crate) enum StartError {
         .name.as_str()
     )]
     NameTaken { name: EnvironmentName },
-    /// The environments of the workspace could not be read. `reason` is what the store said.
-    #[error("the environments of the workspace could not be read: {reason}")]
+    /// The environments or the scenarios of the workspace could not be read. `reason` is what the store said.
+    #[error("the definitions of the workspace could not be read: {reason}")]
     WorkspaceNotRead { reason: String },
     /// The system gave no randomness for the ID of the run. `reason` is what the system said.
     #[error("the system gave no randomness for the ID of the run: {reason}")]
     NoRandomness { reason: String },
-    /// The proxy did not start: it did not reach the cluster, a listener is taken, or a broker of the cluster got no
-    /// listener.
+    /// An environment did not start: its proxy did not reach the cluster, a listener is taken, or a broker of the
+    /// cluster got no listener.
     #[error("{error}")]
     ProxyNotStarted { error: EnvironmentStartError },
     /// The control plane did not start: it cannot listen where the flags say.
@@ -51,6 +101,12 @@ pub(crate) enum StartError {
     /// The process cannot hear the signal that stops it. `reason` is what the system said.
     #[error("the process cannot wait for the signal that stops it: {reason}")]
     NoStopSignal { reason: String },
+}
+
+/// The names of the environments, in quotes, with commas between them.
+fn names(environments: &[EnvironmentName]) -> String {
+    let names: Vec<String> = environments.iter().map(|name| format!("{:?}", name.as_str())).collect();
+    names.join(", ")
 }
 
 /// Why `gmq reload` reloaded nothing.

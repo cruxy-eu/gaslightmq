@@ -7,6 +7,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use gaslightmq_control_api::field::Endpoint;
+use gaslightmq_control_api::journal::RecordingId;
+use gaslightmq_control_api::scenario::{ScenarioName, ScenarioPosition};
 use gaslightmq_control_api::{Health, Reloaded};
 use gaslightmq_environment::{EnvironmentName, ServerAddress};
 use gaslightmq_host::RunId;
@@ -25,15 +27,18 @@ pub(crate) enum Holding {
     Memory,
 }
 
-/// A process of `gmq start --upstream` that runs: its run, its workspace, where its proxy listens and where its control
-/// plane does. It writes one line for each, and `ready` last.
+/// A process of `gmq start` that runs: its run, its workspace, each environment with where its proxy listens, and
+/// where its control plane does. It writes one line for each, and `ready` last.
 ///
 /// ```text
 /// run 4be0643f1d98573b97cdca98a65347dd
-/// no workspace: every definition and every recording lives in memory
-/// environment "proxy" in front of kafka-1.staging:9092
+/// workspace gaslight, each change written back
+/// recordings in gaslight/recordings
+/// environment "staging-proxy" in front of kafka-1.staging:9092
 /// bootstrap on 0.0.0.0:9092
 /// broker 1 on 0.0.0.0:19092
+/// scenario "flaky-orders" active, at step "slow-acks"
+/// recording staging-proxy.2026-12-03T10-00-00.000Z
 /// control plane and UI on http://127.0.0.1:7092
 /// ready: Ctrl-C stops it
 /// ```
@@ -41,12 +46,24 @@ pub(crate) enum Holding {
 pub(crate) struct Running {
     pub(crate) run: RunId,
     pub(crate) holding: Holding,
-    pub(crate) environment: EnvironmentName,
+    /// Every environment of the start, in its order.
+    pub(crate) environments: Vec<RunningEnvironment>,
+    /// Where the control plane listens, or `None` for a process without one.
+    pub(crate) control: Option<SocketAddr>,
+}
+
+/// One environment of a process that runs: what stands behind its proxy, where it listens, its scenario and its
+/// recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunningEnvironment {
+    pub(crate) name: EnvironmentName,
     pub(crate) upstream: ServerAddress,
     /// Every endpoint of the proxy that accepts connections, with its address.
     pub(crate) endpoints: Vec<(Endpoint, SocketAddr)>,
-    /// Where the control plane listens, or `None` for a process without one.
-    pub(crate) control: Option<SocketAddr>,
+    /// The scenario that the start activated, and where it stands.
+    pub(crate) scenario: Option<ScenarioPosition>,
+    /// The recording that the start started.
+    pub(crate) recording: Option<RecordingId>,
 }
 
 impl fmt::Display for Running {
@@ -68,20 +85,60 @@ impl fmt::Display for Running {
             }
             Holding::Memory => writeln!(f, "no workspace: every definition and every recording lives in memory")?,
         }
-        writeln!(
-            f,
-            "environment {:?} in front of {}",
-            self.environment.as_str(),
-            self.upstream
-        )?;
-        for (endpoint, address) in &self.endpoints {
-            writeln!(f, "{endpoint} on {address}")?;
+        for environment in &self.environments {
+            writeln!(
+                f,
+                "environment {:?} in front of {}",
+                environment.name.as_str(),
+                environment.upstream
+            )?;
+            for (endpoint, address) in &environment.endpoints {
+                writeln!(f, "{endpoint} on {address}")?;
+            }
+            if let Some(scenario) = &environment.scenario {
+                writeln!(f, "{}", Step(scenario))?;
+            }
+            if let Some(recording) = &environment.recording {
+                writeln!(f, "recording {recording}")?;
+            }
         }
         match self.control {
             Some(address) => writeln!(f, "control plane and UI on http://{address}")?,
             None => writeln!(f, "no control plane")?,
         }
         write!(f, "ready: Ctrl-C stops it")
+    }
+}
+
+/// Where a scenario stands: the step that runs, when it has one.
+///
+/// ```text
+/// scenario "flaky-orders" active, at step "slow-acks"
+/// scenario "background-noise" active
+/// ```
+pub(crate) struct Step<'a>(pub(crate) &'a ScenarioPosition);
+
+impl fmt::Display for Step<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ScenarioPosition { scenario, step } = self.0;
+        write!(f, "scenario {:?} active", scenario.as_str())?;
+        match step {
+            Some(step) => write!(f, ", at step {:?}", step.as_str()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The end of the scenario of `gmq run`: a Sequence that ran its last step.
+///
+/// ```text
+/// scenario "flaky-orders" ended
+/// ```
+pub(crate) struct Ended<'a>(pub(crate) &'a ScenarioName);
+
+impl fmt::Display for Ended<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "scenario {:?} ended", self.0.as_str())
     }
 }
 
@@ -150,12 +207,16 @@ mod tests {
                 access: Access::ReadOnly,
                 recordings: "gaslight/recordings".into(),
             },
-            environment: "proxy".parse().unwrap(),
-            upstream: "kafka-1.staging:9092".parse().unwrap(),
-            endpoints: vec![
-                (Endpoint::Bootstrap, "0.0.0.0:9092".parse().unwrap()),
-                (Endpoint::Broker(BrokerId::from(1)), "0.0.0.0:19092".parse().unwrap()),
-            ],
+            environments: vec![RunningEnvironment {
+                name: "proxy".parse().unwrap(),
+                upstream: "kafka-1.staging:9092".parse().unwrap(),
+                endpoints: vec![
+                    (Endpoint::Bootstrap, "0.0.0.0:9092".parse().unwrap()),
+                    (Endpoint::Broker(BrokerId::from(1)), "0.0.0.0:19092".parse().unwrap()),
+                ],
+                scenario: None,
+                recording: None,
+            }],
             control: Some("127.0.0.1:7092".parse().unwrap()),
         };
 
@@ -177,9 +238,13 @@ mod tests {
         let running = Running {
             run: RunId::from_random_bits(1),
             holding: Holding::Memory,
-            environment: "proxy".parse().unwrap(),
-            upstream: "kafka:9092".parse().unwrap(),
-            endpoints: Vec::new(),
+            environments: vec![RunningEnvironment {
+                name: "proxy".parse().unwrap(),
+                upstream: "kafka:9092".parse().unwrap(),
+                endpoints: Vec::new(),
+                scenario: None,
+                recording: None,
+            }],
             control: None,
         };
 
@@ -189,6 +254,57 @@ mod tests {
             "no workspace: every definition and every recording lives in memory"
         );
         assert_eq!(lines[3], "no control plane");
+    }
+
+    #[test]
+    fn each_environment_says_where_it_listens_with_its_scenario_and_its_recording() {
+        let environment = |name: &str, bootstrap: &str| RunningEnvironment {
+            name: name.parse().unwrap(),
+            upstream: "kafka:9092".parse().unwrap(),
+            endpoints: vec![(Endpoint::Bootstrap, bootstrap.parse().unwrap())],
+            scenario: None,
+            recording: None,
+        };
+        let staging = RunningEnvironment {
+            scenario: Some(ScenarioPosition {
+                scenario: "flaky-orders".parse().unwrap(),
+                step: Some("slow-acks".parse().unwrap()),
+            }),
+            recording: Some("staging-proxy.2026-12-03T10-00-00.000Z".parse().unwrap()),
+            ..environment("staging-proxy", "0.0.0.0:9092")
+        };
+        let running = Running {
+            run: RunId::from_random_bits(1),
+            holding: Holding::Memory,
+            environments: vec![staging, environment("orders-proxy", "0.0.0.0:9093")],
+            control: None,
+        };
+
+        let lines: Vec<String> = running.to_string().lines().map(str::to_owned).collect();
+        assert_eq!(
+            lines[2..7],
+            [
+                "environment \"staging-proxy\" in front of kafka:9092",
+                "bootstrap on 0.0.0.0:9092",
+                "scenario \"flaky-orders\" active, at step \"slow-acks\"",
+                "recording staging-proxy.2026-12-03T10-00-00.000Z",
+                "environment \"orders-proxy\" in front of kafka:9092",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_scenario_says_where_it_stands_and_that_it_ended() {
+        let after_the_last = ScenarioPosition {
+            scenario: "flaky-orders".parse().unwrap(),
+            step: None,
+        };
+
+        assert_eq!(Step(&after_the_last).to_string(), "scenario \"flaky-orders\" active");
+        assert_eq!(
+            Ended(&after_the_last.scenario).to_string(),
+            "scenario \"flaky-orders\" ended"
+        );
     }
 
     #[test]
