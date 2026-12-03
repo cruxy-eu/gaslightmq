@@ -16,6 +16,7 @@ use crate::{HostChange, journaling};
 /// |---|---|
 /// | The record of a call | Counts it in `traffic`, which hands it to the followers of the calls its selectors match. |
 /// | What happened to a session | Tells it as a [`HostChange::Session`]. |
+/// | That the engine let go of the context of a client | Tells `traffic` to forget what the client did. |
 /// | An entry of the journal | Tells it as a [`HostChange::Journaled`]. |
 /// | The start or the end of a recording | Tells it as a [`HostChange::RecordingStarted`] or a [`HostChange::RecordingStopped`]. |
 /// | A change of the armed rules | Counts every step that the scenario took by itself, so it takes its number in `revisions`, records it in `journal` with the surface `step`, and tells a [`HostChange::ScenarioChanged`]. Counts every rule that disarmed without anyone counting it, so it takes its number, records it with the surface `lifetime`, and tells a [`HostChange::RuleChanged`] for it. |
@@ -56,6 +57,10 @@ pub(super) fn watch(
                             environment: environment.clone(),
                             event,
                         });
+                    }
+                    // The engine let go of the context of a client, and the traffic forgets what the client did.
+                    Some(EngineEvent::ClientLeft(client)) => {
+                        lock(&traffic).client_left(client.client_id(), client.host());
                     }
                     Some(EngineEvent::Journaled(entry)) => tell(HostChange::Journaled {
                         environment: environment.clone(),

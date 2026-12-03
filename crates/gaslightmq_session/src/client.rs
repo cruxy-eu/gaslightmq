@@ -407,6 +407,19 @@ impl ClientContexts {
         Some(shared.learned.load_full())
     }
 
+    /// Every client instance that has a context at this moment, with what its context knows, in order.
+    ///
+    /// A context that lingers after its last session is there, and one that ended is not.
+    pub fn clients(&self) -> BTreeMap<ClientInstance, Arc<LearnedFields>> {
+        self.0
+            .contexts
+            .load()
+            .iter()
+            .filter(|(_, shared)| !shared.has_ended())
+            .map(|(client, shared)| (client.clone(), shared.learned.load_full()))
+            .collect()
+    }
+
     /// How many sessions share the context of `client` at this moment.
     pub fn sessions(&self, client: &ClientInstance) -> u64 {
         self.0.contexts.load().get(client).map_or(0, |shared| shared.sessions())
@@ -687,6 +700,25 @@ mod tests {
             Some(1)
         );
         assert_eq!(contexts.learned(&client("kafka-ui")), None);
+    }
+
+    #[test]
+    fn the_clients_are_those_with_a_context_each_with_what_it_knows() {
+        let contexts = ClientContexts::new(LINGER);
+        let analytics = contexts.join(&client("analytics"));
+        analytics.learn(group("analytics-etl"));
+        contexts.join(&client("order-ingest")).leave(at(10));
+        contexts.join(&client("kafka-ui")).leave(at(0));
+        assert_eq!(contexts.expire(at(60)), [client("kafka-ui")]);
+
+        let clients = contexts.clients();
+
+        // The context of `order-ingest` lingers, and that of `kafka-ui` ended.
+        let names: Vec<_> = clients.keys().map(ToString::to_string).collect();
+        assert_eq!(names, ["analytics from 10.0.4.27", "order-ingest from 10.0.4.27"]);
+        assert_eq!(text(clients[&client("analytics")].read(Field::Group)), "analytics-etl");
+        assert!(clients[&client("order-ingest")].is_empty());
+        drop(analytics);
     }
 
     #[test]

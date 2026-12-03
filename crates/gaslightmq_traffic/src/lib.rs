@@ -1,19 +1,21 @@
-//! Live traffic: the newest calls of an engine, subscriptions by selector, statistics per rule and per API, and the
-//! names that the calls named.
+//! Live traffic: the newest calls of an engine, subscriptions by selector, statistics per rule and per API, the
+//! names that the calls named, and what each client did.
 //!
 //! An engine hands over the record of every call that ended.
 //! This crate is what a traffic view keeps of them, for someone who watches what happens now.
 //! It keeps no history: a recording keeps what happened, and the index counts it.
-//! What it keeps of the calls is bounded: a window of the newest, and the names that were seen last.
+//! What it keeps of the calls is bounded: a window of the newest, the names that were seen last, and for each client
+//! the topics that it named last.
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`Traffic`] | The traffic of one engine: it takes the record of every call, and holds the four parts below. |
+//! | [`Traffic`] | The traffic of one engine: it takes the record of every call, and holds the five parts below. |
 //! | [`LiveWindow`] | The newest calls, for someone who starts to watch. |
 //! | [`SubscriptionId`] | One subscription to the calls that a selector matches. |
 //! | [`Statistics`] | The number of calls of each API, and what each rule did. |
 //! | [`RuleStatistics`] | How far one rule got, on how many calls: its matches and its firings. |
 //! | [`SeenNames`] | The topics, consumer groups and client IDs that the calls named, for a ⌘K sentence to say. |
+//! | [`ClientTraffic`] | What one client did: the calls of each API, the software it named, and the topics its calls named. |
 //! | [`TrafficConfiguration`] | What a traffic is configured with. |
 //! | [`LiveWindowSize`] | How many calls the live window keeps. |
 //!
@@ -25,6 +27,8 @@
 //! The engine waits for the next record, and hands it over with [`Traffic::record`].
 //! The traffic answers with the subscriptions that the record goes to, and the engine passes it on.
 //! The engine also decides when to send the statistics: it reads [`Traffic::statistics`] whenever its timer says so.
+//! And it says when a client left, with [`Traffic::client_left`], because the traffic knows no session and no
+//! client context.
 //!
 //! A record arrives as an `Arc`, as the engine hands it out, and it is never copied.
 //! The live window, a subscriber and a recorder all hold the same record.
@@ -54,6 +58,7 @@
 //! It does not depend on the Kafka codec.
 //! It has no async code, no IO, no clock and no randomness: the order of the records is all it knows of time.
 
+mod clients;
 mod configuration;
 mod names;
 mod statistics;
@@ -61,6 +66,7 @@ mod subscription;
 mod traffic;
 mod window;
 
+pub use clients::ClientTraffic;
 pub use configuration::{LiveWindowSize, LiveWindowSizeError, TrafficConfiguration};
 pub use names::SeenNames;
 pub use statistics::{RuleStatistics, Statistics};
@@ -88,7 +94,7 @@ pub use window::LiveWindow;
 pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
-        LiveWindow, LiveWindowSize, LiveWindowSizeError, RuleStatistics, SeenNames, Statistics, SubscriptionId,
-        Traffic, TrafficConfiguration,
+        ClientTraffic, LiveWindow, LiveWindowSize, LiveWindowSizeError, RuleStatistics, SeenNames, Statistics,
+        SubscriptionId, Traffic, TrafficConfiguration,
     };
 }

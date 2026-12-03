@@ -18,6 +18,7 @@ use gaslightmq_clock_waitable::WallClock;
 use gaslightmq_engine::{ArmedRules, Engine, EveryEvent, Journal, LiveEvents, NotOpenError, OpenSession, Recorder};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
 use gaslightmq_incident::{ExpandedIncident, Incident, IncidentSupport};
+use gaslightmq_session::ClientContexts;
 
 /// The proxy of an environment that runs: its engine, over the backend and the clock of its shape.
 pub(super) enum Proxy {
@@ -80,6 +81,11 @@ impl Proxy {
     /// The sessions that are open.
     pub(super) fn sessions(&self) -> Vec<OpenSession> {
         each_shape!(self, engine => engine.sessions())
+    }
+
+    /// The client contexts that the sessions of the proxy share.
+    pub(super) fn client_contexts(&self) -> &ClientContexts {
+        each_shape!(self, engine => engine.shared_by_sessions().contexts())
     }
 
     /// Closes the session of `connection`.

@@ -78,14 +78,17 @@ impl<B: Backend, C: WaitableClock> Sessions<B, C> {
         (sessions, lingered)
     }
 
-    /// Ends every client context that no session has shared for the time the contexts linger.
+    /// Ends every client context that no session has shared for the time the contexts linger,
+    /// and hands over an [`EngineEvent::ClientLeft`] for each.
     ///
     /// Every session that closes names the instant at which its context may end.
     /// The instants come in order, because the clock never goes back. It never returns.
     pub async fn expire_contexts(&self, mut lingered: mpsc::UnboundedReceiver<Instant>) {
         while let Some(at) = lingered.recv().await {
             self.clock.until(at).await;
-            self.shared.contexts().expire(self.clock.now());
+            for client in self.shared.contexts().expire(self.clock.now()) {
+                self.events.publish(EngineEvent::ClientLeft(client));
+            }
         }
     }
 

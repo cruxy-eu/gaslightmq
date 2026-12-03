@@ -14,9 +14,11 @@ use std::num::NonZeroUsize;
 /// let mut configuration = TrafficConfiguration::new();
 /// assert_eq!(configuration.live_window.calls(), 1000);
 /// assert_eq!(configuration.seen_names, 1000);
+/// assert_eq!(configuration.client_topics, 100);
 ///
 /// configuration.live_window = LiveWindowSize::new(250)?;
 /// configuration.seen_names = 100;
+/// configuration.client_topics = 20;
 /// # Ok::<(), LiveWindowSizeError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +38,12 @@ pub struct TrafficConfiguration {
     /// The names are what a ⌘K sentence says without the word for their kind, and what it completes to.
     /// With zero, the traffic keeps no name.
     pub seen_names: usize,
+    /// Ours. Default: 100 topics for each client.
+    ///
+    /// How many topics the traffic keeps for [each client](crate::ClientTraffic): the topics that its calls named.
+    /// A new topic that finds those of its client full pushes out the topic that the client named longest ago.
+    /// A client shows them in the Clients view. With zero, a client keeps no topic.
+    pub client_topics: usize,
 }
 
 impl TrafficConfiguration {
@@ -51,6 +59,7 @@ impl Default for TrafficConfiguration {
         Self {
             live_window: LiveWindowSize::default(),
             seen_names: 1000,
+            client_topics: 100,
         }
     }
 }
@@ -141,6 +150,7 @@ mod tests {
 
         assert_eq!(configuration.live_window.calls(), 1000);
         assert_eq!(configuration.seen_names, 1000);
+        assert_eq!(configuration.client_topics, 100);
         assert_eq!(configuration, TrafficConfiguration::default());
     }
 

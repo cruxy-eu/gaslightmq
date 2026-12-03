@@ -8,6 +8,7 @@ use gaslightmq_incident::Incident;
 use gaslightmq_journal::{JournalEntry, RecordingStopCause};
 use gaslightmq_pipeline as pipeline;
 use gaslightmq_recording::RecordingId;
+use gaslightmq_session::ClientInstance;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -48,6 +49,12 @@ pub enum EngineEvent {
         recording: RecordingId,
         why: Option<RecordingStopCause>,
     },
+    /// The engine let go of the [context](gaslightmq_session::ClientContexts) of a client: its last session closed a
+    /// while ago, and no session of it opened since.
+    ///
+    /// Whoever keeps something about the client lets go of it too. A session of the client that opens later starts
+    /// a new context, and the client is new.
+    ClientLeft(ClientInstance),
 }
 
 /// The events of an engine as they happen, for a listener that watches: a traffic view, a UI.

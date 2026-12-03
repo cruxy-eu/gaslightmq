@@ -30,11 +30,11 @@ pub struct Statistics {
 }
 
 impl Statistics {
-    /// Counts `call`: once for its API, once for its session while it is open, and once for every rule that it
-    /// touched.
-    pub(crate) fn count(&mut self, call: &Call) {
+    /// Counts `call`: once for its API, `api` when it has [one](api_of), once for its session while it is open, and
+    /// once for every rule that it touched.
+    pub(crate) fn count(&mut self, call: &Call, api: Option<ApiKey>) {
         self.calls = self.calls.saturating_add(1);
-        if let Some(api) = api_of(call) {
+        if let Some(api) = api {
             increment(self.apis.entry(api).or_default());
         }
         // A session counts its calls from its opening to its closing, and a call that comes later counts for none.
@@ -186,7 +186,7 @@ const fn increment(number: &mut u64) {
 }
 
 /// The API of the call, when its request names exactly one.
-fn api_of(call: &Call) -> Option<ApiKey> {
+pub(crate) fn api_of(call: &Call) -> Option<ApiKey> {
     let apis = call.read(Field::Api).present()?;
     let mut apis = apis.iter();
     match (apis.next(), apis.next()) {
@@ -216,6 +216,11 @@ mod tests {
         .unwrap()
     }
 
+    /// Counts `call` as a traffic does.
+    fn count(statistics: &mut Statistics, call: &Call) {
+        statistics.count(call, api_of(call));
+    }
+
     #[test]
     fn statistics_start_at_zero() {
         let statistics = Statistics::default();
@@ -234,9 +239,12 @@ mod tests {
     fn a_call_without_one_api_counts_in_the_total_alone() {
         let mut statistics = Statistics::default();
 
-        statistics.count(&record(Fields::new()));
-        statistics.count(&record(Fields::new().with(ApiKey::PRODUCE).with(ApiKey::FETCH)));
-        statistics.count(&record(Fields::new().with(ApiKey::FETCH)));
+        count(&mut statistics, &record(Fields::new()));
+        count(
+            &mut statistics,
+            &record(Fields::new().with(ApiKey::PRODUCE).with(ApiKey::FETCH)),
+        );
+        count(&mut statistics, &record(Fields::new().with(ApiKey::FETCH)));
 
         assert_eq!(statistics.calls(), 3);
         assert_eq!(statistics.apis().collect::<Vec<_>>(), [(ApiKey::FETCH, 1)]);
@@ -259,15 +267,15 @@ mod tests {
         };
 
         statistics.opened(seventh);
-        statistics.count(&produce_on_the_seventh());
-        statistics.count(&produce_on_the_seventh());
+        count(&mut statistics, &produce_on_the_seventh());
+        count(&mut statistics, &produce_on_the_seventh());
         assert_eq!(statistics.sessions().collect::<Vec<_>>(), [(seventh, 2)]);
 
         statistics.closed(seventh);
         assert_eq!(statistics.sessions().count(), 0);
 
         // A call that the engine records after the close of its session counts in the total, and for no session.
-        statistics.count(&produce_on_the_seventh());
+        count(&mut statistics, &produce_on_the_seventh());
         assert_eq!(statistics.sessions().count(), 0);
         assert_eq!(statistics.calls(), 3);
         assert_eq!(statistics.calls_of(ApiKey::PRODUCE), 3);

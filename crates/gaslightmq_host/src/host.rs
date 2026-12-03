@@ -50,6 +50,7 @@ use crate::{
 };
 
 mod capture;
+mod clients;
 mod follow;
 mod live;
 mod pads;
@@ -58,6 +59,8 @@ mod recordings;
 mod reload;
 mod scenarios;
 mod watch;
+
+pub use clients::EnvironmentClient;
 
 /// One process with several environments: it runs the proxy of each, and shares the workspace between them.
 ///

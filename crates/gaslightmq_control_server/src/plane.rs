@@ -15,9 +15,9 @@ use gaslightmq_control_api::surface::{Intent, PadLayout, PresenceId};
 use gaslightmq_definition_api::WriteBack as StoreWriteBack;
 use gaslightmq_engine::{OpenSession, StoredRecording};
 use gaslightmq_host::{
-    ArmRuleError, CallSubscription, DisarmRuleError, EnvironmentConfiguration, EnvironmentConfigurationError,
-    EnvironmentRule, EnvironmentRulesError, EnvironmentStartError, Host, ReadSentenceError, RecordingQueryError,
-    Unsaved,
+    ArmRuleError, CallSubscription, DisarmRuleError, EnvironmentClient, EnvironmentConfiguration,
+    EnvironmentConfigurationError, EnvironmentRule, EnvironmentRulesError, EnvironmentStartError, Host,
+    ReadSentenceError, RecordingQueryError, Unsaved,
 };
 use gaslightmq_quick_inject::{CompletionKind, Sentence};
 use gaslightmq_workspace::{CreateError, DefinitionChange as Changed, ReloadError, SaveError, WorkspaceContext};
@@ -196,6 +196,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             AnyOperation::CloseSession(close) => {
                 Reply::of::<CloseSession>(self.close_session(&close.environment, close.connection))
             }
+            AnyOperation::ListClients(list) => Reply::of::<ListClients>(self.clients(list.environment)),
             AnyOperation::GetBackend(get) => Reply::of::<GetBackend>(self.backend(&get.environment)),
             AnyOperation::ParseSentence(parse) => {
                 Reply::of::<ParseSentence>(self.parse(parse.environment, &parse.text).await)
@@ -888,6 +889,15 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
         }
     }
 
+    // Clients
+
+    fn clients(&self, environment: EnvironmentName) -> Result<Vec<ClientStatus>, EnvironmentNotRunning> {
+        match self.host.clients(&environment) {
+            Ok(clients) => Ok(clients.iter().map(client_status).collect()),
+            Err(_) => Err(EnvironmentNotRunning { environment }),
+        }
+    }
+
     // The journal
 
     /// The entries that the journal of the environment keeps, or those after the entry that the client read last.
@@ -1239,6 +1249,23 @@ pub(crate) fn session_status(session: &OpenSession) -> SessionStatus {
             client: session.client().cloned(),
             software: session.software().cloned(),
         }),
+    }
+}
+
+/// A client of an environment as the control plane hands it out.
+fn client_status(client: &EnvironmentClient) -> ClientStatus {
+    let learned = &client.learned;
+    ClientStatus {
+        client: client.client.client_id().cloned(),
+        host: client.client.host(),
+        software: client.traffic.software().cloned(),
+        group: learned.groups().cloned().collect(),
+        member: learned.member_ids().cloned().collect(),
+        instance: learned.group_instance_ids().cloned().collect(),
+        transactional_id: learned.transactional_ids().cloned().collect(),
+        connections: client.connections.clone(),
+        calls: client.traffic.apis().collect(),
+        topics: client.traffic.topics().cloned().collect(),
     }
 }
 

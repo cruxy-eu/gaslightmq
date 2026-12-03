@@ -37,25 +37,43 @@ impl Proxy {
         }
     }
 
-    /// The proxy accepts the next connection, of the client with that `client.id`.
+    /// The proxy accepts the next connection, of the client with that `client.id` on the [host](HOST) of the tests.
     pub fn accepts(&self, client: ClientId) -> ClientConnection {
+        self.accepts_from(client, HOST.parse().expect("the host of the tests"))
+    }
+
+    /// The proxy accepts the next connection, of the client with that `client.id` on `host`.
+    pub fn accepts_from(&self, client: ClientId, host: ClientHost) -> ClientConnection {
         self.accepted.set(self.accepted.get() + 1);
         ClientConnection {
             client,
+            host,
+            software: None,
             connection: ConnectionNumber::new(self.accepted.get()),
             next_call: Rc::clone(&self.next_call),
         }
     }
 }
 
+/// The host that the clients of a test connect from, unless the test names another.
+pub const HOST: &str = "10.0.4.27";
+
 /// One connection of a client. Every call that the test makes on it is the next call of its proxy.
 pub struct ClientConnection {
     client: ClientId,
+    host: ClientHost,
+    software: Option<ClientSoftware>,
     connection: ConnectionNumber,
     next_call: Rc<Cell<CallId>>,
 }
 
 impl ClientConnection {
+    /// The connection after an `ApiVersions` request named the software of the client: every call carries it.
+    pub fn named(mut self, software: ClientSoftware) -> Self {
+        self.software = Some(software);
+        self
+    }
+
     /// The next call of the connection: a Produce to that partition.
     pub fn produce(&self, partition: &TopicPartition) -> EndingCall {
         self.call(ApiKey::PRODUCE, Some(partition))
@@ -83,9 +101,11 @@ impl ClientConnection {
         self.next_call.set(id.next());
         let fields = Fields::new()
             .with(self.connection)
+            .with(self.host)
             .with(self.client.clone())
             .with(api)
             .with(Outcome::Ok);
+        let fields = self.software.iter().cloned().fold(fields, Fields::with);
         EndingCall {
             id,
             fields,

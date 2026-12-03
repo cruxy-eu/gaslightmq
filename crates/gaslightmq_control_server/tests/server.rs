@@ -436,7 +436,7 @@ async fn an_environment_that_the_workspace_does_not_have_or_that_runs_a_broker_d
 }
 
 #[tokio::test]
-async fn live_rules_pads_and_sessions_need_an_environment_that_runs() -> anyhow::Result<()> {
+async fn live_rules_pads_sessions_and_clients_need_an_environment_that_runs() -> anyhow::Result<()> {
     let host = Arc::new(Host::new(
         HostConfiguration::default(),
         MemoryContext::new(),
@@ -491,6 +491,11 @@ async fn live_rules_pads_and_sessions_need_an_environment_that_runs() -> anyhow:
             connection: ConnectionNumber::new(7),
         })
         .await?;
+    let clients = client
+        .send(ListClients {
+            environment: staging.clone(),
+        })
+        .await?;
 
     assert_eq!(
         created,
@@ -512,6 +517,12 @@ async fn live_rules_pads_and_sessions_need_an_environment_that_runs() -> anyhow:
     );
     assert_eq!(
         sessions,
+        Err(EnvironmentNotRunning {
+            environment: staging.clone()
+        })
+    );
+    assert_eq!(
+        clients,
         Err(EnvironmentNotRunning {
             environment: staging.clone()
         })
