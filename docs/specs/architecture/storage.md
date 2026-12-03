@@ -63,7 +63,7 @@ The first one that sets it wins:
 5. The built-in default.
 
 A flag overrides a file.
-`gmq start --env orders-sim --advertise localhost` starts the environment
+`gmq start checkout-test --advertise localhost` starts the environment
 with another advertised host than its file names.
 A flag or a variable that sets something of an environment, such as `--advertise`, belongs to one environment,
 so `gmq` refuses it on a command that starts several.
@@ -72,7 +72,7 @@ so `gmq` refuses it on a command that starts several.
 It hands the host and the control plane their configuration as one value each, and neither reads a flag, a variable or a file of its own.
 
 A command takes its workspace from `--workspace`, and from the directory it runs in when the flag is not there.
-`gmq proxy` is the exception: it holds the files of a workspace only when `--workspace` names one,
+A start that names nothing of a workspace is the exception: `gmq start --upstream kafka:9092`, or `gmq start --simulated`, holds the files of a workspace only when `--workspace` names one,
 so a proxy that someone starts in any directory writes nothing there. See [without a workspace](#without-a-workspace).
 
 ```yaml
@@ -117,61 +117,84 @@ Every command takes `--log` or `GMQ_LOG`: how much of what GaslightMQ logs reach
 from `off` through `error`, `warn`, `info` and `debug` to `trace`. It is `warn` until someone names another level.
 The standard output holds what the command did, one thing per line, and no log line.
 
-`gmq proxy` describes [an environment without a file](#environments): a proxy in front of a real cluster.
+One command starts environments: `gmq start`.
+`gmq run` starts one with a scenario, `gmq init` creates a workspace, and `gmq reload` and `gmq health` ask a process that runs.
+
+`gmq start` has two forms, and they do not mix.
+
+```
+gmq start [<environment>…]                    saved environments
+gmq start --upstream <cluster>                no saved environment: in front of a real cluster
+gmq start --simulated [--world <world>]       no saved environment: in front of a broker
+```
+
+| Argument or flag | Variable | Default | Says |
+|---|---|---|---|
+| `<environment>…` | `GMQ_ENV`, with commas between the names. | `environments` of `gaslight.yaml`. | The saved [environments](#environments) of the workspace to start, by their names. |
+| `--upstream` | `GMQ_UPSTREAM` | None. | No saved environment: a proxy in front of a real cluster, whose bootstrap server this is: `kafka-1.staging:9092`. |
+| `--simulated` | `GMQ_SIMULATED` | Off. | No saved environment: a proxy in front of a broker. |
+| `--world` | `GMQ_WORLD` | None: the [empty World](../domains/world.md). | With `--simulated`: the name of the [world](../domains/world.md#seeding) of the workspace that the broker starts from. |
+
+- **A name is a saved environment, and nothing else is a name.**
+  `gmq start checkout-test` starts the environment that the file of `checkout-test` describes.
+  A name that no environment of the workspace has is an error, also when a world has it.
+- **Without a name, one flag says what stands behind the proxy.**
+  `--upstream <cluster>` or `--simulated`, and exactly one of them, because a proxy stands in front of one thing.
+  Every property that no flag sets is its default.
+  Such an environment is no definition of the workspace, and no file holds it.
+  It is called `proxy` in front of a real cluster and `broker` in front of a broker, until `--name` says otherwise, and it never takes the name of its world.
+  The workspace holds no environment of its name, or the command does not start.
+- **`--world` belongs to `--simulated`.**
+  It says which world the broker starts from, and without it the broker starts empty.
+  `--world` without `--simulated` is refused, and the error says what to add.
+- **The forms do not mix.**
+  A saved environment says what stands behind its proxy in its file.
+  `--upstream`, `--simulated` and `--world` next to a name are refused: `gmq start checkout-test --upstream …` starts nothing.
+  `checkout-test` on a screen is therefore always what its file says.
+- **A flag may say where a saved environment is reached, and never what it is.**
+  `--advertise` and `--advertised-listeners` win over the file of one environment, in the [order](#process-configuration) in which every setting is read.
+  The flags that describe an environment without a file are refused next to a name: `--name`, `--listen`, `--brokers`, `--schema-registry-listen` and `--storage`.
+- **A flag of one environment needs one environment.**
+  `gmq start` refuses `--advertise`, `--advertised-listeners`, `--clock`, `--scenario` and `--record` when it starts several.
+- **A start with no environment to start is an error.**
+  It names the two forms, and the setting that could have said one.
+- **A start is all or nothing.**
+  When one environment does not start, the command stops the ones that did, says why, and exits with a failure.
+
+The properties of one environment.
+The default is what an environment without a file gets.
 
 | Flag | Variable | Default | Sets |
 |---|---|---|---|
-| `--upstream` | `GMQ_UPSTREAM` | Required. | The bootstrap server of the real cluster: `kafka-1.staging:9092`. |
-| `--name` | `GMQ_NAME` | `proxy` | The name of the environment, which the control plane and the UI know it by. |
+| `--name` | `GMQ_NAME` | `proxy` in front of a real cluster, and `broker` in front of a broker. | The name of an environment without a file, which the control plane and the UI know it by. |
 | `--listen` | `GMQ_LISTEN` | `0.0.0.0:9092` | The bootstrap listener, where clients connect first. |
 | `--brokers` | `GMQ_BROKERS` | `0.0.0.0:19092-19191` | The listeners of the [brokers](#brokers): a range of ports; port 0, `127.0.0.1:0`, for a free port for each broker; or a pin for every broker, `1=0.0.0.0:19092,2=0.0.0.0:19093`. |
 | `--advertise` | `GMQ_ADVERTISE` | `localhost` | The host that clients see in Metadata. |
-| `--advertised-listeners` | `GMQ_ADVERTISED_LISTENERS` | None. | Kafka's `advertised.listeners`: the address that clients see in Metadata for a broker whose listener they reach through another port, by the port it listens on, `19092=localhost:55002,19093=localhost:55003`. A broker whose port it does not name is seen under `--advertise` and the port of its listener. `-` reads them from the first line of the standard input, and the proxy waits for that line before it starts: a container learns where its ports are published only once it runs. |
-| `--workspace` | `GMQ_WORKSPACE` | None: memory. | The directory of the [workspace](#workspace). |
+| `--advertised-listeners` | `GMQ_ADVERTISED_LISTENERS` | None. | Kafka's `advertised.listeners`: the address that clients see in Metadata for a broker whose listener they reach through another port, by the port it listens on, `19092=localhost:55002,19093=localhost:55003`. A broker whose port it does not name is seen under `--advertise` and the port of its listener. `-` reads them from the first line of the standard input, and the command waits for that line before it starts: a container learns where its ports are published only once it runs. |
+| `--schema-registry-listen` | `GMQ_SCHEMA_REGISTRY_LISTEN` | None: no registry. | Where the [built-in schema registry](backends.md#schema-registry) listens: `0.0.0.0:8081`. With `--simulated`. |
+| `--storage` | `GMQ_STORAGE` | None: no bound. | The bytes of produced records that the World keeps at most: `broker.storage` of an environment. With `--simulated`. |
+| `--clock` | `GMQ_CLOCK` | `1` | The speed of the clock of the broker at the start, in times real time. `0` starts it paused. For an environment with a broker. |
+| `--scenario` | `GMQ_SCENARIO` | None: nothing is armed. | The scenario to [activate](#a-restart-is-a-clean-slate) once the environment runs. |
+| `--record` | `GMQ_RECORD` | Off. | A recording starts with the environment. |
+
+The properties of the process.
+
+| Flag | Variable | Default | Sets |
+|---|---|---|---|
+| `--workspace` | `GMQ_WORKSPACE` | The directory that the command runs in. | The directory of the [workspace](#workspace). |
 | `--read-only` | `GMQ_READ_ONLY` | Off. | The workspace is [read-only](#read-only-workspaces). It needs `--workspace`. |
 | `--write-back` | `GMQ_WRITE_BACK` | `each-change` | When an edit of the UI reaches the files: `each-change` or `on-save`, as [writing back](#writing-back) says. `write_back` of `gaslight.yaml`. It needs `--workspace`, and a read-only workspace takes none. |
 | `--control-listen` | `GMQ_CONTROL_LISTEN` | `127.0.0.1:7092` | Where the control plane and the UI listen: `control.listen` of `gaslight.yaml`. |
 | `--no-control` | `GMQ_NO_CONTROL` | Off. | The process runs without a control plane, and without the UI. |
 
-`gmq proxy` takes no world: a fake cluster is `gmq broker`.
+- **A start that names nothing of a workspace needs none.**
+  `gmq start --upstream kafka-1.staging:9092` and `gmq start --simulated`, with no `--world` and no `--scenario`, have the files of a workspace only when `--workspace` names one, and memory otherwise.
+  Every other start names a definition, and reads it from `--workspace`, or from the directory that the command runs in.
+- **A broker starts with no rule armed**, and answers truthfully until someone arms one.
 
-`gmq broker` describes an environment without a file too: a proxy in front of a broker.
-
-| Flag | Variable | Default | Sets |
-|---|---|---|---|
-| `--world` | `GMQ_WORLD` | Required. | The name of the [world](../domains/world.md#seeding) of the workspace that the broker starts from. |
-| `--name` | `GMQ_NAME` | The name of the world. | The name of the environment, which the control plane and the UI know it by. |
-| `--listen`, `--brokers`, `--advertise`, `--advertised-listeners` | As for `gmq proxy`. | As for `gmq proxy`. | The listeners of the proxy, with one for each broker node of the World. |
-| `--schema-registry-listen` | `GMQ_SCHEMA_REGISTRY_LISTEN` | None: no registry. | Where the [built-in schema registry](backends.md#schema-registry) listens: `0.0.0.0:8081`. |
-| `--storage` | `GMQ_STORAGE` | None: no bound. | The bytes of produced records that the World keeps at most: `broker.storage` of an environment. |
-| `--clock` | `GMQ_CLOCK` | `1` | The speed of the clock of the broker at the start, in times real time. `0` starts it paused. |
-| `--workspace` | `GMQ_WORKSPACE` | The directory that the command runs in. | The directory of the [workspace](#workspace), which holds the world. |
-| `--read-only`, `--write-back`, `--control-listen`, `--no-control` | As for `gmq proxy`. | As for `gmq proxy`. | The same. |
-
-A broker needs the file of its world, so `gmq broker` always has a workspace, as every command but `gmq proxy` has.
-It starts with no rule armed, and answers truthfully until someone arms one.
-
-`gmq start` starts environments of the workspace by their names.
-
-| Flag | Variable | Default | Sets |
-|---|---|---|---|
-| `--env` | `GMQ_ENV` | `environments` of `gaslight.yaml`. | An environment to start. The flag can come several times, and the variable holds the names with commas between them. |
-| `--scenario` | `GMQ_SCENARIO` | None: nothing is armed. | The scenario to [activate](#a-restart-is-a-clean-slate) once the environment runs. |
-| `--record` | `GMQ_RECORD` | Off. | A recording starts with the environment. |
-| `--advertise`, `--advertised-listeners` | As for `gmq proxy`. | What the environment says. | The same, in place of what the file of the environment says. |
-| `--clock` | `GMQ_CLOCK` | `1` | As for `gmq broker`, for an environment with a broker. |
-| `--workspace`, `--read-only`, `--write-back`, `--control-listen`, `--no-control` | As for `gmq broker`. | As for `gmq broker`. | The same. |
-
-- **A flag of one environment needs one environment.**
-  `--scenario`, `--record`, `--advertise`, `--advertised-listeners` and `--clock` each set something of one environment,
-  so `gmq start` refuses them when it starts several.
-- **A start with no environment to start is an error.**
-  It names the flag and the setting that could have said one.
-- **A start is all or nothing.**
-  When one environment does not start, the command stops the ones that did, says why, and exits with a failure.
-
-`gmq run <scenario>` is `gmq start` for one environment, with the scenario as its one argument.
-It takes the flags of `gmq start` except `--scenario`, and `--env` names one environment, or `gaslight.yaml` names exactly one.
+`gmq run` is `gmq start` for one environment that needs `--scenario`, and it ends with the scenario.
+It has the two forms of `gmq start`: `gmq run checkout-test --scenario flaky-orders`, or `gmq run --simulated --scenario flaky-orders`.
+Without a name and without a flag for what stands behind the proxy, its environment is the one environment of `gaslight.yaml`.
 
 - **It prints each step as it starts**, after the lines of a start.
 - **It ends with the scenario.**
@@ -186,17 +209,18 @@ It takes the flags of `gmq start` except `--scenario`, and `--env` names one env
 `gaslight.yaml`, the directories of the definitions, and a `.gitignore` for the three ignored directories.
 It refuses a directory that holds a `gaslight.yaml` already, and it writes no definition.
 
-An environment of the flags is no definition of the workspace, and no file holds it.
-The workspace holds no environment of its name, or the command does not start.
-Everything else of the proxy, the control plane and the host starts at its default.
-With `--workspace`, the recordings are files below `recordings` of the workspace, which is `recordings.directory`
-until `gaslight.yaml` is read; without it, they live in memory.
+With a workspace, the recordings are files below `recordings` of the workspace, which is `recordings.directory`
+until `gaslight.yaml` is read; without one, they live in memory.
 No flag sets a property `recordings.*` yet, so each is its default until `gaslight.yaml` is read.
 
-The proxy prints a line for each thing once it runs: its run, its workspace and where its recordings are, its environment,
+`gmq start` prints a line for each thing once it runs: its run, its workspace and where its recordings are, each environment,
 each endpoint that accepts connections with its address, and where the control plane listens.
 `ready` comes last, so a script or a test waits for it.
-`SIGINT` and `SIGTERM` stop the control plane and then the proxy.
+`SIGINT` and `SIGTERM` stop the control plane and then the environments.
+
+Today the binary has the start of one environment from flags, in front of a real cluster, under its first name: `gmq proxy --upstream`.
+`gmq reload` and `gmq health` are there too.
+The name `gmq start`, saved environments, `--simulated`, `gmq run` and `gmq init` come next.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
 plane, `http://127.0.0.1:7092` by default. Until `gaslight.yaml` is read, neither takes `--workspace`.
@@ -490,7 +514,7 @@ Whoever starts the process picks when the engine writes an edit of the UI: `writ
 ### Without a workspace
 
 The engine starts without a workspace.
-`gmq proxy --upstream kafka:9092` is enough to put GaslightMQ in front of a cluster.
+`gmq start --upstream kafka:9092` is enough to put GaslightMQ in front of a cluster.
 Without `--workspace`, its workspace is in memory.
 
 Everything is then live state:
@@ -506,7 +530,7 @@ Pads and ⌘K still create live rules in memory.
 Keeping a rule, saving a scenario and the scratch file are switched off.
 A reload still works, because it only reads.
 
-Whoever starts the process says that the workspace is read-only: `gmq proxy --workspace ci --read-only`.
+Whoever starts the process says that the workspace is read-only: `gmq start --workspace ci --read-only`.
 The engine does not guess it from the permissions of the files.
 The stores of the files then refuse every write, and the error says that the workspace is read-only.
 That holds with either `write_back`: a read-only workspace refuses every edit, so no edit ever [waits for a save](#saving).
@@ -656,7 +680,7 @@ A process starts one environment or several.
   `0.0.0.0` stands for every IPv4 address, and `::` for every address, so they share a port with those.
   A built-in schema registry is a listener too.
 
-The flags of `gmq proxy` and `gmq broker` describe an environment without a file.
+`gmq start` describes an environment without a file, when it names none: see [the flags of gmq](#the-flags-of-gmq).
 See [deployment shapes](README.md#deployment-shapes).
 
 ## Secrets

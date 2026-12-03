@@ -1085,11 +1085,11 @@ the answer holds the calls that the selector matches, with their verdicts and ex
   The test holds it once the process is ready. A stop asks the process to stop, kills it after a stop timeout,
   and waits until the container is gone. A test that lets go of the value without a stop removes the container,
   and waits for that.
-- **It runs `gmq proxy` in front of the cluster.**
+- **It runs `gmq start --upstream` in front of the cluster.**
   The test names the bootstrap server of its cluster, and may name the environment.
   The proxy tells the lies of the build of the image.
-- **Or it runs `gmq broker` with a world.**
-  A test that wants a fake cluster hands over a world in place of a cluster.
+- **Or it runs `gmq start --simulated`.**
+  A test that wants a fake cluster asks for a broker in place of a cluster, and hands over a world when it wants one.
   The crate writes a world that the test wrote inline into the copy of the workspace, as the file of its name, before the process starts.
   The container publishes a listener for each broker node that the test asks for, and the built-in registry when the test asks for one.
 - **The test sets the networks up.**
@@ -1187,7 +1187,8 @@ let leader_moves = gaslight.rules().arm(rule! { selector: { api: Fetch }, action
 A test that wants a fake cluster starts one from a world, with the same value and the same words:
 
 ```rust
-let gaslight = GaslightMq::broker(world! {
+let gaslight = GaslightMq::broker()
+    .with_world(world! {
         brokers: 3,
         topics: [{
             name: orders,
@@ -1205,8 +1206,9 @@ gaslight.clock().step(SESSION_TIMEOUT).await?;
 let world = gaslight.world().state().await?;
 ```
 
-- **A fake cluster is a world, and a proxy in front of it.**
-  `GaslightMq::broker` takes a world as `world!` writes it, the text of a world file, or the name of a world of the workspace that the test hands over.
+- **A fake cluster is a broker, and a proxy in front of it.**
+  `GaslightMq::broker()` alone starts from the [empty World](../domains/world.md): a test then creates its topics as against a real cluster.
+  `with_world` hands it a world as `world!` writes it, the text of a world file, or the name of a world of the workspace that the test hands over.
   The instance is a [proxy with a broker behind it](README.md#instances-and-processes), so every other word is there: its rules, its scenario, its recordings and the calls it follows.
   A test that arms nothing has a truthful fake Kafka.
 - **`world!` writes a world as its file does.**
@@ -1257,7 +1259,7 @@ host.start_environment(&"orders-sim".parse()?).await?;
 | Type | Is |
 |---|---|
 | `Proxy` | One environment: a proxy in front of a real cluster. |
-| `Broker` | One environment: a proxy with a broker behind it, started from a world. |
+| `Broker` | One environment: a proxy with a broker behind it, started from a world or empty. |
 | `Host` | A process with several environments: it starts and stops the environments that its workspace names, over the [host](#the-host). |
 
 - **The facade puts a process together, as `gmq` does.**

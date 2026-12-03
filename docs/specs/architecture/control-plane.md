@@ -394,7 +394,7 @@ A workspace that writes each change has nothing to save, and a save there answer
 ## Health
 
 `check-health` says whether every environment that the process was started with runs.
-Whoever starts the process names those environments: the one of the flags of `gmq proxy`, or the one of a test.
+Whoever starts the process names those environments: the ones of `gmq start`, or the one of a test.
 An environment that someone starts later counts for nothing, and one of the start that someone stops makes the process unhealthy until someone starts it again.
 A process that started with no environment is healthy.
 
@@ -621,7 +621,7 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 ```
 
 ```json
-{ "world": "orders-sim", "cluster": "o-uDuOhlRU-R3-IFFekkwQ",
+{ "world": "orders-world", "cluster": "BdoTmaWXRK-i_lgFwYKMMg",
   "clock": { "now": "2026-01-01T00:03:20.000Z", "at": 200000000000, "speed": 1 },
   "topics": [{ "topic": "orders.eu", "id": "208470bc-41d6-4a79-8ea1-340327529937",
     "records": { "source": "virtual", "existing": 100000000, "arriving": "50/s", "format": "avro" },
@@ -633,7 +633,7 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 
 | Part | Says |
 |---|---|
-| `world`, `cluster` | The name of the world definition that the World started from, and the ID of its cluster. |
+| `world`, `cluster` | The name of the world definition that the World started from, which the key leaves out for a World that started [empty](../domains/world.md), and the ID of its cluster. |
 | `clock` | [The clock](#the-clock) of the environment. |
 | `topics` | Every topic, with its ID, where its `records` come from, and its partitions. The `source` is `virtual`, `file`, `recording` or `produced`. |
 | `partitions` | For each partition: its leader, which the key leaves out while it has none, its leader epoch, its replicas, the ones in sync, and where its log starts and ends. |
