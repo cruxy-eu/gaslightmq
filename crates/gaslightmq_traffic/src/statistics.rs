@@ -1,13 +1,14 @@
-//! Statistics: how many calls there were of each API, and how far each rule got on them.
+//! Statistics: how many calls there were of each API and of each open session, and how far each rule got on them.
 
 use std::collections::BTreeMap;
 
 use gaslightmq_call::{Call, ExplanationStatus, RecordedRuleName, RuleExplanation};
-use gaslightmq_field::{Field, FieldSource, FieldValue};
+use gaslightmq_field::{ConnectionNumber, Field, FieldSource, FieldValue};
 use gaslightmq_kernel::ApiKey;
 use gaslightmq_rule::RuleName;
 
-/// What a [`Traffic`](crate::Traffic) counted since it began: the calls of each API, and what each rule did.
+/// What a [`Traffic`](crate::Traffic) counted since it began: the calls of each API and of each open session, and what
+/// each rule did.
 ///
 /// The numbers only grow, also when a call leaves the [live window](crate::LiveWindow).
 /// Whoever shows a rate keeps the statistics of a moment ago, and takes the difference.
@@ -24,16 +25,18 @@ pub struct Statistics {
     calls: u64,
     missed_events: u64,
     apis: BTreeMap<ApiKey, u64>,
+    sessions: BTreeMap<ConnectionNumber, u64>,
     rules: BTreeMap<RecordedRuleName, RuleStatistics>,
 }
 
 impl Statistics {
-    /// Counts `call`: once for its API, and once for every rule that it touched.
+    /// Counts `call`: once for its API, once for its session, and once for every rule that it touched.
     pub(crate) fn count(&mut self, call: &Call) {
         self.calls = self.calls.saturating_add(1);
         if let Some(api) = api_of(call) {
             increment(self.apis.entry(api).or_default());
         }
+        increment(self.sessions.entry(call.connection()).or_default());
         for line in call.explanation() {
             // Most calls meet a rule that is there already, and its name is copied once, for the first of them.
             if let Some(rule) = self.rules.get_mut(line.rule().as_str()) {
@@ -44,6 +47,11 @@ impl Statistics {
                 self.rules.insert(line.rule().clone(), rule);
             }
         }
+    }
+
+    /// The session of `connection` closed, and its calls leave the statistics.
+    pub(crate) fn closed(&mut self, connection: ConnectionNumber) {
+        self.sessions.remove(&connection);
     }
 
     /// Counts `events` that never reached the traffic.
@@ -73,6 +81,12 @@ impl Statistics {
     /// A call whose request nobody could read has no API. It counts in [`calls`](Self::calls) alone.
     pub fn apis(&self) -> impl Iterator<Item = (ApiKey, u64)> {
         self.apis.iter().map(|(api, calls)| (*api, *calls))
+    }
+
+    /// Every session that is open, by the number of its connection, with the number of its calls, in the order of the
+    /// numbers. A session that closed is gone, with its calls: they still count in [`calls`](Self::calls).
+    pub fn sessions(&self) -> impl Iterator<Item = (ConnectionNumber, u64)> {
+        self.sessions.iter().map(|(connection, calls)| (*connection, *calls))
     }
 
     /// What the rule with that name did so far. A rule that no call touched did nothing.
@@ -217,6 +231,24 @@ mod tests {
 
         assert_eq!(statistics.calls(), 3);
         assert_eq!(statistics.apis().collect::<Vec<_>>(), [(ApiKey::FETCH, 1)]);
+    }
+
+    #[test]
+    fn a_session_counts_its_calls_until_it_closes() {
+        let mut statistics = Statistics::default();
+        let seventh = ConnectionNumber::new(7);
+
+        statistics.count(&record(Fields::new().with(ApiKey::PRODUCE)));
+        statistics.count(&record(Fields::new().with(ApiKey::FETCH)));
+        assert_eq!(statistics.sessions().collect::<Vec<_>>(), [(seventh, 2)]);
+
+        statistics.closed(seventh);
+        assert_eq!(statistics.sessions().count(), 0);
+        assert_eq!(
+            statistics.calls(),
+            2,
+            "the calls of a closed session still count in the total"
+        );
     }
 
     #[test]

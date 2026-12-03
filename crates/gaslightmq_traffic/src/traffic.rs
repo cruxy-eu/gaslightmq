@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gaslightmq_call::Call;
+use gaslightmq_field::ConnectionNumber;
 use gaslightmq_selector::EffectiveSelector;
 
 use crate::subscription::Subscriptions;
@@ -107,6 +108,11 @@ impl Traffic {
     /// It counts the events, and the [statistics](Statistics::missed_events) say that their numbers are too low.
     pub const fn fell_behind(&mut self, events: u64) {
         self.statistics.miss(events);
+    }
+
+    /// The session of `connection` closed: the statistics count its calls no more.
+    pub fn session_closed(&mut self, connection: ConnectionNumber) {
+        self.statistics.closed(connection);
     }
 
     /// The newest calls.

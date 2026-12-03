@@ -175,6 +175,35 @@ impl Process {
         self.stats.get(name).into_iter().flatten()
     }
 
+    /// The calls of the session of `connection` in each of the last `intervals` intervals of the statistics, the
+    /// oldest first: the difference between two statistics in a row. A session that a statistic does not name had
+    /// no calls then, and a session that closed has no activity.
+    ///
+    /// Fewer statistics than `intervals` and one give fewer numbers, as many as there are pairs.
+    pub fn session_activity(
+        &self,
+        environment: &EnvironmentName,
+        connection: ConnectionNumber,
+        intervals: NonZeroUsize,
+    ) -> Vec<u64> {
+        let counted: Vec<Option<u64>> = self
+            .stats_history(environment)
+            .map(|stats| stats.sessions.get(&connection).copied())
+            .collect();
+        if counted.last().is_none_or(Option::is_none) {
+            return Vec::new();
+        }
+        let rates: Vec<u64> = counted
+            .windows(2)
+            .map(|pair| {
+                let (before, now) = (pair[0].unwrap_or(0), pair[1].unwrap_or(0));
+                now.saturating_sub(before)
+            })
+            .collect();
+        let skipped = rates.len().saturating_sub(intervals.get());
+        rates.into_iter().skip(skipped).collect()
+    }
+
     /// Why the definitions of the workspace do not fit each other, when the process said so last.
     pub fn workspace_invalid(&self) -> Option<&str> {
         self.workspace_invalid.as_deref()

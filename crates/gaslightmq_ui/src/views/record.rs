@@ -506,6 +506,8 @@ fn SessionTree(environment: EnvironmentName) -> Element {
     let Some(running) = live.shown_running() else {
         return rsx! {};
     };
+    let intervals = ui.configuration().activity_intervals;
+    let process = live.process();
     let mut clients: BTreeMap<Option<String>, Vec<&SessionStatus>> = BTreeMap::new();
     for session in &running.sessions {
         let client = session
@@ -528,12 +530,16 @@ fn SessionTree(environment: EnvironmentName) -> Element {
                 .map(|session| SessionRow {
                     connection: session.connection,
                     endpoint: session.endpoint.to_string(),
+                    to: short_endpoint(&FieldValue::from(session.endpoint)),
                     software: session
                         .identity
                         .as_ref()
                         .and_then(|identity| identity.software.as_ref())
                         .map(ToString::to_string),
                     calls: live.traffic().calls_of(session.connection),
+                    activity: process.map_or_default(|process| {
+                        process.session_activity(&environment, session.connection, intervals)
+                    }),
                 })
                 .collect();
             (value, label, rows)
@@ -597,8 +603,12 @@ fn SessionTree(environment: EnvironmentName) -> Element {
 struct SessionRow {
     connection: ConnectionNumber,
     endpoint: String,
+    /// The endpoint as a column of the traffic writes it: `b2`.
+    to: String,
     software: Option<String>,
     calls: usize,
+    /// Its calls in each of the last intervals of the statistics, the oldest first.
+    activity: Vec<u64>,
 }
 
 /// One session in the tree.
@@ -608,11 +618,40 @@ fn Session(row: SessionRow) -> Element {
     rsx! {
         div { class: "flex h-6.5 items-center gap-1.5 pr-3 pl-7.5 text-small text-muted hover:bg-hover",
             span { class: "min-w-8.5 shrink-0 whitespace-nowrap font-mono text-tiny", Value { value: connection, "{row.connection}" } }
-            span { class: "min-w-0 flex-1 truncate font-mono text-tiny text-subtle", title: "{row.endpoint}", "→ {row.endpoint}" }
-            span { class: "font-mono text-tiny text-subtle", "{row.calls}" }
+            span { class: "min-w-0 flex-1 truncate font-mono text-tiny text-subtle", title: "{row.endpoint}", "→ {row.to}" }
+            Sparkline { activity: row.activity }
+            span { class: "w-8 shrink-0 text-right font-mono text-tiny text-subtle", "{row.calls}" }
         }
         if let Some(software) = row.software {
             div { class: "-mt-0.5 truncate pr-3.5 pb-1 pl-7.5 font-mono text-micro text-subtle", title: "{software}", "{software}" }
+        }
+    }
+}
+
+/// The calls of a session in each of the last intervals, the oldest first, as a bar each against the busiest.
+#[component]
+fn Sparkline(activity: Vec<u64>) -> Element {
+    // The tallest bar, and the least that every bar shows, so an interval without calls still shows.
+    const TALLEST: f64 = 12.0;
+    const LEAST: f64 = 2.0;
+    let busiest = activity.iter().copied().max().unwrap_or(0).max(1);
+    let total: u64 = activity.iter().sum();
+    let bars: Vec<f64> = activity
+        .iter()
+        .map(|calls| {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a bar is as tall as a share, and needs no exact count"
+            )]
+            let share = *calls as f64 / busiest as f64;
+            LEAST + share * (TALLEST - LEAST)
+        })
+        .collect();
+    rsx! {
+        span { class: "flex h-3 shrink-0 items-end gap-px", title: "{total} calls in the last {activity.len()} intervals",
+            for (place, height) in bars.into_iter().enumerate() {
+                i { key: "{place}", class: "block w-0.5 rounded-xs bg-edge-bold", style: "height:{height}px" }
+            }
         }
     }
 }

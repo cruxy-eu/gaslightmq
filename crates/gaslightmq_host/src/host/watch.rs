@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gaslightmq_engine::{ArmedRules, EngineEvent, EveryEvent, Journal, RuleChanges};
+use gaslightmq_engine::{ArmedRules, EngineEvent, EveryEvent, Journal, RuleChanges, SessionEvent};
 use gaslightmq_environment::EnvironmentName;
 use tokio::sync::broadcast;
 
@@ -45,10 +45,16 @@ pub(super) fn watch(
             tokio::select! {
                 event = events.next() => match event {
                     Some(EngineEvent::CallRecorded(call)) => lock(&traffic).record(&call),
-                    Some(EngineEvent::Session(event)) => tell(HostChange::Session {
-                        environment: environment.clone(),
-                        event,
-                    }),
+                    Some(EngineEvent::Session(event)) => {
+                        // A closed session leaves the statistics, which count the calls of open sessions.
+                        if let SessionEvent::Closed { connection, .. } = &event {
+                            lock(&traffic).session_closed(*connection);
+                        }
+                        tell(HostChange::Session {
+                            environment: environment.clone(),
+                            event,
+                        });
+                    }
                     Some(EngineEvent::Journaled(entry)) => tell(HostChange::Journaled {
                         environment: environment.clone(),
                         entry,

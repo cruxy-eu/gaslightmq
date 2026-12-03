@@ -27,7 +27,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{PresetName, Rule, RuleState};
 use gaslightmq_control_api::selector::{Condition, Conditions, SelectorName, SelectorRef};
 use gaslightmq_control_api::surface::PresenceId;
-use gaslightmq_ui::{Link, Live, Traffic, UiConfiguration};
+use gaslightmq_ui::{Link, Live, Process, Traffic, UiConfiguration};
 
 /// The revision that the start of the environment took: the last change of its scenario while none is active.
 const STARTED: Revision = Revision::new(1);
@@ -715,4 +715,54 @@ fn the_traffic_follows_the_draft_of_a_selector_and_its_filter_comes_back_when_it
     live.stop_following_draft();
     assert!(!live.follows_draft());
     assert_eq!(live.filter(), &filtered);
+}
+
+#[test]
+fn a_connection_shows_its_calls_per_interval_of_the_statistics_until_its_session_closes() {
+    let environment: EnvironmentName = "orders-sim".parse().unwrap();
+    let seventh = ConnectionNumber::new(7);
+    let eighth = ConnectionNumber::new(8);
+    let configuration = UiConfiguration::default();
+    let mut process = Process::new(
+        ProcessState {
+            run: RUN.parse().unwrap(),
+            definitions: Definitions::default(),
+            workspace: WorkspaceStatus::default(),
+            environments: Vec::new(),
+        },
+        configuration.stats_kept,
+    );
+    // The statistics count the calls of each open session since it opened; #8 opens in the last interval.
+    for sessions in [
+        BTreeMap::from([(seventh, 10)]),
+        BTreeMap::from([(seventh, 25)]),
+        BTreeMap::from([(seventh, 26), (eighth, 4)]),
+    ] {
+        process.apply(&StreamMessage::Stats {
+            environment: environment.clone(),
+            stats: Stats {
+                sessions,
+                ..Stats::default()
+            },
+        });
+    }
+
+    let intervals = configuration.activity_intervals;
+    assert_eq!(process.session_activity(&environment, seventh, intervals), [15, 1]);
+    assert_eq!(process.session_activity(&environment, eighth, intervals), [0, 4]);
+    let last_one = NonZeroUsize::new(1).unwrap();
+    assert_eq!(process.session_activity(&environment, seventh, last_one), [1]);
+
+    // #7 closed: the statistics no longer name it, and it shows no activity.
+    process.apply(&StreamMessage::Stats {
+        environment: environment.clone(),
+        stats: Stats {
+            sessions: BTreeMap::from([(eighth, 9)]),
+            ..Stats::default()
+        },
+    });
+    assert_eq!(
+        process.session_activity(&environment, seventh, intervals),
+        [] as [u64; 0]
+    );
 }
