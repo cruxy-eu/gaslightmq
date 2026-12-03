@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::json::{self, JsonError};
+use crate::json::{self, JsonError, JsonLimits};
 
 /// The value of a record: what a template fills, a data file holds, a schema makes up and a decoder reads back.
 ///
@@ -64,9 +64,19 @@ impl Value {
     ///
     /// # Errors
     ///
-    /// A [`JsonError`] when the text is no JSON, with the byte at which it stops being JSON.
+    /// A [`JsonError`] when the text is no JSON, or nests deeper than the [default limits](JsonLimits), with the
+    /// byte at which it does.
     pub fn from_json(text: &str) -> Result<Self, JsonError> {
-        json::read(text)
+        Self::from_json_within(text, JsonLimits::default())
+    }
+
+    /// Reads a value from JSON text, as [`from_json`](Value::from_json) does, within those limits.
+    ///
+    /// # Errors
+    ///
+    /// A [`JsonError`] when the text is no JSON, or goes past a limit, with the byte at which it does.
+    pub fn from_json_within(text: &str, limits: JsonLimits) -> Result<Self, JsonError> {
+        json::read(text, limits)
     }
 
     /// The value as JSON text, as a template writes it.

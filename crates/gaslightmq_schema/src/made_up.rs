@@ -18,8 +18,8 @@ use crate::value::{Number, Value, ValuePath};
 /// | Type | Made up |
 /// |---|---|
 /// | Text | The name of the field, a hyphen, and `draw mod 10000`: `customer-7095`. An item of a list has the name of the list's field. The record itself has no name, and is the number alone. |
-/// | Whole number | `draw mod 1000`, or `minimum + draw mod (maximum − minimum + 1)` with both bounds. |
-/// | Number with decimals | `draw mod 100000`, divided by a hundred: from `0.00` to `999.99`. With both bounds, counted in steps of the decimals of the bounds. |
+/// | Whole number | `draw mod 1000`, or `minimum + draw mod (maximum − minimum + 1)` with both bounds. With one bound, the number it would be without, added to the `minimum` or taken from the `maximum`. |
+/// | Number with decimals | `draw mod 100000`, divided by a hundred: from `0.00` to `999.99`. With both bounds, counted in steps of the decimals of the bounds. With one bound, as for a whole number. |
 /// | Boolean | True when `draw` is odd. |
 /// | One of a set of values | The value at `draw mod` the number of values. |
 /// | A point in time, a date or a time of day | The [timestamp](Draws::timestamp) of the record. |
@@ -64,14 +64,36 @@ pub(crate) fn decimal(draw: u64) -> Value {
 ///
 /// `None` when a bound has an exponent, or `low` lies above `high`.
 pub(crate) fn between(low: &Number, high: &Number, draw: u64) -> Option<Value> {
-    let (low, low_scale) = low.as_decimal()?;
-    let (high, high_scale) = high.as_decimal()?;
-    let scale = low_scale.max(high_scale);
-    let low = low.checked_mul(10_i128.checked_pow(scale - low_scale)?)?;
-    let high = high.checked_mul(10_i128.checked_pow(scale - high_scale)?)?;
+    let (low, high, scale) = aligned(low, high)?;
     let steps = u128::try_from(high.checked_sub(low)?).ok()?.checked_add(1)?;
     let step = i128::try_from(u128::from(draw) % steps).ok()?;
     Some(Value::from(Number::decimal(low.checked_add(step)?, scale)))
+}
+
+/// A made-up number moved to stand above `low`: `low + made`, at the most decimals of the two.
+///
+/// `None` when a number has an exponent, or the sum does not fit.
+pub(crate) fn above(low: &Number, made: &Number) -> Option<Value> {
+    let (low, made, scale) = aligned(low, made)?;
+    Some(Value::from(Number::decimal(low.checked_add(made)?, scale)))
+}
+
+/// A made-up number moved to stand below `high`: `high − made`, at the most decimals of the two.
+///
+/// `None` when a number has an exponent, or the difference does not fit.
+pub(crate) fn below(high: &Number, made: &Number) -> Option<Value> {
+    let (high, made, scale) = aligned(high, made)?;
+    Some(Value::from(Number::decimal(high.checked_sub(made)?, scale)))
+}
+
+/// The digits of two numbers at the most decimals of the two, and those decimals.
+fn aligned(left: &Number, right: &Number) -> Option<(i128, i128, u32)> {
+    let (left, left_scale) = left.as_decimal()?;
+    let (right, right_scale) = right.as_decimal()?;
+    let scale = left_scale.max(right_scale);
+    let left = left.checked_mul(10_i128.checked_pow(scale - left_scale)?)?;
+    let right = right.checked_mul(10_i128.checked_pow(scale - right_scale)?)?;
+    Some((left, right, scale))
 }
 
 /// True when the draw is odd.

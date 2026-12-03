@@ -54,7 +54,7 @@ mod subjects;
 mod value;
 
 pub use frame::{Format, FormatError, Frame, FrameError, SchemaId};
-pub use json::JsonError;
+pub use json::{JsonError, JsonLimits};
 pub use made_up::Draws;
 pub use schema::{DecodeError, Misfit, Schema, SchemaError};
 pub use subjects::{Subject, SubjectName, SubjectNameError, Subjects, SubjectsError};

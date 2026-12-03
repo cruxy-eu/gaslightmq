@@ -199,8 +199,8 @@ impl<'a> MakingUp<'a> {
         let draw = || draws.draw(path);
         let made = match type_of(keywords) {
             "boolean" => made_up::boolean(draw()),
-            "integer" => bounded(keywords, draw()).unwrap_or_else(|| made_up::whole(draw())),
-            "number" => bounded(keywords, draw()).unwrap_or_else(|| made_up::decimal(draw())),
+            "integer" => bounded(keywords, draw(), made_up::whole(draw())),
+            "number" => bounded(keywords, draw(), made_up::decimal(draw())),
             "string" => match keywords.field("format") {
                 Some(Value::Text(format)) if format == "date-time" => made_up::date_time(draws.timestamp()),
                 Some(Value::Text(format)) if format == "date" => made_up::date(draws.timestamp()),
@@ -355,12 +355,16 @@ fn allows_only_null(schema: &Value) -> bool {
     schema.field("const") == Some(&Value::Null) || schema.field("type") == Some(&Value::from("null"))
 }
 
-/// `minimum + draw mod (maximum − minimum + 1)`, when the schema has both.
-fn bounded(keywords: &Value, draw: u64) -> Option<Value> {
-    match (keywords.field("minimum"), keywords.field("maximum")) {
-        (Some(Value::Number(low)), Some(Value::Number(high))) => made_up::between(low, high, draw),
+/// A number within the bounds of the schema: `minimum + draw mod (maximum − minimum + 1)` with both,
+/// `minimum + made` or `maximum − made` with one, and the number made without bounds with none.
+fn bounded(keywords: &Value, draw: u64, made: Value) -> Value {
+    let within = match (keywords.field("minimum"), keywords.field("maximum"), &made) {
+        (Some(Value::Number(low)), Some(Value::Number(high)), _) => made_up::between(low, high, draw),
+        (Some(Value::Number(low)), None, Value::Number(made)) => made_up::above(low, made),
+        (None, Some(Value::Number(high)), Value::Number(made)) => made_up::below(high, made),
         _ => None,
-    }
+    };
+    within.unwrap_or(made)
 }
 
 /// The value at a JSON pointer into the document, with its escapes.

@@ -1,6 +1,6 @@
 //! The value of a record reads from JSON text and writes back as a template writes it.
 
-use gaslightmq_schema::{JsonError, Number, NumberError, Value};
+use gaslightmq_schema::{JsonError, JsonLimits, Number, NumberError, Value};
 
 #[test]
 fn json_text_reads_and_writes_back_compact() -> Result<(), JsonError> {
@@ -110,6 +110,8 @@ fn text_that_is_no_json_says_where_it_stops() {
         (r#"{"id": 1, "id": 2}"#, 10, "the key \"id\" appears twice"),
         ("[1, 2", 5, "neither a comma nor the end of the array follows"),
         ("01", 1, "there is text after the value"),
+        ("-01", 2, "there is text after the value"),
+        ("[00]", 2, "neither a comma nor the end of the array follows"),
         ("\"tab\there\"", 4, "a control character stands inside a string"),
         (r#""\ud83e""#, 7, "half a surrogate pair stands alone"),
         ("", 0, "the text ends before a value"),
@@ -167,6 +169,21 @@ fn json_that_nests_too_deep_does_not_read() {
         })
     );
     assert!(Value::from_json(&deepest).is_ok());
+}
+
+#[test]
+fn the_nesting_of_json_is_a_limit_that_someone_sets() {
+    let three = JsonLimits { nesting: 3 };
+
+    assert!(Value::from_json_within(r#"{"a": [{"b": 1}]}"#, three).is_ok());
+    assert_eq!(
+        Value::from_json_within(r#"{"a": [{"b": [1]}]}"#, three),
+        Err(JsonError {
+            at: 13,
+            problem: "arrays and objects nest deeper than 3".to_owned()
+        })
+    );
+    assert_eq!(JsonLimits::default(), JsonLimits { nesting: 128 });
 }
 
 #[test]

@@ -174,3 +174,39 @@ fn a_made_up_value_that_does_not_fit_names_its_field() {
 
     assert_eq!(misfit.path, ValuePath::root().field("code"));
 }
+
+#[test]
+fn a_lone_bound_counts_from_itself() -> Result<(), Misfit> {
+    let bounded = Schema::json(
+        r#"{
+            "type": "object",
+            "properties": {
+                "quantity": {"type": "integer", "minimum": 10},
+                "temperature": {"type": "integer", "maximum": -40},
+                "discount": {"type": "number", "maximum": 5.5},
+                "weight": {"type": "number", "minimum": 1000.125}
+            }
+        }"#,
+    )
+    .expect("a JSON Schema");
+
+    let made_up = bounded.make_up(&ORDER_0)?;
+
+    let draw = |field: &str| ORDER_0.draw(&ValuePath::root().field(field));
+    let discount = 550 - i64::try_from(draw("discount") % 100_000).expect("a number of five digits");
+    let weight = 1_000_125 + 10 * (draw("weight") % 100_000);
+    assert_eq!(
+        made_up.to_json(),
+        format!(
+            r#"{{"quantity":{},"temperature":{},"discount":{}{}.{:02},"weight":{}.{:03}}}"#,
+            10 + draw("quantity") % 1000,
+            -40 - i64::try_from(draw("temperature") % 1000).expect("a number of three digits"),
+            if discount < 0 { "-" } else { "" },
+            discount.abs() / 100,
+            discount.abs() % 100,
+            weight / 1000,
+            weight % 1000,
+        )
+    );
+    Ok(())
+}

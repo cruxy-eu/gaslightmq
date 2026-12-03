@@ -7,11 +7,30 @@ use std::fmt::Write;
 
 use crate::value::{Number, Value};
 
-/// How deep arrays and objects nest in JSON text that reads.
+/// What JSON text a value reads from: how deep its arrays and objects nest.
 ///
-/// Every value is read, written and dropped by a function that calls itself, so a deeper text would exhaust the
-/// stack. It is the depth that `serde_json` reads, and no JSON document of a record comes near it.
-const DEEPEST: usize = 128;
+/// A value is read, written and dropped by functions that call themselves, so a text that nests deeper than the
+/// stack holds would end the process. A limit refuses such a text before it is read.
+///
+/// ```
+/// use gaslightmq_schema::{JsonLimits, Value};
+///
+/// let shallow = JsonLimits { nesting: 1 };
+/// assert!(Value::from_json_within("[1, 2]", shallow).is_ok());
+/// assert!(Value::from_json_within("[[1], 2]", shallow).is_err());
+/// assert_eq!(JsonLimits::default().nesting, 128);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct JsonLimits {
+    /// How many arrays and objects nest inside each other at most. 128 until someone sets it, as `serde_json` reads.
+    pub nesting: usize,
+}
+
+impl Default for JsonLimits {
+    fn default() -> Self {
+        Self { nesting: 128 }
+    }
+}
 
 /// Text that is no JSON, or no JSON that a value holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -23,10 +42,11 @@ pub struct JsonError {
     pub problem: String,
 }
 
-pub(crate) fn read(text: &str) -> Result<Value, JsonError> {
+pub(crate) fn read(text: &str, limits: JsonLimits) -> Result<Value, JsonError> {
     let mut reader = Reader {
         bytes: text.as_bytes(),
         at: 0,
+        nesting: limits.nesting,
     };
     reader.skip_space();
     let value = reader.value(0)?;
@@ -42,6 +62,7 @@ pub(crate) fn is_number(text: &str) -> bool {
     let mut reader = Reader {
         bytes: text.as_bytes(),
         at: 0,
+        nesting: 0,
     };
     reader.number_end().is_some_and(|end| end == text.len())
 }
@@ -49,6 +70,8 @@ pub(crate) fn is_number(text: &str) -> bool {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// How deep arrays and objects nest at most.
+    nesting: usize,
 }
 
 impl Reader<'_> {
@@ -109,8 +132,8 @@ impl Reader<'_> {
     }
 
     fn nest(&self, depth: usize) -> Result<(), JsonError> {
-        if depth > DEEPEST {
-            Err(self.error(&format!("arrays and objects nest deeper than {DEEPEST}")))
+        if depth > self.nesting {
+            Err(self.error(&format!("arrays and objects nest deeper than {}", self.nesting)))
         } else {
             Ok(())
         }
