@@ -11,6 +11,7 @@
 //! | [`TopicPartitionOffset`] | An offset in one partition of one topic. | `orders.eu/3@42` |
 //! | [`BrokerId`] | The node ID of a broker. | `2` |
 //! | [`LeaderEpoch`] | The epoch of a partition's leader. | `7` |
+//! | [`ClusterId`] | The UUID of a cluster. | `BdoTmaWXRK-i_lgFwYKMMg` |
 //! | [`ClientId`] | The `client.id` of a client. | `order-ingest` |
 //! | [`GroupId`] | The ID of a consumer group. | `analytics-etl` |
 //! | [`MemberId`] | The ID of a member of a group. | `consumer-1-4f2a` |
@@ -150,10 +151,11 @@ mod partition;
 mod producer;
 mod text;
 mod topic;
+mod uuid_text;
 
 pub use api::{ApiKey, ApiKeyError};
 pub use client::{ClientId, ClientIdError};
-pub use cluster::{BrokerId, BrokerIdError, LeaderEpoch, LeaderEpochError};
+pub use cluster::{BrokerId, BrokerIdError, ClusterId, ClusterIdError, LeaderEpoch, LeaderEpochError};
 pub use error_code::{ErrorCode, ErrorCodeError};
 pub use group::{GroupId, GroupIdError, GroupInstanceId, GroupInstanceIdError, MemberId, MemberIdError};
 pub use offset::{Offset, OffsetError};
@@ -181,11 +183,11 @@ pub use topic::{TopicId, TopicIdError, TopicName, TopicNameError};
 pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
-        ApiKey, ApiKeyError, BrokerId, BrokerIdError, ClientId, ClientIdError, ErrorCode, ErrorCodeError, GroupId,
-        GroupIdError, GroupInstanceId, GroupInstanceIdError, LeaderEpoch, LeaderEpochError, MemberId, MemberIdError,
-        Offset, OffsetError, PartitionNumber, PartitionNumberError, PartitionOffset, PartitionOffsetError,
-        ProducerEpoch, ProducerEpochError, ProducerId, ProducerIdError, TopicId, TopicIdError, TopicName,
-        TopicNameError, TopicPartition, TopicPartitionError, TopicPartitionOffset, TopicPartitionOffsetError,
-        TransactionalId, TransactionalIdError,
+        ApiKey, ApiKeyError, BrokerId, BrokerIdError, ClientId, ClientIdError, ClusterId, ClusterIdError, ErrorCode,
+        ErrorCodeError, GroupId, GroupIdError, GroupInstanceId, GroupInstanceIdError, LeaderEpoch, LeaderEpochError,
+        MemberId, MemberIdError, Offset, OffsetError, PartitionNumber, PartitionNumberError, PartitionOffset,
+        PartitionOffsetError, ProducerEpoch, ProducerEpochError, ProducerId, ProducerIdError, TopicId, TopicIdError,
+        TopicName, TopicNameError, TopicPartition, TopicPartitionError, TopicPartitionOffset,
+        TopicPartitionOffsetError, TransactionalId, TransactionalIdError,
     };
 }

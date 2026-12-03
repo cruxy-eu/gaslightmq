@@ -714,6 +714,7 @@ dependencies = [
  "gaslightmq_surface",
  "gaslightmq_trigger",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

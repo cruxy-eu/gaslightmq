@@ -1,7 +1,8 @@
-use std::fmt::{self, Write};
+use std::fmt;
 use std::str::FromStr;
 
 use crate::text::{self, text_form, text_value};
+use crate::uuid_text::{self, TEXT_FORM, UuidTextFault};
 use crate::{PartitionNumber, TopicPartition};
 
 text_value! {
@@ -49,10 +50,6 @@ impl TopicName {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TopicId([u8; 16]);
 
-const TEXT_LEN: usize = 22;
-const TEXT_FORM: &str = "22 characters of URL-safe base64";
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
 impl TopicId {
     /// Keep `bytes` as a topic ID, unless they are all zero.
     ///
@@ -78,19 +75,6 @@ impl TopicId {
     /// The UUID Kafka writes: the topic ID, or all zeros for `None`.
     pub fn to_wire(id: Option<Self>) -> [u8; 16] {
         id.map_or([0; 16], |id| id.0)
-    }
-
-    /// The six bits that one character of the text form stands for.
-    fn sextet(text: &str, character: char, position: usize) -> Result<u8, TopicIdError> {
-        let byte = u8::try_from(character).ok();
-        (0u8..)
-            .zip(ALPHABET)
-            .find_map(|(index, &letter)| (Some(letter) == byte).then_some(index))
-            .ok_or_else(|| TopicIdError::InvalidCharacter {
-                input: text.to_owned(),
-                character,
-                position,
-            })
     }
 }
 
@@ -129,53 +113,22 @@ impl FromStr for TopicId {
     type Err = TopicIdError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let malformed = || TopicIdError::Malformed { input: text.to_owned() };
-        if text.is_empty() {
-            return Err(TopicIdError::Empty);
-        }
-        let mut sextets = [0u8; TEXT_LEN];
-        let mut count = 0;
-        for (position, character) in text.chars().enumerate() {
-            let sextet = Self::sextet(text, character, position)?;
-            *sextets.get_mut(position).ok_or_else(malformed)? = sextet;
-            count += 1;
-        }
-        // 22 characters carry 132 bits, and a UUID has 128: the last four bits are zero.
-        if count != TEXT_LEN || sextets[TEXT_LEN - 1] & 0b1111 != 0 {
-            return Err(malformed());
-        }
-
-        let mut bytes = [0u8; 16];
-        for (group, chunk) in sextets.chunks(4).enumerate() {
-            let mut bits = 0u32;
-            for index in 0..4 {
-                bits = bits << 6 | u32::from(chunk.get(index).copied().unwrap_or(0));
-            }
-            let [_, first, second, third] = bits.to_be_bytes();
-            for (index, byte) in [first, second, third].into_iter().enumerate() {
-                if let Some(slot) = bytes.get_mut(group * 3 + index) {
-                    *slot = byte;
-                }
-            }
-        }
+        let bytes = uuid_text::read(text).map_err(|fault| match fault {
+            UuidTextFault::Empty => TopicIdError::Empty,
+            UuidTextFault::InvalidCharacter { character, position } => TopicIdError::InvalidCharacter {
+                input: text.to_owned(),
+                character,
+                position,
+            },
+            UuidTextFault::Malformed => TopicIdError::Malformed { input: text.to_owned() },
+        })?;
         Self::new(bytes)
     }
 }
 
 impl fmt::Display for TopicId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for chunk in self.0.chunks(3) {
-            let mut bits = 0u32;
-            for index in 0..3 {
-                bits = bits << 8 | u32::from(chunk.get(index).copied().unwrap_or(0));
-            }
-            // Three bytes give four characters, and the last byte of the UUID gives two.
-            for index in 0..=chunk.len() {
-                let sextet = (bits >> (18 - 6 * index)) & 0b11_1111;
-                f.write_char(char::from(ALPHABET[sextet as usize]))?;
-            }
-        }
-        Ok(())
+        uuid_text::write(&self.0, f)
     }
 }
 

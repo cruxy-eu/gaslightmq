@@ -67,6 +67,7 @@ fn an_undo_after_another_tab_changed_the_rule_is_refused_and_changes_nothing() {
         environments: vec![RunningEnvironment {
             environment: environment.clone(),
             backend: BackendStatus {
+                brokers: Vec::new(),
                 kind: BackendKind::Upstream,
                 endpoints: BTreeMap::new(),
                 incidents: IncidentSupport::none(),

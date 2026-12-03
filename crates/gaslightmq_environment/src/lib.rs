@@ -142,7 +142,7 @@
 //! | Type | Error | What is wrong |
 //! |---|---|---|
 //! | [`EnvironmentName`], [`WorldName`] | [`EnvironmentNameError`], [`WorldNameError`] | The text breaks a part of the [rule for names](EnvironmentName#the-rule-for-names). |
-//! | [`EnvironmentTitle`] | [`EnvironmentTitleError`] | The text breaks a part of the [rule for titles](EnvironmentTitle#the-rule-for-titles). |
+//! | [`EnvironmentTitle`], [`WorldTitle`] | [`EnvironmentTitleError`], [`WorldTitleError`] | The text breaks a part of the [rule for titles](EnvironmentTitle#the-rule-for-titles). |
 //! | [`HostName`] | [`HostNameError`] | The text is no IP address and no name of a host. |
 //! | [`ServerAddress`] | [`ServerAddressError`] | The host or the port is missing or wrong. |
 //! | [`ListenAddress`] | [`ListenAddressError`] | The text is not an IP address and a port. |
@@ -217,7 +217,7 @@ pub use settings::{
     WorkspaceSettings,
 };
 pub use store::EnvironmentStore;
-pub use title::{EnvironmentTitle, EnvironmentTitleError};
+pub use title::{EnvironmentTitle, EnvironmentTitleError, WorldTitle, WorldTitleError};
 pub use upstream::{Sasl, SaslMechanism, SaslMechanismError, SaslUsername, SaslUsernameError, Tls, Upstream};
 
 /// Every item of this crate.
@@ -247,6 +247,6 @@ pub mod prelude {
         SaslMechanismError, SaslUsername, SaslUsernameError, SchemaRegistry, SchemaRegistryError, SchemaRegistryUrl,
         SchemaRegistryUrlError, SecretRef, SecretRefError, ServerAddress, ServerAddressError, Setting, SettingSource,
         SettingSourceError, Tls, TrafficSettings, Upstream, VariableName, VariableNameError, WorkspaceSettings,
-        WorldName, WorldNameError,
+        WorldName, WorldNameError, WorldTitle, WorldTitleError,
     };
 }

@@ -60,6 +60,7 @@ impl Workspace {
         RunningEnvironment {
             environment: name.parse().unwrap(),
             backend: BackendStatus {
+                brokers: Vec::new(),
                 kind: BackendKind::Upstream,
                 endpoints: BTreeMap::from([(Endpoint::Bootstrap, Some("127.0.0.1:9092".parse().unwrap()))]),
                 incidents: IncidentSupport::none(),

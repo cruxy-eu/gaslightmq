@@ -10,12 +10,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ActivateScenario, ArmRule, CheckHealth, CloseSession, CreateDefinition, CreateLiveRule, DeactivateScenario,
-    DeleteDefinition, DeleteLiveRule, DisarmRule, FireRule, GetBackend, GetDefinition, GetEnvironment,
-    GetRecordingIndex, KeepRule, ListClients, ListDefinitions, ListEnvironmentRules, ListEnvironments, ListRecordings,
-    ListSessions, OpenRecording, ParseSentence, QueryJournal, QueryRecording, ReloadWorkspace, SaveCapture,
-    SaveWorkspace, SendIntent, StartCapture, StartEnvironment, StartRecording, StepScenario, StopCapture,
-    StopEnvironment, StopRecording, UpdateDefinition, UpdateLiveRule,
+    ActivateScenario, ApplyIncident, ArmRule, CheckHealth, CloseSession, CreateDefinition, CreateLiveRule,
+    DeactivateScenario, DeleteDefinition, DeleteLiveRule, DisarmRule, FireRule, GetBackend, GetDefinition,
+    GetEnvironment, GetRecordingIndex, GetWorld, KeepRule, ListClients, ListDefinitions, ListEnvironmentRules,
+    ListEnvironments, ListRecordings, ListSessions, ListWorlds, OpenRecording, ParseSentence, PreviewRecords,
+    QueryJournal, QueryRecording, ReloadWorkspace, SaveCapture, SaveWorkspace, SaveWorld, SeedWorld, SendIntent,
+    SetClock, StartCapture, StartEnvironment, StartRecording, StepScenario, StopCapture, StopEnvironment,
+    StopRecording, UpdateDefinition, UpdateLiveRule,
 };
 
 /// One thing that a client asks of the control plane, with what it gets back.
@@ -178,6 +179,20 @@ pub enum AnyOperation {
     StopCapture(StopCapture),
     /// [Save the last capture of an environment as a scenario](SaveCapture).
     SaveCapture(SaveCapture),
+    /// [Get the state of the World of an environment](GetWorld).
+    GetWorld(GetWorld),
+    /// [Hand an incident to the broker of an environment](ApplyIncident).
+    ApplyIncident(ApplyIncident),
+    /// [Set the speed of the clock of an environment, or step it](SetClock).
+    SetClock(SetClock),
+    /// [Read the records of a partition of the World](PreviewRecords).
+    PreviewRecords(PreviewRecords),
+    /// [List the worlds of the workspace](ListWorlds).
+    ListWorlds(ListWorlds),
+    /// [Save the World of an environment as a world](SaveWorld).
+    SaveWorld(SaveWorld),
+    /// [Seed a world from a recording](SeedWorld).
+    SeedWorld(SeedWorld),
 }
 
 impl AnyOperation {
@@ -250,6 +265,13 @@ impl AnyOperation {
             AnyOperation::StartCapture(_) => "start-capture",
             AnyOperation::StopCapture(_) => "stop-capture",
             AnyOperation::SaveCapture(_) => "save-capture",
+            AnyOperation::GetWorld(_) => "get-world",
+            AnyOperation::ApplyIncident(_) => "apply-incident",
+            AnyOperation::SetClock(_) => "set-clock",
+            AnyOperation::PreviewRecords(_) => "preview-records",
+            AnyOperation::ListWorlds(_) => "list-worlds",
+            AnyOperation::SaveWorld(_) => "save-world",
+            AnyOperation::SeedWorld(_) => "seed-world",
         }
     }
 }
@@ -355,4 +377,11 @@ requests! {
     StartCapture => StartCapture;
     StopCapture => StopCapture;
     SaveCapture => SaveCapture;
+    GetWorld => GetWorld;
+    ApplyIncident => ApplyIncident;
+    SetClock => SetClock;
+    PreviewRecords => PreviewRecords;
+    ListWorlds => ListWorlds;
+    SaveWorld => SaveWorld;
+    SeedWorld => SeedWorld;
 }

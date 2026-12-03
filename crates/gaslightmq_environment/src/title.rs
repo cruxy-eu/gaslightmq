@@ -4,6 +4,12 @@ gaslightmq_resource::title! {
     EnvironmentTitle, EnvironmentTitleError, "environment title"
 }
 
+gaslightmq_resource::title! {
+    /// It says what a world is, such as `The order cluster, with a hundred million orders`.
+    /// A world definition has it as an optional part, next to its [`WorldName`](crate::WorldName).
+    WorldTitle, WorldTitleError, "world title"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -87,6 +87,7 @@ impl OrderDesk {
         RunningEnvironment {
             environment: environment.parse().unwrap(),
             backend: BackendStatus {
+                brokers: Vec::new(),
                 kind: BackendKind::Simulated,
                 endpoints: BTreeMap::new(),
                 incidents: IncidentSupport::none(),

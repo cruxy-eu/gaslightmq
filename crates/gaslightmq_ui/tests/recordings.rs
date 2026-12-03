@@ -102,6 +102,7 @@ fn a_recording_holds_the_journal_entries_of_its_environment_from_its_start_to_it
     let writing = RunningEnvironment {
         environment: orders_sim.clone(),
         backend: BackendStatus {
+            brokers: Vec::new(),
             kind: BackendKind::Upstream,
             endpoints: std::collections::BTreeMap::new(),
             incidents: IncidentSupport::none(),

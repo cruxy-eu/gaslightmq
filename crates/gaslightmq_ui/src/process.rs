@@ -240,7 +240,12 @@ impl Process {
     }
 
     /// Applies one change of the live stream. A call, the answer to a subscription, a snapshot and the presence of
-    /// the client are no change of the process, and change nothing here.
+    /// the client are no change of the process, and change nothing here. Nor does a change of a World, which this
+    /// does not hold: a view of the World asks for it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message of the live stream, each a line or three"
+    )]
     pub fn apply(&mut self, message: &StreamMessage) {
         match message {
             StreamMessage::Stats { environment, stats } => {
@@ -340,6 +345,7 @@ impl Process {
             StreamMessage::Present { .. }
             | StreamMessage::Snapshot(_)
             | StreamMessage::Call { .. }
+            | StreamMessage::WorldChanged { .. }
             | StreamMessage::Following { .. }
             | StreamMessage::SubscriptionRefused { .. } => {}
         }

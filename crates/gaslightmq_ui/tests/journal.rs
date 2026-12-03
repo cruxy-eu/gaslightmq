@@ -64,6 +64,7 @@ fn a_new_snapshot_of_the_run_reads_on_after_the_last_entry_and_another_run_start
     let running = RunningEnvironment {
         environment: orders_sim.clone(),
         backend: BackendStatus {
+            brokers: Vec::new(),
             kind: BackendKind::Upstream,
             endpoints: BTreeMap::new(),
             incidents: IncidentSupport::none(),

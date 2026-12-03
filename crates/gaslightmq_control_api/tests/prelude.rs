@@ -119,6 +119,20 @@ mod next_to_std_and_every_domain {
         let _: Option<<StopCapture as Operation>::Error> = None::<StopCaptureError>;
         let _: Option<<SaveCapture as Operation>::Answer> = None::<Revised>;
         let _: Option<<SaveCapture as Operation>::Error> = None::<SaveCaptureError>;
+        let _: Option<<GetWorld as Operation>::Answer> = None::<WorldState>;
+        let _: Option<<GetWorld as Operation>::Error> = None::<WorldError>;
+        let _: Option<<ApplyIncident as Operation>::Answer> = None::<ExpandedIncident>;
+        let _: Option<<ApplyIncident as Operation>::Error> = None::<ApplyIncidentError>;
+        let _: Option<<SetClock as Operation>::Answer> = None::<ClockState>;
+        let _: Option<<SetClock as Operation>::Error> = None::<WorldError>;
+        let _: Option<<PreviewRecords as Operation>::Answer> = None::<PreviewedRecords>;
+        let _: Option<<PreviewRecords as Operation>::Error> = None::<PreviewRecordsError>;
+        let _: Option<<ListWorlds as Operation>::Answer> = None::<Vec<WorldSummary>>;
+        let _: Option<<ListWorlds as Operation>::Error> = None::<ListDefinitionsError>;
+        let _: Option<<SaveWorld as Operation>::Answer> = None::<WorldSummary>;
+        let _: Option<<SaveWorld as Operation>::Error> = None::<SaveWorldError>;
+        let _: Option<<SeedWorld as Operation>::Answer> = None::<SeededWorld>;
+        let _: Option<<SeedWorld as Operation>::Error> = None::<SeedWorldError>;
     }
 
     /// Every other type of the prelude, named without a path.
@@ -158,5 +172,22 @@ mod next_to_std_and_every_domain {
         let _: Option<RecordedScenario> = None;
         let _: Option<RecordingEnding> = None;
         let _: Option<ScenarioStatus> = None;
+        let _: Option<BrokerStatus> = None;
+        let _: Option<BrokerState> = None;
+        let _: Option<TopicState> = None;
+        let _: Option<TopicRecords> = None;
+        let _: Option<RecordFormat> = None;
+        let _: Option<ArrivalRate> = None;
+        let _: Option<ArrivalRateError> = None;
+        let _: Option<RatePeriod> = None;
+        let _: Option<PartitionState> = None;
+        let _: Option<GroupState> = None;
+        let _: Option<GroupProtocol> = None;
+        let _: Option<CommittedOffset> = None;
+        let _: Option<ClockChange> = None;
+        let _: Option<ClockChangeError> = None;
+        let _: Option<PreviewedRecord> = None;
+        let _: Option<RecordData> = None;
+        let _: Option<RecordHeader> = None;
     }
 }

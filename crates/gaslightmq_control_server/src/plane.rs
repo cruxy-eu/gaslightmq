@@ -225,6 +225,16 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             }
             AnyOperation::StopCapture(stop) => Reply::of::<StopCapture>(self.stop_capture(&stop.environment, from)),
             AnyOperation::SaveCapture(save) => Reply::of::<SaveCapture>(self.save_capture(save, from).await),
+            // The World arrives with the broker, and the host does not offer it yet.
+            world @ (AnyOperation::GetWorld(_)
+            | AnyOperation::ApplyIncident(_)
+            | AnyOperation::SetClock(_)
+            | AnyOperation::PreviewRecords(_)
+            | AnyOperation::ListWorlds(_)
+            | AnyOperation::SaveWorld(_)
+            | AnyOperation::SeedWorld(_)) => Reply::Refused(RequestError::NotServed {
+                operation: world.name().to_owned(),
+            }),
         }
     }
 
@@ -1096,6 +1106,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             addresses.insert(endpoint, address.map(ListenAddress::from));
         }
         Ok(BackendStatus {
+            brokers: Vec::new(),
             kind: BackendKind::Upstream,
             endpoints: addresses,
             incidents,
