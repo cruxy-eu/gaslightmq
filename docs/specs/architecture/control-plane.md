@@ -723,7 +723,7 @@ A client is a [client context](../domains/session.md#client-context): one `clien
 
 ```json
 [{ "client": "order-ingest", "host": "10.0.4.27",
-   "software": { "name": "apache-kafka-java", "version": "3.8.0" },
+   "software": "apache-kafka-java 3.8.0",
    "group": ["order-ingest-v2"], "member": ["consumer-1-0f3a"], "connections": [7, 9, 12],
    "calls": { "Produce": 1204, "Metadata": 14, "ApiVersions": 3 },
    "topics": ["orders.eu", "orders.us"] }]
@@ -1017,8 +1017,9 @@ one activates nowhere.
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.
 
-The operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand), [`list-clients`](#clients) and the brokers of `get-backend` arrive with the broker.
+The operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand) and the brokers of `get-backend`, arrive with the broker.
 Until then `control_api` does not have them.
+[`list-clients`](#clients) is served for every environment.
 
 No request needs a token yet, and the server allows no request from a page of another origin.
 The `token` of the [process configuration](storage.md#process-configuration) arrives with the binary.
