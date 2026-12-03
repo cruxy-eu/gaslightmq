@@ -132,7 +132,7 @@ fn a_proxy_whose_clients_reach_its_brokers_under_other_ports_writes_its_advertis
 fn a_proxy_in_front_of_a_broker_writes_the_broker_and_the_proxy() {
     // name: orders-sim
     // broker:
-    //   world: orders-sim
+    //   world: orders-world
     // proxy:
     //   listen:
     //     bootstrap: 0.0.0.0:29092
@@ -142,14 +142,14 @@ fn a_proxy_in_front_of_a_broker_writes_the_broker_and_the_proxy() {
         name("orders-sim"),
         Instances::ProxyInFrontOfBroker {
             proxy: ProxyDefinition::new(listen("0.0.0.0:29092", "0.0.0.0:29093-29192", "localhost")),
-            broker: broker("orders-sim"),
+            broker: broker("orders-world"),
         },
     );
 
     writes(
         &fake,
         concat!(
-            r#"{"name":"orders-sim","broker":{"world":"orders-sim"},"#,
+            r#"{"name":"orders-sim","broker":{"world":"orders-world"},"#,
             r#""proxy":{"listen":{"bootstrap":"0.0.0.0:29092","brokers":"0.0.0.0:29093-29192","advertise":"localhost"}}}"#,
         ),
     );
@@ -157,35 +157,9 @@ fn a_proxy_in_front_of_a_broker_writes_the_broker_and_the_proxy() {
     reads(
         concat!(
             r#"{"proxy":{"listen":{"advertise":"localhost","brokers":"0.0.0.0:29093-29192","bootstrap":"0.0.0.0:29092"}},"#,
-            r#""broker":{"world":"orders-sim"},"name":"orders-sim"}"#,
+            r#""broker":{"world":"orders-world"},"name":"orders-sim"}"#,
         ),
         &fake,
-    );
-}
-
-#[test]
-fn a_broker_alone_writes_its_own_listeners() {
-    // name: plain-kafka
-    // broker:
-    //   world: orders-sim
-    //   listen:
-    //     bootstrap: 0.0.0.0:39092
-    //     brokers: 0.0.0.0:39093-39192
-    //     advertise: localhost
-    let plain = Environment::new(
-        name("plain-kafka"),
-        Instances::BrokerAlone {
-            broker: broker("orders-sim"),
-            listen: listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost"),
-        },
-    );
-
-    writes(
-        &plain,
-        concat!(
-            r#"{"name":"plain-kafka","broker":{"world":"orders-sim","#,
-            r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
-        ),
     );
 }
 
@@ -194,16 +168,17 @@ fn an_environment_writes_its_title_when_it_has_one() {
     // name: plain-kafka
     // title: A broker that nothing lies about
     // broker:
-    //   world: orders-sim
+    //   world: orders-world
+    // proxy:
     //   listen:
     //     bootstrap: 0.0.0.0:39092
     //     brokers: 0.0.0.0:39093-39192
     //     advertise: localhost
     let plain = Environment::new(
         name("plain-kafka"),
-        Instances::BrokerAlone {
-            broker: broker("orders-sim"),
-            listen: listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost"),
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen("0.0.0.0:39092", "0.0.0.0:39093-39192", "localhost")),
+            broker: broker("orders-world"),
         },
     )
     .with_title("A broker that nothing lies about".parse().unwrap());
@@ -211,8 +186,8 @@ fn an_environment_writes_its_title_when_it_has_one() {
     writes(
         &plain,
         concat!(
-            r#"{"name":"plain-kafka","title":"A broker that nothing lies about","broker":{"world":"orders-sim","#,
-            r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
+            r#"{"name":"plain-kafka","title":"A broker that nothing lies about","broker":{"world":"orders-world"},"#,
+            r#""proxy":{"listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
         ),
     );
     writes(
@@ -225,8 +200,8 @@ fn an_environment_writes_its_title_when_it_has_one() {
 #[test]
 fn an_environment_holds_no_uuid() {
     let blocks = concat!(
-        r#""broker":{"world":"orders-sim","#,
-        r#""listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
+        r#""broker":{"world":"orders-world"},"#,
+        r#""proxy":{"listen":{"bootstrap":"0.0.0.0:39092","brokers":"0.0.0.0:39093-39192","advertise":"localhost"}}}"#,
     );
 
     // No file holds the UUID of an environment: `uuid` is a key that an environment does not have.
@@ -240,11 +215,11 @@ fn an_environment_holds_no_uuid() {
 fn an_environment_writes_its_schema_registry() {
     // schema_registry:
     //   listen: 0.0.0.0:8081
-    let shop = Environment::new(
-        name("shop"),
-        Instances::BrokerAlone {
-            broker: broker("shop"),
-            listen: listen("0.0.0.0:9092", "0.0.0.0:19092", "localhost"),
+    let checkout = Environment::new(
+        name("checkout-test"),
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen("0.0.0.0:9092", "0.0.0.0:19092", "localhost")),
+            broker: broker("orders-world"),
         },
     )
     .with_schema_registry(SchemaRegistry::BuiltIn {
@@ -252,10 +227,10 @@ fn an_environment_writes_its_schema_registry() {
     })
     .unwrap();
     writes(
-        &shop,
+        &checkout,
         concat!(
-            r#"{"name":"shop","broker":{"world":"shop","#,
-            r#""listen":{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092","advertise":"localhost"}},"#,
+            r#"{"name":"checkout-test","broker":{"world":"orders-world"},"#,
+            r#""proxy":{"listen":{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092","advertise":"localhost"}},"#,
             r#""schema_registry":{"listen":"0.0.0.0:8081"}}"#,
         ),
     );
@@ -283,108 +258,115 @@ fn an_environment_writes_its_schema_registry() {
     );
 }
 
-// The three shapes
+// The two shapes
 
 const LISTEN: &str = r#"{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092-19191","advertise":"localhost"}"#;
 
 #[test]
-fn blocks_that_make_none_of_the_three_shapes_are_an_error() {
-    let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
-
-    rejects(
-        r#"{"name":"shop"}"#.to_owned(),
-        "environment \"shop\" has neither a proxy nor a broker",
+fn blocks_that_make_none_of_the_two_shapes_are_an_error() {
+    rejects::<Environment>(
+        r#"{"name":"checkout-test"}"#,
+        "environment \"checkout-test\" has neither a proxy nor a broker",
     );
-    rejects(
-        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}}}}"#),
-        "environment \"shop\" has a proxy without an upstream, and no broker for it to stand in front of",
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}}}}"#),
+        "environment \"checkout-test\" has a proxy without an upstream, and no broker for it to stand in front of",
     );
-    rejects(
-        format!(
-            r#"{{"name":"shop","proxy":{{"upstream":{{"bootstrap":"kafka:9092"}},"listen":{LISTEN}}},"broker":{{"world":"shop"}}}}"#
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"upstream":{{"bootstrap":"kafka:9092"}},"listen":{LISTEN}}},"broker":{{"world":"orders-world"}}}}"#
         ),
-        "environment \"shop\" has a proxy with an upstream, and a broker too",
+        "environment \"checkout-test\" has a proxy with an upstream, and a broker too",
     );
-    rejects(
-        r#"{"name":"shop","broker":{"world":"shop"}}"#.to_owned(),
-        "environment \"shop\" has a broker alone, and a broker alone needs listeners",
+}
+
+#[test]
+fn no_broker_runs_alone() {
+    // broker:
+    //   world: orders-world
+    rejects::<Environment>(
+        r#"{"name":"checkout-test","broker":{"world":"orders-world"}}"#,
+        "environment \"checkout-test\" has a broker and no proxy: a broker stands behind a proxy",
     );
-    rejects(
-        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
-        "environment \"shop\" has a broker behind a proxy, so only the proxy has listeners",
+    // broker:
+    //   world: orders-world
+    //   listen: { bootstrap: 0.0.0.0:9092, brokers: 0.0.0.0:19092-19191, advertise: localhost }
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","broker":{{"world":"orders-world","listen":{LISTEN}}}}}"#),
+        "environment \"checkout-test\" has a broker with listeners of its own: clients reach a broker through its proxy",
+    );
+    // A `listen` of a broker is an error whatever it holds, and also behind a proxy.
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world","listen":"0.0.0.0:9092"}}}}"#
+        ),
+        "environment \"checkout-test\" has a broker with listeners of its own: clients reach a broker through its proxy",
     );
 }
 
 #[test]
 fn a_schema_registry_that_does_not_fit_the_shape_is_an_error() {
-    let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
-
-    rejects(
-        format!(
+    rejects::<Environment>(
+        &format!(
             r#"{{"name":"staging","proxy":{{"upstream":{{"bootstrap":"kafka:9092"}},"listen":{LISTEN}}},"schema_registry":{{"listen":"0.0.0.0:8081"}}}}"#
         ),
         "environment \"staging\" has no broker, so its schema registry is the real one, with a URL",
     );
-    rejects(
-        format!(
-            r#"{{"name":"shop","broker":{{"world":"shop","listen":{LISTEN}}},"schema_registry":{{"url":"http://registry:8081"}}}}"#
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world"}},"schema_registry":{{"url":"http://registry:8081"}}}}"#
         ),
-        "environment \"shop\" has a broker, so its schema registry is the built-in one",
+        "environment \"checkout-test\" has a broker, so its schema registry is the built-in one",
     );
-    rejects(
-        format!(
-            r#"{{"name":"shop","broker":{{"world":"shop","listen":{LISTEN}}},"schema_registry":{{"listen":"127.0.0.1:9092"}}}}"#
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world"}},"schema_registry":{{"listen":"127.0.0.1:9092"}}}}"#
         ),
-        "environment \"shop\" has its schema registry and a Kafka listener both on 127.0.0.1:9092",
+        "environment \"checkout-test\" has its schema registry and a Kafka listener both on 127.0.0.1:9092",
     );
 }
 
 #[test]
 fn a_key_that_no_block_has_is_an_error() {
-    let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
-
-    rejects(
-        format!(r#"{{"name":"shop","brokr":{{"world":"shop","listen":{LISTEN}}}}}"#),
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"brokr":{{"world":"orders-world"}}}}"#),
         "unknown field `brokr`",
     );
-    rejects(
-        format!(r#"{{"name":"shop","broker":{{"wrld":"shop","listen":{LISTEN}}}}}"#),
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"broker":{{"wrld":"checkout-test"}}}}"#),
         "unknown field `wrld`",
     );
-    rejects(
-        format!(r#"{{"name":"shop","proxy":{{"listen":{LISTEN},"recordings":"full"}},"broker":{{"world":"shop"}}}}"#),
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN},"recordings":"full"}},"broker":{{"world":"orders-world"}}}}"#
+        ),
         "unknown field `recordings`",
     );
-    rejects(
-        format!(r#"{{"broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
+    rejects::<Environment>(
+        &format!(r#"{{"proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world"}}}}"#),
         "missing field `name`",
     );
-    rejects(
-        r#"{"name":"shop","broker":{"listen":null}}"#.to_owned(),
-        "missing field `world`",
-    );
+    rejects::<Environment>(r#"{"name":"checkout-test","broker":{}}"#, "missing field `world`");
 }
 
 #[test]
 fn a_value_that_breaks_the_rule_of_its_type_is_an_error() {
-    let rejects = |json: String, reason: &str| rejects::<Environment>(&json, reason);
-
-    rejects(
-        format!(r#"{{"name":"shop-","broker":{{"world":"shop","listen":{LISTEN}}}}}"#),
-        "environment name \"shop-\" starts or ends with a hyphen",
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test-","proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world"}}}}"#),
+        "environment name \"checkout-test-\" starts or ends with a hyphen",
     );
-    rejects(
-        format!(r#"{{"name":"shop","broker":{{"world":"","listen":{LISTEN}}}}}"#),
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN}}},"broker":{{"world":""}}}}"#),
         "world name \"\" is empty",
     );
-    rejects(
-        format!(
-            r#"{{"name":"shop","proxy":{{"listen":{LISTEN},"recording":"metadata"}},"broker":{{"world":"shop"}}}}"#
+    rejects::<Environment>(
+        &format!(
+            r#"{{"name":"checkout-test","proxy":{{"listen":{LISTEN},"recording":"metadata"}},"broker":{{"world":"orders-world"}}}}"#
         ),
         "no recording mode is named \"metadata\"",
     );
-    rejects(
-        format!(r#"{{"name":"shop","proxy":{{"upstream":{{"bootstrap":"kafka"}},"listen":{LISTEN}}}}}"#),
+    rejects::<Environment>(
+        &format!(r#"{{"name":"checkout-test","proxy":{{"upstream":{{"bootstrap":"kafka"}},"listen":{LISTEN}}}}}"#),
         "server address \"kafka\" has no port",
     );
 }

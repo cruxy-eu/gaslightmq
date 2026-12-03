@@ -1,6 +1,5 @@
 //! The scenario of an environment: activating, deactivating and advancing it.
 
-use gaslightmq_backend::Backend;
 use gaslightmq_definition_api::Store;
 use gaslightmq_engine::{ActivateScenarioError, DeactivateScenarioError, ScenarioChange, StepScenarioError};
 use gaslightmq_environment::EnvironmentName;
@@ -30,7 +29,7 @@ impl<C: WorkspaceContext> Host<C> {
         let not_running = |name| NotRunningError { name };
         self.change_rules(environment, not_running, |running, revisions| {
             Ok(EnvironmentScenario {
-                active: running.engine.rules().scenario(),
+                active: running.proxy.rules().scenario(),
                 revision: revisions.of_the_scenario(),
             })
         })
@@ -107,10 +106,10 @@ impl<C: WorkspaceContext> Host<C> {
                 environment: environment.clone(),
                 scenario: active,
             };
-            if let Some(active) = running.engine.rules().scenario() {
+            if let Some(active) = running.proxy.rules().scenario() {
                 return Err(already_active(active.scenario));
             }
-            let support = running.backend.incident_support();
+            let support = running.proxy.backend().incident_support();
             support
                 .check(&requirements)
                 .map_err(|error| ScenarioActivationError::Unsupported {
@@ -119,7 +118,7 @@ impl<C: WorkspaceContext> Host<C> {
                     error,
                 })?;
             let change = running
-                .engine
+                .proxy
                 .rules()
                 .activate_scenario(resolved)
                 .map_err(|ActivateScenarioError::AlreadyActive { scenario }| already_active(scenario))?;
@@ -128,7 +127,7 @@ impl<C: WorkspaceContext> Host<C> {
                 scenario: recorded(scenario.as_str()),
                 step: step_of(&change.position),
             };
-            journaling::record_scenario_change(running.engine.journal(), &change, activated, from, revision);
+            journaling::record_scenario_change(running.proxy.journal(), &change, activated, from, revision);
             running.scenario = Some(definition);
             Ok((revision, change))
         })?;
@@ -174,7 +173,7 @@ impl<C: WorkspaceContext> Host<C> {
             }
             let change =
                 running
-                    .engine
+                    .proxy
                     .rules()
                     .deactivate_scenario()
                     .map_err(
@@ -187,7 +186,7 @@ impl<C: WorkspaceContext> Host<C> {
                 scenario: recorded(change.position.scenario.as_str()),
                 step: step_of(&change.position),
             };
-            journaling::record_scenario_change(running.engine.journal(), &change, deactivated, from, revision);
+            journaling::record_scenario_change(running.proxy.journal(), &change, deactivated, from, revision);
             running.scenario = None;
             Ok((revision, change))
         })?;
@@ -233,7 +232,7 @@ impl<C: WorkspaceContext> Host<C> {
                     revision,
                 });
             }
-            let change = running.engine.rules().step_scenario().map_err(|error| match error {
+            let change = running.proxy.rules().step_scenario().map_err(|error| match error {
                 StepScenarioError::NotActive => ScenarioStepError::NotActive {
                     environment: environment.clone(),
                 },
@@ -247,7 +246,7 @@ impl<C: WorkspaceContext> Host<C> {
                 scenario: recorded(change.position.scenario.as_str()),
                 step: step_of(&change.position),
             };
-            journaling::record_scenario_change(running.engine.journal(), &change, advanced, from, revision);
+            journaling::record_scenario_change(running.proxy.journal(), &change, advanced, from, revision);
             Ok((revision, change))
         })?;
         self.publish_scenario_change(environment, change);

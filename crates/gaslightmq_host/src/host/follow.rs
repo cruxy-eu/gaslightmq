@@ -56,7 +56,7 @@ impl<C: WorkspaceContext> Host<C> {
 
         let mut followings = BTreeMap::new();
         for (environment, running) in self.environments().iter() {
-            let armed = running.engine.rules().snapshot();
+            let armed = running.proxy.rules().snapshot();
             let mut here = Vec::new();
             for armed in armed.iter() {
                 let name = armed.name();
@@ -112,7 +112,7 @@ impl<C: WorkspaceContext> Host<C> {
                     environment: environment.clone(),
                 });
             }
-            let snapshot = running.engine.rules().snapshot();
+            let snapshot = running.proxy.rules().snapshot();
             let armed = changed.iter().filter(|rule| snapshot.get(rule).is_some()).cloned();
             following.extend(
                 uncounted
@@ -133,7 +133,7 @@ impl<C: WorkspaceContext> Host<C> {
 /// revision in the environment any more. A rule that is no longer armed, because its lifetime ended or someone
 /// deleted its live rule since, has nothing to follow, and is left as it is.
 fn follow(running: &mut Running, revisions: &mut RuleRevisions, followings: &[Following]) -> BTreeSet<RuleName> {
-    let rules = running.engine.rules();
+    let rules = running.proxy.rules();
     let mut disarmed = BTreeSet::new();
     for following in followings {
         match following {

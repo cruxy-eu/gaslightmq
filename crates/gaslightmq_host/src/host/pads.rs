@@ -3,7 +3,6 @@
 
 use std::sync::atomic::Ordering;
 
-use gaslightmq_clock::Clock;
 use gaslightmq_definition_api::Store;
 use gaslightmq_environment::EnvironmentName;
 use gaslightmq_journal::{Change, ChangeSource, ChangeSurface};
@@ -123,8 +122,8 @@ impl<C: WorkspaceContext> Host<C> {
             }
             for (environment, running) in environments.iter_mut() {
                 let (disarmed, uncounted) = caught_up(running, |running, revisions| {
-                    let rules = running.engine.rules();
-                    let (armed, now) = (rules.snapshot(), running.engine.clock().now());
+                    let rules = running.proxy.rules();
+                    let (armed, now) = (rules.snapshot(), running.proxy.now());
                     let armed_now =
                         |name: &RuleName| armed.get(name).filter(|armed| !armed.arming().has_ended(now)).cloned();
                     let mut disarmed = running.holds.end_of(presence, armed_now);
@@ -335,9 +334,9 @@ impl<C: WorkspaceContext> Host<C> {
     ) -> Result<bool, IntentError> {
         let not_running = |environment| IntentError::NotRunning { environment };
         let disarmed = self.change_rules(environment, not_running, |running, revisions| {
-            let disarmed = wanted(running) && running.engine.rules().disarm(name).is_ok();
+            let disarmed = wanted(running) && running.proxy.rules().disarm(name).is_ok();
             if disarmed {
-                let revision = revisions.count(name, &running.engine.rules().snapshot());
+                let revision = revisions.count(name, &running.proxy.rules().snapshot());
                 let change = Change::RuleDisarmed {
                     rule: journaling::rule(name),
                 };
@@ -448,9 +447,9 @@ fn not_open(presence: PresenceId) -> IntentError {
 
 /// The arming of the rule `name` in the environment, unless the rule is not armed or its lifetime ended.
 fn armed_now(running: &Running, name: &RuleName) -> Option<ArmedRule> {
-    let now = running.engine.clock().now();
+    let now = running.proxy.now();
     running
-        .engine
+        .proxy
         .rules()
         .snapshot()
         .get(name)

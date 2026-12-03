@@ -236,6 +236,17 @@
 //! It starts one task of its own for each environment, which watches it, on the runtime of whoever starts the
 //! environment. Each engine and each backend runs its tasks there too.
 //! The configuration and the errors are plain values that never wait.
+//!
+//! # Features
+//!
+//! A host has one feature per backend, and a build needs one of them.
+//!
+//! | Feature | Default | Runs |
+//! |---|---|---|
+//! | `upstream` | On | A proxy in front of a real cluster, on the wall clock. |
+
+#[cfg(not(feature = "upstream"))]
+compile_error!("a host needs a backend: the feature `upstream`");
 
 mod calls;
 mod changes;

@@ -69,7 +69,7 @@ impl<C: WorkspaceContext> Host<C> {
                 backend: RecordedBackend::Upstream,
                 from: from.into(),
             };
-            (running.engine.recorder().clone(), start)
+            (running.proxy.recorder().clone(), start)
         };
         recorder.start(start).await.map_err(|error| match error {
             StartRecordingError::AlreadyRecording { recording } => RecordingStartError::AlreadyRecording {
@@ -90,7 +90,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///   and it holds what its last commit covers.
     pub async fn stop_recording(&self, environment: &EnvironmentName) -> Result<End, RecordingStopError> {
         let recorder = self
-            .with_running(environment, |running| running.engine.recorder().clone())
+            .with_running(environment, |running| running.proxy.recorder().clone())
             .map_err(|NotRunningError { name }| RecordingStopError::NotRunning { environment: name })?;
         recorder.stop().await.map_err(|error| match error {
             StopRecordingError::NotRecording => RecordingStopError::NotRecording {
@@ -106,7 +106,7 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// [`NotRunningError`] when no environment of that name runs.
     pub fn recording(&self, environment: &EnvironmentName) -> Result<Option<RecordingId>, NotRunningError> {
-        self.with_running(environment, |running| running.engine.recorder().recording())
+        self.with_running(environment, |running| running.proxy.recorder().recording())
     }
 
     /// The ID of every recording of the storage, of every environment, in their order: by the environment, and then

@@ -1,6 +1,6 @@
 //! The `serde` form of the types that are not text, and that do not derive their form.
 //!
-//! An environment is one of three shapes, and its form is the one of a file: a `proxy` block and a `broker` block.
+//! An environment is one of two shapes, and its form is the one of a file: a `proxy` block and a `broker` block.
 //! Reading takes the blocks as they are, and then checks that they make one of the shapes.
 //!
 //! Broker listeners and secret references look at what is there, so they need a format that describes itself,
@@ -9,7 +9,7 @@
 use std::fmt;
 
 use gaslightmq_kernel::BrokerId;
-use serde::de::{Error, MapAccess, SeqAccess, Unexpected, Visitor};
+use serde::de::{Error, IgnoredAny, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -375,13 +375,16 @@ struct ProxyForm {
     recording: Option<RecordingMode>,
 }
 
-/// The `broker` block. A broker alone has a `listen` block, and a broker behind a proxy has none.
+/// The `broker` block.
+///
+/// A broker has no `listen` block, because clients reach it through its proxy.
+/// Reading takes one, whatever it holds, so the error can say why it does not belong.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrokerForm {
     world: WorldName,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    listen: Option<Listeners>,
+    #[serde(default, skip_serializing)]
+    listen: Option<IgnoredAny>,
 }
 
 impl ProxyForm {
@@ -403,10 +406,10 @@ impl ProxyForm {
 }
 
 impl BrokerForm {
-    fn new(broker: &BrokerDefinition, listen: Option<&Listeners>) -> Self {
+    fn new(broker: &BrokerDefinition) -> Self {
         Self {
             world: broker.world().clone(),
-            listen: listen.cloned(),
+            listen: None,
         }
     }
 }
@@ -416,9 +419,8 @@ impl From<&Environment> for EnvironmentForm {
         let (proxy, broker) = match environment.instances() {
             Instances::ProxyInFrontOfCluster { proxy, upstream } => (Some(ProxyForm::new(proxy, Some(upstream))), None),
             Instances::ProxyInFrontOfBroker { proxy, broker } => {
-                (Some(ProxyForm::new(proxy, None)), Some(BrokerForm::new(broker, None)))
+                (Some(ProxyForm::new(proxy, None)), Some(BrokerForm::new(broker)))
             }
-            Instances::BrokerAlone { broker, listen } => (None, Some(BrokerForm::new(broker, Some(listen)))),
         };
         Self {
             name: environment.name().clone(),
@@ -435,8 +437,12 @@ impl TryFrom<EnvironmentForm> for Environment {
 
     fn try_from(form: EnvironmentForm) -> Result<Self, Self::Error> {
         let name = form.name;
+        if form.broker.as_ref().is_some_and(|broker| broker.listen.is_some()) {
+            return Err(EnvironmentError::BrokerListens { name });
+        }
         let instances = match (form.proxy, form.broker) {
             (None, None) => return Err(EnvironmentError::NoInstance { name }),
+            (None, Some(_)) => return Err(EnvironmentError::BrokerWithoutProxy { name }),
             (Some(mut proxy), None) => match proxy.upstream.take() {
                 Some(upstream) => Instances::ProxyInFrontOfCluster {
                     proxy: proxy.definition(),
@@ -448,21 +454,11 @@ impl TryFrom<EnvironmentForm> for Environment {
                 if proxy.upstream.is_some() {
                     return Err(EnvironmentError::TwoBackends { name });
                 }
-                if broker.listen.is_some() {
-                    return Err(EnvironmentError::BrokerListensBehindProxy { name });
-                }
                 Instances::ProxyInFrontOfBroker {
                     proxy: proxy.definition(),
                     broker: BrokerDefinition::new(broker.world),
                 }
             }
-            (None, Some(broker)) => match broker.listen {
-                Some(listen) => Instances::BrokerAlone {
-                    broker: BrokerDefinition::new(broker.world),
-                    listen,
-                },
-                None => return Err(EnvironmentError::BrokerWithoutListeners { name }),
-            },
         };
         let environment = Environment::new(name, instances);
         let environment = match form.title {
@@ -484,7 +480,7 @@ impl Serialize for Environment {
     }
 }
 
-/// Reads the blocks, and checks that they make one of the three shapes of an environment.
+/// Reads the blocks, and checks that they make one of the two shapes of an environment.
 impl<'de> Deserialize<'de> for Environment {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         EnvironmentForm::deserialize(deserializer)?

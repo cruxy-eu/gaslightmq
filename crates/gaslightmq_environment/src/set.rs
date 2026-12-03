@@ -21,22 +21,25 @@ use crate::name::EnvironmentName;
 ///     let brokers = brokers.parse().expect("broker listeners");
 ///     let listen = Listeners::new(bootstrap, brokers, "localhost".parse().expect("a host name"))
 ///         .expect("a bootstrap port outside the ports of the brokers");
-///     let broker = BrokerDefinition::new("shop".parse().expect("a world name"));
-///     Environment::new(name(environment), Instances::BrokerAlone { broker, listen })
+///     let instances = Instances::ProxyInFrontOfBroker {
+///         proxy: ProxyDefinition::new(listen),
+///         broker: BrokerDefinition::new("orders-world".parse().expect("a world name")),
+///     };
+///     Environment::new(name(environment), instances)
 /// };
 /// let set = EnvironmentSet::new([
-///     broker("shop", "0.0.0.0:9092", "0.0.0.0:19092-19094"),
+///     broker("checkout-test", "0.0.0.0:9092", "0.0.0.0:19092-19094"),
 ///     broker("tests", "0.0.0.0:29092", "0.0.0.0:29093-29095"),
 ///     broker("demo", "0.0.0.0:9092", "0.0.0.0:39093-39095"),
 /// ])?;
-/// let [shop, tests, demo] = ["shop", "tests", "demo"].map(name);
+/// let [checkout, tests, demo] = ["checkout-test", "tests", "demo"].map(name);
 ///
-/// // `shop` and `tests` listen on different ports, so one process starts both.
-/// assert_eq!(set.to_start([&shop, &tests])?.len(), 2);
+/// // `checkout-test` and `tests` listen on different ports, so one process starts both.
+/// assert_eq!(set.to_start([&checkout, &tests])?.len(), 2);
 ///
-/// // `shop` and `demo` both listen on port 9092.
-/// let error = set.to_start([&shop, &demo]).unwrap_err();
-/// assert_eq!(error.to_string(), "environments \"shop\" and \"demo\" both listen on 0.0.0.0:9092");
+/// // `checkout-test` and `demo` both listen on port 9092.
+/// let error = set.to_start([&checkout, &demo]).unwrap_err();
+/// assert_eq!(error.to_string(), "environments \"checkout-test\" and \"demo\" both listen on 0.0.0.0:9092");
 /// # Ok::<(), EnvironmentSetError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -163,7 +166,7 @@ pub enum EnvironmentSetError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::{BrokerDefinition, Instances};
+    use crate::environment::{BrokerDefinition, Instances, ProxyDefinition};
     use crate::listeners::Listeners;
     use crate::name::WorldName;
 
@@ -175,7 +178,7 @@ mod tests {
         text.parse().unwrap()
     }
 
-    /// A broker alone, on a bootstrap port and the three ports after it.
+    /// A proxy in front of a broker, on a bootstrap port and the three ports after it.
     fn environment(text: &str, port: u16) -> Environment {
         let listen = Listeners::new(
             format!("0.0.0.0:{port}").parse().unwrap(),
@@ -183,13 +186,14 @@ mod tests {
             "localhost".parse().unwrap(),
         )
         .unwrap();
-        let broker = BrokerDefinition::new(world(text));
-        Environment::new(name(text), Instances::BrokerAlone { broker, listen })
+        let broker = BrokerDefinition::new(world("orders-world"));
+        let proxy = ProxyDefinition::new(listen);
+        Environment::new(name(text), Instances::ProxyInFrontOfBroker { proxy, broker })
     }
 
     fn set() -> EnvironmentSet {
         EnvironmentSet::new([
-            environment("shop", 9092),
+            environment("checkout-test", 9092),
             environment("staging", 19092),
             environment("demo", 9094),
         ])
@@ -209,10 +213,13 @@ mod tests {
 
         assert_eq!(set.len(), 3);
         assert!(!set.is_empty());
-        assert!(set.contains(&name("shop")));
+        assert!(set.contains(&name("checkout-test")));
         assert_eq!(set.get(&name("staging")), Some(&environment("staging", 19092)));
         assert_eq!(set.get(&name("tests")), None);
-        assert_eq!(names(&set.iter().collect::<Vec<_>>()), ["demo", "shop", "staging"]);
+        assert_eq!(
+            names(&set.iter().collect::<Vec<_>>()),
+            ["checkout-test", "demo", "staging"]
+        );
         assert_eq!((&set).into_iter().count(), 3);
         assert_eq!(set.into_iter().count(), 3);
         assert!(EnvironmentSet::default().is_empty());
@@ -220,52 +227,61 @@ mod tests {
 
     #[test]
     fn two_environments_with_one_name_are_an_error() {
-        let error = EnvironmentSet::new([environment("shop", 9092), environment("shop", 19092)]).unwrap_err();
+        let error =
+            EnvironmentSet::new([environment("checkout-test", 9092), environment("checkout-test", 19092)]).unwrap_err();
 
-        assert_eq!(error, EnvironmentSetError::DuplicateName { name: name("shop") });
-        assert_eq!(error.to_string(), "two environments are named \"shop\"");
+        assert_eq!(
+            error,
+            EnvironmentSetError::DuplicateName {
+                name: name("checkout-test")
+            }
+        );
+        assert_eq!(error.to_string(), "two environments are named \"checkout-test\"");
     }
 
     #[test]
     fn a_process_starts_the_environments_whose_listeners_do_not_meet() {
         let set = set();
-        let (shop, staging, demo) = (name("shop"), name("staging"), name("demo"));
+        let (checkout, staging, demo) = (name("checkout-test"), name("staging"), name("demo"));
 
-        assert_eq!(names(&set.to_start([&staging, &shop]).unwrap()), ["staging", "shop"]);
+        assert_eq!(
+            names(&set.to_start([&staging, &checkout]).unwrap()),
+            ["staging", "checkout-test"]
+        );
         assert_eq!(names(&set.to_start([&demo, &staging]).unwrap()), ["demo", "staging"]);
-        assert_eq!(names(&set.to_start([&shop]).unwrap()), ["shop"]);
+        assert_eq!(names(&set.to_start([&checkout]).unwrap()), ["checkout-test"]);
         assert_eq!(names(&set.to_start([]).unwrap()), Vec::<String>::new());
         // A name that is given twice is one environment, and it does not share its ports with itself.
         assert_eq!(
-            names(&set.to_start([&shop, &staging, &shop]).unwrap()),
-            ["shop", "staging"]
+            names(&set.to_start([&checkout, &staging, &checkout]).unwrap()),
+            ["checkout-test", "staging"]
         );
     }
 
     #[test]
     fn a_process_refuses_two_environments_that_listen_on_the_same_port() {
         let set = set();
-        let (shop, staging, demo) = (name("shop"), name("staging"), name("demo"));
+        let (checkout, staging, demo) = (name("checkout-test"), name("staging"), name("demo"));
 
-        // `shop` has its brokers on 9093 to 9095, and `demo` has them on 9095 to 9097.
-        let error = set.to_start([&staging, &shop, &demo]).unwrap_err();
+        // `checkout-test` has its brokers on 9093 to 9095, and `demo` has them on 9095 to 9097.
+        let error = set.to_start([&staging, &checkout, &demo]).unwrap_err();
         assert_eq!(
             error,
             EnvironmentSetError::SharedListener {
-                first: shop,
+                first: checkout,
                 second: demo,
                 address: "0.0.0.0:9095".parse().unwrap()
             }
         );
         assert_eq!(
             error.to_string(),
-            "environments \"shop\" and \"demo\" both listen on 0.0.0.0:9095"
+            "environments \"checkout-test\" and \"demo\" both listen on 0.0.0.0:9095"
         );
     }
 
     #[test]
     fn a_name_of_no_environment_is_an_error() {
-        let error = set().to_start([&name("shop"), &name("tests")]).unwrap_err();
+        let error = set().to_start([&name("checkout-test"), &name("tests")]).unwrap_err();
 
         assert_eq!(error, EnvironmentSetError::UnknownEnvironment { name: name("tests") });
         assert_eq!(error.to_string(), "no environment is named \"tests\"");
