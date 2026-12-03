@@ -164,6 +164,34 @@ fn a_proxy_in_front_of_a_broker_writes_the_broker_and_the_proxy() {
 }
 
 #[test]
+fn a_broker_without_a_world_starts_from_the_empty_world() {
+    // name: scratch
+    // broker: {}
+    // proxy:
+    //   listen:
+    //     bootstrap: 0.0.0.0:29092
+    //     brokers: 0.0.0.0:29093-29192
+    //     advertise: localhost
+    let scratch = Environment::new(
+        name("scratch"),
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen("0.0.0.0:29092", "0.0.0.0:29093-29192", "localhost")),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+
+    writes(
+        &scratch,
+        concat!(
+            r#"{"name":"scratch","broker":{},"#,
+            r#""proxy":{"listen":{"bootstrap":"0.0.0.0:29092","brokers":"0.0.0.0:29093-29192","advertise":"localhost"}}}"#,
+        ),
+    );
+    assert_eq!(scratch.world(), None);
+    assert_eq!(scratch.instances().broker(), Some(&BrokerDefinition::empty()));
+}
+
+#[test]
 fn an_environment_writes_its_title_when_it_has_one() {
     // name: plain-kafka
     // title: A broker that nothing lies about
@@ -346,7 +374,6 @@ fn a_key_that_no_block_has_is_an_error() {
         &format!(r#"{{"proxy":{{"listen":{LISTEN}}},"broker":{{"world":"orders-world"}}}}"#),
         "missing field `name`",
     );
-    rejects::<Environment>(r#"{"name":"checkout-test","broker":{}}"#, "missing field `world`");
 }
 
 #[test]

@@ -112,7 +112,7 @@ mod next_to_the_others {
             upstream.bootstrap().to_string(),
             recording.to_string(),
             format!("{proxy:?}"),
-            broker.world().to_string(),
+            format!("{:?}", broker.world()),
             instances.to_string(),
             url.to_string(),
             format!("{registry:?}"),

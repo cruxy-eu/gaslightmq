@@ -375,14 +375,15 @@ struct ProxyForm {
     recording: Option<RecordingMode>,
 }
 
-/// The `broker` block.
+/// The `broker` block. Without a `world`, the broker starts from the empty World.
 ///
 /// A broker has no `listen` block, because clients reach it through its proxy.
 /// Reading takes one, whatever it holds, so the error can say why it does not belong.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrokerForm {
-    world: WorldName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    world: Option<WorldName>,
     #[serde(default, skip_serializing)]
     listen: Option<IgnoredAny>,
 }
@@ -408,7 +409,7 @@ impl ProxyForm {
 impl BrokerForm {
     fn new(broker: &BrokerDefinition) -> Self {
         Self {
-            world: broker.world().clone(),
+            world: broker.world().cloned(),
             listen: None,
         }
     }
@@ -456,7 +457,10 @@ impl TryFrom<EnvironmentForm> for Environment {
                 }
                 Instances::ProxyInFrontOfBroker {
                     proxy: proxy.definition(),
-                    broker: BrokerDefinition::new(broker.world),
+                    broker: match broker.world {
+                        Some(world) => BrokerDefinition::new(world),
+                        None => BrokerDefinition::empty(),
+                    },
                 }
             }
         };
