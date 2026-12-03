@@ -68,9 +68,9 @@ pub(crate) enum StartError {
         flag: String,
         environments: Vec<EnvironmentName>,
     },
-    /// An environment of the start runs a broker, which the host cannot run yet.
+    /// The host refuses to run an environment of the start. `error` says why.
     #[error("{error}")]
-    BrokerNotYet { error: EnvironmentConfigurationError },
+    Refused { error: EnvironmentConfigurationError },
     /// The scenario of `--scenario` did not activate: the workspace does not have it, it does not resolve, or the
     /// backend does not support its incidents.
     #[error("{error}")]

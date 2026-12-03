@@ -109,7 +109,7 @@ recordings:
 A process reads the `gaslight.yaml` of its workspace once, when it starts.
 Every key is optional: a workspace without the file, or a file that names nothing, leaves every setting to a flag, a variable, an environment or the default.
 A key that the file does not know does not read, and the process does not start.
-`control.token` and `world.preview_records` read once what they configure is there.
+`control.token` and `world.preview_records` do not read until what they configure is there, and the error says that the key is not read yet.
 
 ### The flags of gmq
 

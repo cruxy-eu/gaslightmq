@@ -30,7 +30,6 @@ use crate::text::text_form;
 /// # Ok::<(), EnvironmentNameError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct WorkspaceSettings {
     /// `environments`: the environments that a start which names none starts, in their order.
     pub environments: Vec<EnvironmentName>,
@@ -46,7 +45,6 @@ pub struct WorkspaceSettings {
 
 /// What `control` of `gaslight.yaml` says about the control plane.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct ControlSettings {
     /// `control.listen`: where the control plane and the UI listen.
     pub listen: Option<SocketAddr>,
@@ -59,7 +57,6 @@ pub struct ControlSettings {
 /// What `recordings` of `gaslight.yaml` says: where the recordings of the workspace are, and how they are written
 /// and read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct RecordingSettings {
     /// `recordings.directory`: where the recordings are, below the directory of the workspace.
     pub directory: Option<PathBuf>,
@@ -281,6 +278,31 @@ mod form {
         control: ControlForm,
         #[serde(default, skip_serializing_if = "RecordingForm::is_empty")]
         recordings: RecordingForm,
+        #[serde(default, skip_serializing)]
+        world: WorldForm,
+    }
+
+    /// The keys of `world`, none of which is read yet.
+    #[derive(Default, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WorldForm {
+        #[serde(default)]
+        preview_records: Option<NotReadYet>,
+    }
+
+    /// A key of `gaslight.yaml` that names something that GaslightMQ does not do yet, such as `control.token`.
+    ///
+    /// The file may not name it: a setting that changes nothing would let someone believe that it does.
+    /// The error says so, and does not take the key for a typo.
+    #[derive(Debug, Default, PartialEq)]
+    struct NotReadYet;
+
+    impl<'de> Deserialize<'de> for NotReadYet {
+        fn deserialize<D: Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+            Err(serde::de::Error::custom(
+                "this key is not read yet: GaslightMQ does not do what it configures, so leave it out",
+            ))
+        }
     }
 
     /// The words of `write_back`.
@@ -319,6 +341,8 @@ mod form {
         ping_interval: Option<gaslightmq_clock::TimeSpan>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         presence_grace: Option<gaslightmq_clock::TimeSpan>,
+        #[serde(default, skip_serializing)]
+        token: Option<NotReadYet>,
     }
 
     impl ControlForm {
@@ -391,8 +415,10 @@ mod form {
                     listen: control.listen,
                     ping_interval: control.ping_interval,
                     presence_grace: control.presence_grace,
+                    token: None,
                 },
                 recordings: RecordingForm::from(&self.recordings),
+                world: WorldForm::default(),
             }
             .serialize(serializer)
         }
@@ -401,6 +427,13 @@ mod form {
     impl<'de> Deserialize<'de> for WorkspaceSettings {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let form = WorkspaceForm::deserialize(deserializer)?;
+            // A key that is not read yet never reads, so the form holds none of them.
+            let WorldForm { preview_records: None } = form.world else {
+                unreachable!("world.preview_records never reads");
+            };
+            let None = form.control.token else {
+                unreachable!("control.token never reads");
+            };
             Ok(Self {
                 environments: form.environments,
                 seed: form.seed,

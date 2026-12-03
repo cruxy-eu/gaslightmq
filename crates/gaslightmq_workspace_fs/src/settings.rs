@@ -118,12 +118,18 @@ mod tests {
             "recordings.queue_size: \"256MB\" has the unit \"MB\", and a size has B, KiB, MiB, GiB or TiB"
         );
 
-        let error = text::settings("control:\n  token: { file: secrets/control-token }\n").unwrap_err();
-        assert_eq!(
-            error,
-            "control.token: unknown field `token`, expected one of listen, ping_interval, presence_grace at line 2, \
-             column 3"
-        );
+        // A key of something that GaslightMQ does not do yet is no typo, and the error says so.
+        for (text, key) in [
+            ("control:\n  token: { file: secrets/control-token }\n", "control.token"),
+            ("world:\n  preview_records: 100\n", "world.preview_records"),
+        ] {
+            assert_eq!(
+                text::settings(text),
+                Err(format!(
+                    "{key}: this key is not read yet: GaslightMQ does not do what it configures, so leave it out"
+                ))
+            );
+        }
     }
 
     #[tokio::test]

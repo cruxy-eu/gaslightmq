@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::advertised::AdvertisedListenersFlag;
 use crate::cli::{EnvironmentFlags, ProcessFlags, RunFlags, Start, StartFlags};
-use crate::configuration::{self, RecordingsConfiguration};
+use crate::configuration::{StartConfiguration, Starting, WorkspaceConfiguration};
 use crate::error::StartError;
 use crate::report::{Ended, Holding, Running, RunningEnvironment, Step};
 use crate::stop::StopSignals;
@@ -108,8 +108,8 @@ impl Launch<'_> {
                     directory: directory.clone(),
                     error,
                 })?;
-        let access = configuration::access(&self.process.workspace, &settings);
-        let recordings = RecordingsConfiguration::of(&directory, &settings.recordings)?;
+        let WorkspaceConfiguration { access, recordings } =
+            WorkspaceConfiguration::new(&directory, &self.process.workspace, &settings)?;
         let stores =
             FileStores::open(directory.clone(), access)
                 .await
@@ -146,16 +146,20 @@ impl Launch<'_> {
         from_the_input: Option<AdvertisedListeners>,
     ) -> Result<(), StartError> {
         let environments = self.environments(&context, &holding, settings).await?;
-        configuration::one_environment(&environments, self.environment, self.scenario.as_ref())?;
-        let environments: Vec<Environment> = environments
-            .into_iter()
-            .map(|environment| configuration::reached(environment, &self.environment.reached, from_the_input.clone()))
-            .collect();
-        let configurations = environments
-            .iter()
-            .map(|environment| configuration::environment(environment, settings))
-            .collect::<Result<Vec<EnvironmentConfiguration>, StartError>>()?;
-        let control = configuration::control(&self.process.control, settings)?;
+        let StartConfiguration {
+            environments,
+            configurations,
+            control,
+        } = StartConfiguration::new(
+            Starting {
+                environments,
+                flags: self.environment,
+                scenario: self.scenario.as_ref(),
+                control: &self.process.control,
+                from_the_input,
+            },
+            settings,
+        )?;
 
         let run = random_run()?;
         let signals = StopSignals::listen()?;
@@ -223,7 +227,7 @@ impl Launch<'_> {
         let store = context.stores().environments();
         match &self.start {
             Start::Upstream { bootstrap } => {
-                let environment = configuration::described(self.environment, bootstrap)?;
+                let environment = StartConfiguration::described(self.environment, bootstrap)?;
                 // The environment of the flags is no definition of the workspace, so the workspace holds none of its
                 // name.
                 if store
@@ -243,7 +247,7 @@ impl Launch<'_> {
                     Holding::Files { directory, .. } => directory.join(SettingsFile::NAME),
                     Holding::Memory => PathBuf::from(SettingsFile::NAME),
                 };
-                let names = configuration::saved_names(names.clone(), settings, &file)?;
+                let names = StartConfiguration::saved_names(names.clone(), settings, &file)?;
                 if self.ending == Ending::Scenario && names.len() > 1 {
                     return Err(StartError::OneToRun { environments: names });
                 }
