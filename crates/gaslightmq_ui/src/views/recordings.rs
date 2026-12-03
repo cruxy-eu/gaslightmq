@@ -10,6 +10,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::{Condition, Glob, Selector, SelectorName};
 
 use crate::app::{Route, Ui};
+use crate::call_selector::SelectorFromCall;
 use crate::components::{ApiPill, ClientDot, ConditionChip, FacetBar, FacetLabel, Icon, InspectorPanel, Shape};
 use crate::history::Subject;
 use crate::live::Live;
@@ -20,7 +21,8 @@ use crate::style::{
 };
 use crate::text::{share, since_start, value};
 use crate::views::SaveSelectorSheet;
-use crate::views::record::{CallInspector, Outcome, api_of, details, topics};
+use crate::views::SelectorFromCallPanel;
+use crate::views::record::{CallInspector, MatchCard, Outcome, api_of, details, topics};
 
 /// A recording in the list, while it is not open.
 const ROW: &str = "flex cursor-pointer flex-col gap-1 border-b border-edge/50 px-3.5 py-2.5 hover:bg-hover";
@@ -893,6 +895,9 @@ fn Side(inspected: Signal<Option<CallId>>) -> Element {
             div { class: PANE_HEADER_INSET, "Index" }
         };
     };
+    if ui.selector_from_recording.read().is_some() {
+        return rsx! { RecordingSelectorPanel {} };
+    }
     let looked_at = match (inspected(), query.answer()) {
         (Some(id), Answered::Answer(answer)) => answer.calls.iter().find(|call| call.id() == id).cloned(),
         _ => None,
@@ -909,15 +914,64 @@ fn Side(inspected: Signal<Option<CallId>>) -> Element {
             live.recordings().status(query.recording()),
             Some(Opened::Open(status)) if status.description.mode == RecordingMode::MetadataOnly
         );
+        let ticked_first = ui.configuration().selector_ticked_first.clone();
+        let separators = ui.configuration().pattern_separators.clone();
         let mut inspected = inspected;
         return rsx! {
-            CallInspector { call, running, onclose: move |()| inspected.set(None) }
+            CallInspector {
+                call: call.clone(),
+                running,
+                onclose: move |()| inspected.set(None),
+                onbuild: move |()| {
+                    let building = SelectorFromCall::new(
+                        call.clone(),
+                        &ticked_first,
+                        &separators,
+                    );
+                    let mut query = ui.recording_query;
+                    if let Some(query) = query.write().as_mut() {
+                        query.filter_with(building.conditions());
+                    }
+                    let mut held = ui.selector_from_recording;
+                    held.set(Some(building));
+                },
+            }
             if metadata_only {
                 p { class: "px-4 py-2 {NOTE}", "Metadata-only: the frames are kept without the keys, values and headers of their records." }
             }
         };
     }
     rsx! { Index {} }
+}
+
+/// The selector that someone builds from a call of the recording. Its conditions are the filter of the query, so the
+/// answer shows every call of the recording that it matches.
+#[component]
+fn RecordingSelectorPanel() -> Element {
+    let ui = use_context::<Ui>();
+    let mut building = ui.selector_from_recording;
+    let query = ui.recording_query.read();
+    let matched = match query.as_ref().map(RecordingQuery::answer) {
+        Some(Answered::Answer(answer)) => Some(answer.matched),
+        _ => None,
+    };
+    rsx! {
+        SelectorFromCallPanel {
+            building,
+            onchange: move |conditions| {
+                let mut query = ui.recording_query;
+                if let Some(query) = query.write().as_mut() {
+                    query.filter_with(conditions);
+                }
+            },
+            onclose: move |()| building.set(None),
+            if let Some(matched) = matched {
+                MatchCard { caption: "Matches in this recording", matched, of: None, clients: Vec::new() }
+            } else {
+                p { class: NOTE, "Asking the recording what the selector matches…" }
+            }
+        }
+    }
 }
 
 /// The index of the recording under what the query asks: each facet with its values and patterns, which add a

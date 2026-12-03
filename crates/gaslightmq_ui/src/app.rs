@@ -6,6 +6,7 @@ use gaslightmq_control_api::{Expects, Operation, RequestCause, RequestSource, Re
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, SendError};
 
 use crate::browser;
+use crate::call_selector::SelectorFromCall;
 use crate::configuration::UiConfiguration;
 use crate::connection::{self, Changed};
 use crate::history::{Change, Outcome, Step, Subject};
@@ -62,6 +63,10 @@ pub struct Ui {
     pub recording_query: Signal<Option<RecordingQuery>>,
     /// The environment whose last capture the sheet offers to save, while the sheet is open.
     pub capture_sheet: Signal<Option<EnvironmentName>>,
+    /// The selector that someone builds from a call of Live traffic, while they build it.
+    pub selector_from_traffic: Signal<Option<SelectorFromCall>>,
+    /// The selector that someone builds from a call of a recording, while they build it.
+    pub selector_from_recording: Signal<Option<SelectorFromCall>>,
     /// Tells the live stream that the UI shows something else.
     changes: Coroutine<Changed>,
     configuration: UiConfiguration,
@@ -298,6 +303,8 @@ pub fn App() -> Element {
     let journal_filter = use_signal(JournalFilter::default);
     let recording_query = use_signal(|| None);
     let capture_sheet = use_signal(|| None);
+    let selector_from_traffic = use_signal(|| None);
+    let selector_from_recording = use_signal(|| None);
     let changes = use_coroutine({
         let client = client.clone();
         let configuration = configuration.clone();
@@ -312,6 +319,8 @@ pub fn App() -> Element {
         journal_filter,
         recording_query,
         capture_sheet,
+        selector_from_traffic,
+        selector_from_recording,
         changes,
         configuration,
     });
