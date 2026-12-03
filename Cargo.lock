@@ -2063,6 +2063,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2823,6 +2824,7 @@ dependencies = [
  "gaslightmq_recording_compression",
  "gaslightmq_recording_segments",
  "gaslightmq_recording_segments_fs",
+ "gaslightmq_rule",
  "gaslightmq_test_kafka",
  "gaslightmq_wire",
  "gaslightmq_workspace",

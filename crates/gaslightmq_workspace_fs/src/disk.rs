@@ -119,6 +119,21 @@ pub(crate) fn remove(directory: &Path, file: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Takes a file away when it is there, and asks the system to keep that through a crash.
+///
+/// # Errors
+///
+/// What the system said, when the file is there and could not be removed.
+pub(crate) fn remove_if_there(directory: &Path, file: &Path) -> Result<(), String> {
+    match fs::remove_file(directory.join(file)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    }
+    keep_entries_of(directory.join(file).parent().unwrap_or(directory));
+    Ok(())
+}
+
 /// Asks the system to put what a directory lists on the disk, so that a rename or a remove in it survives a crash.
 ///
 /// The file is in its place, or gone, before this runs, so a system that refuses changes nothing that a reader

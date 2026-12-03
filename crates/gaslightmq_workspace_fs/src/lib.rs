@@ -12,6 +12,8 @@
 //! | [`FileStore`] | The store of one kind of definition in the files. |
 //! | [`FileDefinition`] | A kind of definition that the files hold, and where its files are. |
 //! | [`SettingsFile`] | `gaslight.yaml`: the settings of the workspace, which a process reads once when it starts. |
+//! | [`WorkspaceLayout`], [`CreateLayoutError`] | The layout of a new workspace: `gaslight.yaml`, the directories of the definitions and a `.gitignore`, and why it was not made. |
+//! | [`ScratchFiles`] | `.gaslight/scratch/<environment>.yaml`: the live rules of each environment, so that a crash does not lose them. |
 //! | [`Access`] | Whether the stores write back, or the workspace is read-only. |
 //! | [`OpenError`], [`FileError`] | Why the files of a workspace do not read, file by file. |
 //!
@@ -102,6 +104,8 @@ mod document;
 mod error;
 mod held;
 mod kind;
+mod layout;
+mod scratch;
 mod settings;
 mod store;
 mod stores;
@@ -110,6 +114,8 @@ mod text;
 pub use access::Access;
 pub use error::{FileError, OpenError};
 pub use kind::FileDefinition;
+pub use layout::{CreateLayoutError, WorkspaceLayout};
+pub use scratch::ScratchFiles;
 pub use settings::SettingsFile;
 pub use store::FileStore;
 pub use stores::{FileContext, FileStores};
@@ -127,5 +133,8 @@ pub use stores::{FileContext, FileStores};
 /// ```
 pub mod prelude {
     #[doc(no_inline)]
-    pub use crate::{Access, FileContext, FileDefinition, FileError, FileStore, FileStores, OpenError, SettingsFile};
+    pub use crate::{
+        Access, CreateLayoutError, FileContext, FileDefinition, FileError, FileStore, FileStores, OpenError,
+        ScratchFiles, SettingsFile, WorkspaceLayout,
+    };
 }

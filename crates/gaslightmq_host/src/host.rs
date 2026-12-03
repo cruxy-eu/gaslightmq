@@ -38,6 +38,8 @@ use tokio::task::JoinHandle;
 
 use self::follow::Unfollowed;
 use self::proxy::Proxy;
+use self::scratch::ScratchKeeper;
+pub use self::scratch::{Scratch, ScratchReadError, ScratchWriteError};
 use crate::calls::{Watched, lock};
 use crate::holds::Holds;
 use crate::journaling::Uncounted;
@@ -58,6 +60,7 @@ mod proxy;
 mod recordings;
 mod reload;
 mod scenarios;
+mod scratch;
 mod watch;
 
 pub use clients::EnvironmentClient;
@@ -207,6 +210,9 @@ pub struct Host<C: WorkspaceContext> {
     recordings: Recordings,
     /// What names a recording: the instant in UTC at which it starts.
     utc: Box<dyn UtcClock + Send + Sync>,
+    /// Where the live rules of every environment are kept, so that a crash does not lose them, or `None` when they
+    /// live in memory alone.
+    scratch: Option<ScratchKeeper>,
 }
 
 /// One environment that runs: its proxy with the backend behind it, the listeners it was started with, and what lives
@@ -283,6 +289,7 @@ impl<C: WorkspaceContext> Host<C> {
             presences: Mutex::new(BTreeSet::new()),
             recordings: Recordings::new(SegmentStorage::new(MemoryBacking::new(), SegmentConfiguration::new())),
             utc: Box::new(WallClock::new()),
+            scratch: None,
         }
     }
 
@@ -646,7 +653,10 @@ impl<C: WorkspaceContext> Host<C> {
                 captured: None,
             },
         );
-        self.publish(HostChange::EnvironmentStarted { environment: name });
+        self.publish(HostChange::EnvironmentStarted {
+            environment: name.clone(),
+        });
+        self.load_scratch(&name).await;
         Ok(())
     }
 
@@ -742,6 +752,8 @@ impl<C: WorkspaceContext> Host<C> {
         proxy.stop().await;
         // The task ends once it took the last event of the proxy. A task that panicked has nothing more to tell.
         let _ = watching.await;
+        // The scratch holds the live rules of the environment as they were when it stopped.
+        self.scratch_written().await;
         self.publish(HostChange::EnvironmentStopped { environment: name });
     }
 

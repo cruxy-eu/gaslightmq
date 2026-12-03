@@ -5,6 +5,7 @@
 //! | `gmq start [<environment>…]` | Runs the saved environments of the workspace, or those that `environments` of `gaslight.yaml` names, with the control plane and the UI in front of them. |
 //! | `gmq start --upstream <bootstrap>` | Runs a proxy in front of a real cluster that no file describes, with the control plane and the UI in front of it. |
 //! | `gmq run [<environment>] --scenario <scenario>` | Runs one environment with a scenario, and ends once a Sequence ran its last step. |
+//! | `gmq init [<directory>]` | Creates the layout of a workspace: `gaslight.yaml`, the directories of the definitions, and a `.gitignore`. |
 //! | `gmq reload` | Asks a process that runs to read the files of its workspace again, and prints what changed. |
 //! | `gmq health` | Asks a process that runs whether every environment that it was started with runs. The health check of a container. |
 //!
@@ -19,6 +20,8 @@
 //! It picks the stores of the workspace: the files of the directory that `--workspace` names, or of the directory
 //! that it runs in when the start names a saved environment or a scenario, or memory when it names nothing of a
 //! workspace.
+//! It hands the host the scratch files of a workspace that it may write, which keep the live rules of every
+//! environment: without a workspace, and with a read-only one, they live in memory alone.
 //! It makes the ID of the run from the randomness of the system, and hands it to the host.
 //!
 //! # Output
@@ -49,9 +52,11 @@ mod cli;
 mod configuration;
 mod error;
 mod health;
+mod init;
 mod log;
 mod reload;
 mod report;
+mod scratch;
 mod start;
 mod stop;
 
@@ -70,6 +75,18 @@ async fn main() -> ExitCode {
     match gmq.command {
         Command::Start(flags) => started(start::start(flags).await),
         Command::Run(flags) => started(start::run(flags).await),
+        Command::Init(flags) => match init::init(&flags).await {
+            Ok(made) => {
+                for path in made {
+                    println!("created {}", path.display());
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Health(flags) => match health::health(&flags).await {
             Ok(health) => {
                 println!("{}", HealthReport(&health));

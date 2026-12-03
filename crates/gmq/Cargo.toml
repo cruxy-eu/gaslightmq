@@ -35,6 +35,8 @@ gaslightmq_lie_refusal = { workspace = true, optional = true }
 gaslightmq_recording_compression.workspace = true
 gaslightmq_recording_segments.workspace = true
 gaslightmq_recording_segments_fs.workspace = true
+# The live rules that the scratch of the host keeps.
+gaslightmq_rule.workspace = true
 # The workspace of a process without files: stores in memory.
 gaslightmq_workspace = { workspace = true, features = ["memory"] }
 gaslightmq_workspace_fs.workspace = true

@@ -87,6 +87,8 @@ control:
   presence_grace: 10s           # how long a presence stays once its live stream ended
 world:
   preview_records: 100          # the records that one preview of a partition holds at most
+traffic:
+  client_topics: 100            # the topics that the Clients view keeps for each client, the last ones it named
 recordings:
   directory: recordings
   queue_entries: 10000          # the entries that may wait for the recorder
@@ -224,9 +226,9 @@ each endpoint that accepts connections with its address, the scenario and the re
 `SIGINT` and `SIGTERM` stop the control plane and then the environments.
 
 Today the binary starts saved environments in front of a real cluster, and one without a file with `--upstream`,
-runs one with a scenario, and has `gmq reload` and `gmq health`.
+runs one with a scenario, creates a workspace with `gmq init`, and has `gmq reload` and `gmq health`.
 An environment with a broker does not start yet, and the command says so.
-`--simulated`, `--world`, `--clock`, `--storage`, `--schema-registry-listen` and `gmq init` come next.
+`--simulated`, `--world`, `--clock`, `--storage` and `--schema-registry-listen` come next.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
 plane, `http://127.0.0.1:7092` by default. Neither takes `--workspace`.
@@ -764,9 +766,10 @@ The scratch file keeps the definitions of live rules, so a crash does not lose t
 
 - The engine writes `.gaslight/scratch/<environment>.yaml` whenever a live rule changes.
 - On start, the engine loads the rules in the scratch file as live rules, disarmed.
-  It leaves out a rule whose name a rule of the workspace has by then, and says which.
-- Keeping or deleting a live rule removes it from the scratch file.
-- Git ignores the file.
+  It leaves out a rule whose name a rule of the workspace has by then, and one that no longer resolves against it, and says which.
+- Keeping or deleting a live rule removes it from the scratch file. An environment without live rules has no file.
+- The file holds the live rules as a list, in the [written form](#writing-back) of a file in `rules/`.
+- Git ignores the file. There is none [without a workspace](#without-a-workspace) and in a [read-only workspace](#read-only-workspaces).
 
 The scratch file holds definitions only.
 It does not hold armed state.

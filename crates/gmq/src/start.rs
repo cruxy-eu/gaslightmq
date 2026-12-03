@@ -9,7 +9,7 @@ use gaslightmq_control_server::{ControlServer, ControlServerConfiguration};
 use gaslightmq_definition_api::Store;
 use gaslightmq_engine::Recordings;
 use gaslightmq_environment::{AdvertisedListeners, Environment, EnvironmentSet, WorkspaceSettings};
-use gaslightmq_host::{EnvironmentConfiguration, Host, HostChange, HostChangesError, HostConfiguration, RunId};
+use gaslightmq_host::{EnvironmentConfiguration, Host, HostChange, HostChangesError, RunId};
 use gaslightmq_lie_api::Lies;
 use gaslightmq_recording_segments::SegmentStorage;
 use gaslightmq_recording_segments_fs::FileBacking;
@@ -22,6 +22,7 @@ use crate::cli::{EnvironmentFlags, ProcessFlags, RunFlags, Start, StartFlags};
 use crate::configuration::{StartConfiguration, Starting, WorkspaceConfiguration};
 use crate::error::StartError;
 use crate::report::{Ended, Holding, Running, RunningEnvironment, Step};
+use crate::scratch::WorkspaceScratch;
 use crate::stop::StopSignals;
 
 /// Runs the environments that the flags start, until a signal stops them.
@@ -95,8 +96,12 @@ impl Launch<'_> {
         let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let Some(directory) = self.process.workspace.directory(names_something, &here) else {
             let settings = WorkspaceSettings::default();
+            let kept = Kept {
+                recordings: None,
+                scratch: None,
+            };
             return self
-                .serve(MemoryContext::new(), None, Holding::Memory, &settings, from_the_input)
+                .serve(MemoryContext::new(), kept, Holding::Memory, &settings, from_the_input)
                 .await;
         };
 
@@ -108,8 +113,11 @@ impl Launch<'_> {
                     directory: directory.clone(),
                     error,
                 })?;
-        let WorkspaceConfiguration { access, recordings } =
-            WorkspaceConfiguration::new(&directory, &self.process.workspace, &settings)?;
+        let WorkspaceConfiguration {
+            access,
+            recordings,
+            scratch,
+        } = WorkspaceConfiguration::new(&directory, &self.process.workspace, &settings)?;
         let stores =
             FileStores::open(directory.clone(), access)
                 .await
@@ -125,22 +133,20 @@ impl Launch<'_> {
         let backing = FileBacking::new(recordings.directory, recordings.files);
         let storage =
             Recordings::with_configuration(SegmentStorage::new(backing, recordings.segments), recordings.reading);
-        self.serve(
-            FileContext::new(stores),
-            Some(storage),
-            holding,
-            &settings,
-            from_the_input,
-        )
-        .await
+        let kept = Kept {
+            recordings: Some(storage),
+            scratch: scratch.map(WorkspaceScratch::new),
+        };
+        self.serve(FileContext::new(stores), kept, holding, &settings, from_the_input)
+            .await
     }
 
-    /// Starts the environments of the start over the stores of `context`, with their recordings in `recordings` or
-    /// in memory, and the control plane in front of them, and stops everything once the start ends.
+    /// Starts the environments of the start over the stores of `context`, with their recordings and their live
+    /// rules where `kept` says, and the control plane in front of them, and stops everything once the start ends.
     async fn serve<C: WorkspaceContext + 'static>(
         self,
         context: C,
-        recordings: Option<Recordings>,
+        kept: Kept,
         holding: Holding,
         settings: &WorkspaceSettings,
         from_the_input: Option<AdvertisedListeners>,
@@ -148,6 +154,7 @@ impl Launch<'_> {
         let environments = self.environments(&context, &holding, settings).await?;
         let StartConfiguration {
             environments,
+            host,
             configurations,
             control,
         } = StartConfiguration::new(
@@ -163,10 +170,15 @@ impl Launch<'_> {
 
         let run = random_run()?;
         let signals = StopSignals::listen()?;
-        let host = Host::new(HostConfiguration::default(), context, lies(), run);
+        let host = Host::new(host, context, lies(), run);
         // Without a workspace, the host keeps its recordings in memory.
-        let host = Arc::new(match recordings {
+        let host = match kept.recordings {
             Some(recordings) => host.with_recordings(recordings),
+            None => host,
+        };
+        // Without a workspace that it may write, the host keeps its live rules in memory alone.
+        let host = Arc::new(match kept.scratch {
+            Some(scratch) => host.with_scratch(scratch),
             None => host,
         });
         // The changes from before the scenario activates, so that `gmq run` misses no step of it.
@@ -323,6 +335,13 @@ impl Launch<'_> {
             recording,
         })
     }
+}
+
+/// Where the host of a start keeps its recordings and its live rules: in the files of the workspace, or in memory
+/// when it is handed none.
+struct Kept {
+    recordings: Option<Recordings>,
+    scratch: Option<WorkspaceScratch>,
 }
 
 /// What a start started next to its environments.

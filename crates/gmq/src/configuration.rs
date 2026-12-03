@@ -22,11 +22,11 @@ use gaslightmq_environment::{
     AdvertisedListeners, BrokerListeners, ByteSize, Environment, EnvironmentName, HostName, Instances, ListenAddress,
     Listeners, ProxyDefinition, RecordingCodec, RecordingSettings, ServerAddress, Upstream, WorkspaceSettings,
 };
-use gaslightmq_host::EnvironmentConfiguration;
+use gaslightmq_host::{EnvironmentConfiguration, HostConfiguration};
 use gaslightmq_recording_compression::{Compression, ZstandardLevel};
 use gaslightmq_recording_segments::SegmentConfiguration;
 use gaslightmq_recording_segments_fs::FileConfiguration;
-use gaslightmq_workspace_fs::Access;
+use gaslightmq_workspace_fs::{Access, ScratchFiles};
 
 use crate::advertised::AdvertisedListenersFlag;
 use crate::cli::{ControlPlaneFlags, EnvironmentFlags, ReachedFlags, WorkspaceFlags};
@@ -55,6 +55,9 @@ pub(crate) struct WorkspaceConfiguration {
     pub(crate) access: Access,
     /// Where the recordings are, and how they are written and read.
     pub(crate) recordings: RecordingsConfiguration,
+    /// The scratch files that keep the live rules of every environment, or `None` for a read-only workspace, whose
+    /// live rules live in memory alone.
+    pub(crate) scratch: Option<ScratchFiles>,
 }
 
 impl WorkspaceConfiguration {
@@ -76,9 +79,11 @@ impl WorkspaceConfiguration {
                 Some(WriteBack::OnSave) => Access::WriteOnSave,
             }
         };
+        let scratch = (access != Access::ReadOnly).then(|| ScratchFiles::in_workspace(directory));
         Ok(Self {
             access,
             recordings: RecordingsConfiguration::new(directory, &settings.recordings)?,
+            scratch,
         })
     }
 }
@@ -149,6 +154,8 @@ impl RecordingsConfiguration {
 pub(crate) struct StartConfiguration {
     /// The environments of the start, in its order, reached where the flags say.
     pub(crate) environments: Vec<Environment>,
+    /// What the host is configured with: what holds for every environment it runs.
+    pub(crate) host: HostConfiguration,
     /// What the host runs each environment with, in the same order.
     pub(crate) configurations: Vec<EnvironmentConfiguration>,
     /// What the control server is configured with, or `None` for a process without one.
@@ -206,6 +213,7 @@ impl StartConfiguration {
             .collect::<Result<Vec<_>, StartError>>()?;
         Ok(Self {
             environments,
+            host: host(settings),
             configurations,
             control: control_server(control, settings)?,
         })
@@ -307,6 +315,16 @@ fn one_environment(
                 .collect(),
         }),
     }
+}
+
+/// What the host is configured with: `traffic.client_topics` of `gaslight.yaml`, and the default of every other
+/// property.
+fn host(settings: &WorkspaceSettings) -> HostConfiguration {
+    let mut host = HostConfiguration::default();
+    if let Some(topics) = settings.traffic.client_topics {
+        host.traffic.client_topics = topics;
+    }
+    host
 }
 
 /// What the control server is configured with, or `None` for a process without one.
@@ -427,6 +445,9 @@ mod tests {
 
     /// The calls of one answer to a query, as `gaslight.yaml` names it.
     const QUERY_CALLS: usize = 10;
+
+    /// The topics that the traffic keeps for each client, as `gaslight.yaml` names it.
+    const CLIENT_TOPICS: usize = 20;
 
     /// The directory of the recordings below the workspace, as `gaslight.yaml` names it.
     const CAPTURES: &str = "captures";
@@ -553,6 +574,38 @@ mod tests {
         )?;
 
         assert_eq!(workspace.access, Access::ReadOnly);
+        // A read-only workspace keeps its live rules in memory alone: no scratch file.
+        assert_eq!(workspace.scratch, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_workspace_that_takes_writes_keeps_the_live_rules_in_its_scratch_files() -> Result<(), StartError> {
+        for flags in [
+            start(&["--workspace", WORKSPACE]),
+            start(&["--workspace", WORKSPACE, "--write-back", "on-save"]),
+        ] {
+            let workspace = WorkspaceConfiguration::new(
+                Path::new(WORKSPACE),
+                &flags.process.workspace,
+                &WorkspaceSettings::default(),
+            )?;
+
+            assert_eq!(workspace.scratch, Some(ScratchFiles::in_workspace(WORKSPACE)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_topics_of_each_client_come_from_gaslight_yaml_or_the_default() -> Result<(), StartError> {
+        let flags = start(&["--upstream", CLUSTER]);
+        let gaslight_yaml = settings(&format!("traffic:\n  client_topics: {CLIENT_TOPICS}\n"));
+
+        let configuration = configured(&flags, vec![described(&flags)], &gaslight_yaml)?;
+        assert_eq!(configuration.host.traffic.client_topics, CLIENT_TOPICS);
+
+        let nothing = configured(&flags, vec![described(&flags)], &WorkspaceSettings::default())?;
+        assert_eq!(nothing.host, HostConfiguration::default());
         Ok(())
     }
 

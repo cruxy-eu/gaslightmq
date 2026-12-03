@@ -41,6 +41,15 @@ pub struct WorkspaceSettings {
     pub control: ControlSettings,
     /// `recordings`: where the recordings are, and how they are written and read.
     pub recordings: RecordingSettings,
+    /// `traffic`: what the traffic of every environment keeps.
+    pub traffic: TrafficSettings,
+}
+
+/// What `traffic` of `gaslight.yaml` says about what the traffic of every environment keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrafficSettings {
+    /// `traffic.client_topics`: the topics that the traffic keeps for each client, which the Clients view shows.
+    pub client_topics: Option<usize>,
 }
 
 /// What `control` of `gaslight.yaml` says about the control plane.
@@ -262,7 +271,7 @@ mod form {
     use gaslightmq_definition_api::WriteBack;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{ControlSettings, RecordingSettings, WorkspaceSettings};
+    use super::{ControlSettings, RecordingSettings, TrafficSettings, WorkspaceSettings};
 
     /// The keys of `gaslight.yaml`. Every key is optional, and a key that the file does not know does not read.
     #[derive(Serialize, Deserialize)]
@@ -278,6 +287,8 @@ mod form {
         control: ControlForm,
         #[serde(default, skip_serializing_if = "RecordingForm::is_empty")]
         recordings: RecordingForm,
+        #[serde(default, skip_serializing_if = "TrafficForm::is_empty")]
+        traffic: TrafficForm,
         #[serde(default, skip_serializing)]
         world: WorldForm,
     }
@@ -351,6 +362,20 @@ mod form {
         }
     }
 
+    /// The keys of `traffic`.
+    #[derive(Default, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TrafficForm {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_topics: Option<usize>,
+    }
+
+    impl TrafficForm {
+        fn is_empty(&self) -> bool {
+            *self == Self::default()
+        }
+    }
+
     /// The keys of `recordings`, each as [`RecordingSettings`] names it.
     macro_rules! recording_form {
         ($($key:ident: $type:ty),* $(,)?) => {
@@ -418,6 +443,9 @@ mod form {
                     token: None,
                 },
                 recordings: RecordingForm::from(&self.recordings),
+                traffic: TrafficForm {
+                    client_topics: self.traffic.client_topics,
+                },
                 world: WorldForm::default(),
             }
             .serialize(serializer)
@@ -444,6 +472,9 @@ mod form {
                     presence_grace: form.control.presence_grace,
                 },
                 recordings: form.recordings.into(),
+                traffic: TrafficSettings {
+                    client_topics: form.traffic.client_topics,
+                },
             })
         }
     }
