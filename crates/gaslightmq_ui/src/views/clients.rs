@@ -232,16 +232,12 @@ fn Head(column: ScopeColumn) -> Element {
         .shown_running()
         .map_or(&[][..], |running| running.sessions.as_slice());
     // Each connection with the endpoint that it goes to, as far as the live stream told it.
-    let reaches: Vec<String> = connections
-        .iter()
-        .map(|connection| {
-            sessions
-                .iter()
-                .find(|session| &session.connection == connection)
-                .map_or_else(
-                    || connection.to_string(),
-                    |session| format!("{connection} → {}", session.endpoint),
-                )
+    let reaches: Vec<String> = column
+        .reaches(sessions)
+        .into_iter()
+        .map(|(connection, endpoint)| match endpoint {
+            Some(endpoint) => format!("{connection} → {endpoint}"),
+            None => connection.to_string(),
         })
         .collect();
     let software: Vec<String> = column.software().iter().map(ToString::to_string).collect();

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gaslightmq_control_api::environment::EnvironmentName;
-use gaslightmq_control_api::field::{ClientHost, ClientSoftware, ConnectionNumber, Field, FieldValue};
+use gaslightmq_control_api::field::{ClientHost, ClientSoftware, ConnectionNumber, Endpoint, Field, FieldValue};
 use gaslightmq_control_api::kernel::{ApiKey, ClientId, TopicName};
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::RuleName;
@@ -341,6 +341,21 @@ impl ScopeColumn {
             .flat_map(|client| client.connections.iter().copied())
             .collect();
         open.into_iter().collect()
+    }
+
+    /// Each open connection of the column with the endpoint that it goes to, as `sessions`, the open sessions of the
+    /// environment, say: `bootstrap`, or a broker. `None` for a connection whose session the tab does not hold yet.
+    pub fn reaches(&self, sessions: &[SessionStatus]) -> Vec<(ConnectionNumber, Option<Endpoint>)> {
+        self.connections()
+            .into_iter()
+            .map(|connection| {
+                let endpoint = sessions
+                    .iter()
+                    .find(|session| session.connection == connection)
+                    .map(|session| session.endpoint);
+                (connection, endpoint)
+            })
+            .collect()
     }
 
     /// The APIs that the clients of the column called, with how often, the most called first.
