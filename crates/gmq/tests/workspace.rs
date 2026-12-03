@@ -1,4 +1,5 @@
-//! `gmq proxy` on a workspace whose files do not read: it starts nothing, and names every file that does not read.
+//! `gmq start --upstream` on a workspace whose files do not read: it starts nothing, and names every file that does
+//! not read.
 //!
 //! The files are read before the proxy reaches for its cluster, so these tests need none.
 
@@ -25,7 +26,7 @@ async fn a_workspace_whose_files_do_not_read_names_each_of_them_on_a_line_of_its
     )?;
 
     let gmq = Command::new(GMQ)
-        .args(["proxy", "--upstream", NO_CLUSTER, "--no-control", "--workspace"])
+        .args(["start", "--upstream", NO_CLUSTER, "--no-control", "--workspace"])
         .arg(workspace.path())
         .output()
         .await?;

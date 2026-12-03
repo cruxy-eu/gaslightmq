@@ -2,7 +2,7 @@
 //!
 //! | Command | Does |
 //! |---|---|
-//! | `gmq proxy --upstream <bootstrap>` | Runs a proxy in front of a real cluster, with the control plane and the UI in front of it. |
+//! | `gmq start --upstream <bootstrap>` | Runs a proxy in front of a real cluster, with the control plane and the UI in front of it. |
 //! | `gmq reload` | Asks a process that runs to read the files of its workspace again, and prints what changed. |
 //! | `gmq health` | Asks a process that runs whether every environment that it was started with runs. The health check of a container. |
 //!
@@ -43,9 +43,9 @@ mod cli;
 mod error;
 mod health;
 mod log;
-mod proxy;
 mod reload;
 mod report;
+mod start;
 mod stop;
 
 use std::process::ExitCode;
@@ -53,7 +53,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::cli::{Command, Gmq};
-use crate::error::{HealthError, ProxyError};
+use crate::error::{HealthError, StartError};
 use crate::report::{HealthReport, ReloadReport};
 
 #[tokio::main]
@@ -61,9 +61,9 @@ async fn main() -> ExitCode {
     let gmq = Gmq::parse();
     log::install(gmq.log);
     match gmq.command {
-        Command::Proxy(flags) => match proxy::proxy(flags).await {
+        Command::Start(flags) => match start::start(flags).await {
             Ok(()) => ExitCode::SUCCESS,
-            Err(ProxyError::WorkspaceUnreadable { directory, error }) => {
+            Err(StartError::WorkspaceUnreadable { directory, error }) => {
                 eprintln!("the files of the workspace in {} do not read:", directory.display());
                 for file in &error.errors {
                     eprintln!("{file}");

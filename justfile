@@ -95,8 +95,9 @@ doc:
 image:
     docker build -t {{gmq_image}} .
 
-# Run the image with the arguments of `gmq`: `just container proxy --upstream host.docker.internal:9092`.
-# It publishes the bootstrap listener, the brokers and the control plane with the UI on the ports of `gmq proxy`.
+# Run the image with the arguments of `gmq`: `just container start --upstream host.docker.internal:9092`.
+# It publishes the bootstrap listener, the brokers and the control plane with the UI on the ports of
+# `gmq start --upstream`.
 container *args:
     docker run --rm -p 9092:9092 -p 19092-19191:19092-19191 -p 7092:7092 {{gmq_image}} {{args}}
 

@@ -29,8 +29,9 @@ pub(crate) const WORKSPACE_IN_THE_CONTAINER: &str = "/workspace";
 /// What `--advertised-listeners` says when the process reads its advertised listeners from its input.
 const FROM_THE_INPUT: &str = "-";
 
-/// What GaslightMQ in a container next to a test is configured with: the image, the proxy that `gmq proxy` runs
-/// there, the network of containers it joins, the workspace it holds, and how long it gets to start and to stop.
+/// What GaslightMQ in a container next to a test is configured with: the image, the proxy that
+/// `gmq start --upstream` runs there, the network of containers it joins, the workspace it holds, and how long it gets
+/// to start and to stop.
 ///
 /// [`GaslightMqContainer::proxy_in_front_of`](crate::GaslightMqContainer::proxy_in_front_of) makes one with every
 /// default, and [`start`](Self::start) starts it.
@@ -212,13 +213,13 @@ impl GaslightMqContainerConfiguration {
         ports
     }
 
-    /// The arguments of `gmq` in the container: `gmq proxy` in front of the cluster, on the ports that the container
-    /// publishes, which reads where its brokers are published from its input, and over the workspace where the crate
-    /// copies it.
+    /// The arguments of `gmq` in the container: `gmq start --upstream` in front of the cluster, on the ports that the
+    /// container publishes, which reads where its brokers are published from its input, and over the workspace where
+    /// the crate copies it.
     pub(crate) fn arguments(&self) -> Vec<String> {
         let last_broker = FIRST_BROKER_PORT.saturating_add(self.brokers.get() - 1);
         let mut arguments = [
-            "proxy",
+            "start",
             "--upstream",
             &self.upstream.to_string(),
             "--name",
@@ -239,8 +240,8 @@ impl GaslightMqContainerConfiguration {
     }
 }
 
-/// The advertised listeners of the brokers, as `gmq proxy` reads them: each broker port of the container under
-/// `host` and the port that `published` says it is published on.
+/// The advertised listeners of the brokers, as `gmq start --upstream` reads them: each broker port of the container
+/// under `host` and the port that `published` says it is published on.
 pub(crate) fn advertised_listeners(
     configuration: &GaslightMqContainerConfiguration,
     host: &str,
@@ -288,7 +289,7 @@ mod tests {
         assert_eq!(
             configuration.arguments(),
             [
-                "proxy",
+                "start",
                 "--upstream",
                 "kafka:19092",
                 "--name",

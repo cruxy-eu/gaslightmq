@@ -25,8 +25,8 @@ pub(crate) enum Holding {
     Memory,
 }
 
-/// A process of `gmq proxy` that runs: its run, its workspace, where its proxy listens and where its control plane
-/// does. It writes one line for each, and `ready` last.
+/// A process of `gmq start --upstream` that runs: its run, its workspace, where its proxy listens and where its control
+/// plane does. It writes one line for each, and `ready` last.
 ///
 /// ```text
 /// run 4be0643f1d98573b97cdca98a65347dd

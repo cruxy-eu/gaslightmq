@@ -79,9 +79,9 @@ impl Operation for StopEnvironment {
 /// Say whether every environment that the process was started with runs: the health of the process.
 ///
 /// Whoever starts the process names the environments that it starts with, such as the one of the flags of
-/// `gmq proxy`. The process is healthy while each of them runs. An environment that someone started later counts for
-/// nothing, and one of the start that someone stopped since makes the process unhealthy, until someone starts it
-/// again. A process that started with no environment is healthy.
+/// `gmq start --upstream`. The process is healthy while each of them runs. An environment that someone started later
+/// counts for nothing, and one of the start that someone stopped since makes the process unhealthy, until someone
+/// starts it again. A process that started with no environment is healthy.
 ///
 /// It answers with every environment of the start, each with whether it runs, and fails with the same list when one
 /// of them does not run. The check reads what the process holds in memory, so it fails in no other way.

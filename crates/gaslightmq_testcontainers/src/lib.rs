@@ -50,7 +50,7 @@
 //!
 //! # What runs
 //!
-//! - **`gmq proxy` in front of a real cluster.**
+//! - **`gmq start --upstream` in front of a real cluster.**
 //!   The container runs the image of GaslightMQ, and the binary in it runs a proxy in an environment of its own,
 //!   which the control plane knows by its name.
 //!   It tells the lies of the build of the image.

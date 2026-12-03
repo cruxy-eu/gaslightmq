@@ -4,7 +4,7 @@
 //! The cluster is the one of `gaslightmq_test_kafka`, so the tests need Docker.
 //! The client is the producer of `gaslightmq_kafka_client_native`, which knows the bootstrap address of the proxy
 //! and nothing else.
-//! Each test reads what `gmq proxy` prints: where it listens, and `ready` once it accepts connections.
+//! Each test reads what `gmq start --upstream` prints: where it listens, and `ready` once it accepts connections.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -44,7 +44,7 @@ async fn a_proxy_of_the_command_line_tells_a_real_client_that_a_record_it_wrote_
     let orders = cluster.topics().create("orders.eu").await?;
     // The proxy reads the files of example 09, and never writes them. Every listener takes a free port.
     let mut gmq = Command::new(GMQ)
-        .args(["proxy", "--upstream", &cluster.bootstrap_servers()])
+        .args(["start", "--upstream", &cluster.bootstrap_servers()])
         .args(["--listen", "127.0.0.1:0", "--brokers", "127.0.0.1:0"])
         .args(["--advertise", "127.0.0.1", "--control-listen", "127.0.0.1:0"])
         .args(["--workspace", EXAMPLE_09, "--read-only"])
@@ -121,7 +121,7 @@ async fn a_reload_of_the_command_line_takes_in_a_rule_that_someone_edited() -> a
     let orders = Path::new(EXAMPLE_09).join("rules/orders.yaml");
     std::fs::copy(&orders, rules.join("orders.yaml"))?;
     let mut gmq = Command::new(GMQ)
-        .args(["proxy", "--upstream", &cluster.bootstrap_servers()])
+        .args(["start", "--upstream", &cluster.bootstrap_servers()])
         .args(["--listen", "127.0.0.1:0", "--brokers", "127.0.0.1:0"])
         .args(["--advertise", "127.0.0.1", "--control-listen", "127.0.0.1:0"])
         .arg("--workspace")
@@ -163,7 +163,7 @@ async fn a_reload_of_the_command_line_takes_in_a_rule_that_someone_edited() -> a
 async fn a_health_check_of_the_command_line_says_that_the_proxy_runs_until_someone_stops_it() -> anyhow::Result<()> {
     let cluster = KafkaCluster::plaintext().start().await?;
     let mut gmq = Command::new(GMQ)
-        .args(["proxy", "--upstream", &cluster.bootstrap_servers()])
+        .args(["start", "--upstream", &cluster.bootstrap_servers()])
         .args(["--listen", "127.0.0.1:0", "--brokers", "127.0.0.1:0"])
         .args(["--advertise", "127.0.0.1", "--control-listen", "127.0.0.1:0"])
         .stdout(Stdio::piped())

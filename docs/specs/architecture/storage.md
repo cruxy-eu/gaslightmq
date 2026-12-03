@@ -115,7 +115,7 @@ Every command takes `--log` or `GMQ_LOG`: how much of what GaslightMQ logs reach
 from `off` through `error`, `warn`, `info` and `debug` to `trace`. It is `warn` until someone names another level.
 The standard output holds what the command did, one thing per line, and no log line.
 
-`gmq proxy` describes [an environment without a file](#environments): a proxy in front of a real cluster.
+`gmq start --upstream` describes [an environment without a file](#environments): a proxy in front of a real cluster.
 
 | Flag | Variable | Default | Sets |
 |---|---|---|---|
