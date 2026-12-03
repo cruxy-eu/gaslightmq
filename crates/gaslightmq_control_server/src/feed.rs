@@ -160,6 +160,7 @@ impl<C: WorkspaceContext + 'static> Feed<C> {
                 calls: statistics.calls(),
                 missed_events: statistics.missed_events(),
                 apis: statistics.apis().collect(),
+                sessions: statistics.sessions().collect(),
                 rules,
             },
         })

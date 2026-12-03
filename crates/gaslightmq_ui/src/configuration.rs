@@ -79,6 +79,11 @@ pub struct UiConfiguration {
     /// What separates the part of a value that stays from the part that varies, when someone generalises a value
     /// of a call into a pattern: `orders.eu` into `orders.*`.
     pub pattern_separators: Vec<char>,
+    /// Ours. Default: 14 intervals.
+    ///
+    /// Over how many intervals of the statistics the connections of Live traffic show their calls, as a bar each.
+    /// The UI keeps no more than `stats_kept` statistics, so a larger number shows that many at most.
+    pub activity_intervals: NonZeroUsize,
 }
 
 impl Default for UiConfiguration {
@@ -96,6 +101,7 @@ impl Default for UiConfiguration {
             index_values_shown: NonZeroUsize::new(6).expect("6 is no zero"),
             selector_ticked_first: vec![Field::Api, Field::ClientId, Field::Topic],
             pattern_separators: vec!['.', '-', '_'],
+            activity_intervals: NonZeroUsize::new(14).expect("14 is no zero"),
         }
     }
 }

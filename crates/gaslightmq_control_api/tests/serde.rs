@@ -952,11 +952,12 @@ fn a_whole_sentence_gives_a_rule_and_nothing_else() {
 }
 
 #[test]
-fn the_statistics_count_calls_by_the_name_of_their_api_and_rules_by_their_name() {
+fn the_statistics_count_calls_by_the_name_of_their_api_and_the_number_of_their_session_and_rules_by_their_name() {
     let stats = Stats {
         calls: 3,
         missed_events: 0,
         apis: BTreeMap::from([(ApiKey::PRODUCE, 2), (ApiKey::FETCH, 1)]),
+        sessions: BTreeMap::from([(ConnectionNumber::new(7), 3)]),
         rules: BTreeMap::from([(
             "slow-order-producers".parse().unwrap(),
             RuleStats {
@@ -971,6 +972,7 @@ fn the_statistics_count_calls_by_the_name_of_their_api_and_rules_by_their_name()
         "calls": 3,
         "missed-events": 0,
         "apis": { "Produce": 2, "Fetch": 1 },
+        "sessions": { "7": 3 },
         "rules": { "slow-order-producers": { "matches": 2, "firings": 1, "left": 2 } },
     });
 

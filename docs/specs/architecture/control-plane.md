@@ -637,7 +637,7 @@ The WebSocket streams:
 | **Present** | The ID of the [presence](#presence) of this client. It is the first message, and comes once. |
 | **Snapshot** | The full state, sent when a client connects: the [run ID](identity.md#run), every definition of the workspace, the workspace as a whole (when it [writes back](storage.md#saving), whether it is [read-only](storage.md#read-only-workspaces), and what waits for a save), and every environment that runs with its backend, its rules, its sessions, its scenario, the recording that it writes and whether it captures. Whatever has a revision comes with it. It holds no [journal](#the-journal). |
 | **Call** | One call event: request summary, verdict and explanation. |
-| **Stats** | Matches, firings and remaining budget per rule, and calls per API, at a fixed interval. |
+| **Stats** | Matches, firings and remaining budget per rule, calls per API, and calls per open session, at a fixed interval. |
 | **Rule changed, removed** | A rule of an environment changed state, or a live rule was made or changed its definition, with its revision. A live rule left its environment: someone deleted or kept it. |
 | **Definition changed, deleted** | Someone created, updated or deleted a definition of the workspace, through the control plane or with a [reload](storage.md#reloading). A change holds the revision of the definition. |
 | **Workspace changed** | What waits for a [save](#saving) changed: an edit of a workspace that writes on save, a save, or a reload. It holds the workspace as the snapshot does. |
@@ -779,6 +779,7 @@ A change whose subject is gone again by then sends nothing, because a later mess
 
 A rule of the workspace that someone creates sends `definition-changed` alone: every environment holds it, disarmed.
 `stats` comes for every environment that runs, at the interval of the server's configuration.
+Its `sessions` count the calls of each open session by the number of its connection, under the same `missed-events` as every other number: a session enters them when it opens, and leaves them when it closes.
 A server that falls behind the changes of the host sends every client a new `snapshot`.
 
 ### What the server does not send yet
