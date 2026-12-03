@@ -86,7 +86,8 @@ mod tests {
              seed: 1337\n\
              write_back: on-save\n\
              control:\n  listen: 127.0.0.1:7093\n  presence_grace: 30s\n\
-             recordings:\n  directory: captures\n  segment_size: 64MiB\n  compression: none\n",
+             recordings:\n  directory: captures\n  segment_size: 64MiB\n  compression: none\n\
+             traffic:\n  client_topics: 20\n",
         )
         .unwrap();
 
@@ -100,6 +101,7 @@ mod tests {
         assert_eq!(settings.recordings.segment_size, Some(ByteSize::new(64 << 20)));
         assert_eq!(settings.recordings.compression, Some(RecordingCodec::None));
         assert_eq!(settings.recordings.block_size, None);
+        assert_eq!(settings.traffic.client_topics, Some(20));
     }
 
     #[test]

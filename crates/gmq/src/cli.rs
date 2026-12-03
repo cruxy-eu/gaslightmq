@@ -59,6 +59,11 @@ pub(crate) enum Command {
     /// Without either, the environment is the one environment of `gaslight.yaml`.
     /// A Sequence ends after its last step; a scenario of another mode runs until a signal stops it.
     Run(RunFlags),
+    /// Create the layout of a workspace in a directory: `gaslight.yaml`, the directories of the definitions, and a
+    /// `.gitignore` for `secrets/`, `recordings/` and `.gaslight/`.
+    ///
+    /// It writes no definition, and refuses a directory that holds a `gaslight.yaml` already.
+    Init(InitFlags),
     /// Ask a process that runs to read the files of its workspace again, and print what changed.
     ///
     /// It fails with every error when the files do not read, or do not fit each other, and the process then
@@ -306,6 +311,15 @@ pub(crate) struct ControlFlags {
     /// unless it names another address.
     #[arg(long, env = "GMQ_CONTROL", value_name = "URL")]
     pub(crate) control: Option<ControlPlaneAddress>,
+}
+
+/// The flags of `gmq init`.
+#[derive(Debug, Args)]
+pub(crate) struct InitFlags {
+    /// The directory of the new workspace, which is made when it is not there. Default: the directory that the
+    /// command runs in.
+    #[arg(value_name = "DIRECTORY")]
+    pub(crate) directory: Option<PathBuf>,
 }
 
 /// The flags of `gmq reload`.

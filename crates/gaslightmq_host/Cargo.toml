@@ -48,6 +48,8 @@ gaslightmq_workspace.workspace = true
 futures.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+# Says which live rules of the scratch an environment left out, and a write of the scratch that failed.
+tracing.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

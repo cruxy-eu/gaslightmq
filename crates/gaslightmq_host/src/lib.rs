@@ -28,6 +28,7 @@
 //! | [`EnvironmentScenario`] | The scenario of an environment: where the active one stands, and its revision there. |
 //! | [`ScenarioActivationError`], [`ScenarioDeactivationError`], [`ScenarioStepError`] | Why a scenario was not activated or deactivated in an environment, and why it did not advance a step. |
 //! | [`CaptureStartError`], [`CaptureStopError`], [`CaptureSaveError`] | Why a capture of an environment did not start or stop, and why it was not saved as a scenario. |
+//! | [`Scratch`], [`ScratchReadError`], [`ScratchWriteError`] | Where a host keeps the definitions of the live rules of each environment, so that a crash does not lose them, and why it did not read or write them. |
 //!
 //! The [`prelude`] holds all of them.
 //!
@@ -275,7 +276,7 @@ pub use error::{
     ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError, RuleHolder,
     ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError, UpdateDefinitionError, UpdateLiveRuleError,
 };
-pub use host::{EnvironmentClient, Host};
+pub use host::{EnvironmentClient, Host, Scratch, ScratchReadError, ScratchWriteError};
 pub use reloaded::{Reloaded, Unsaved};
 pub use rules::{EnvironmentRule, IntentEffect};
 pub use run::{Expects, RunId, RunIdError};
@@ -306,6 +307,6 @@ pub mod prelude {
         HostChangesError, HostConfiguration, IntentEffect, IntentError, KeepRuleError, NotRunningError,
         ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError,
         Reloaded, RuleHolder, RunId, RunIdError, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
-        Unsaved, UpdateDefinitionError, UpdateLiveRuleError,
+        Scratch, ScratchReadError, ScratchWriteError, Unsaved, UpdateDefinitionError, UpdateLiveRuleError,
     };
 }

@@ -710,6 +710,7 @@ dependencies = [
  "gaslightmq_workspace",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

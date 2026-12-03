@@ -214,6 +214,7 @@ impl<C: WorkspaceContext> Host<C> {
                 rules.arm(resolved).map_err(|ArmError::AlreadyArmed { .. }| here())?;
             }
             running.live.insert(name.clone(), rule);
+            self.scratch_changed(environment, running);
             // Making the rule and arming it are one change, and take one number.
             let revision = revisions.count(&name, &rules.snapshot());
             running.record(
@@ -322,6 +323,7 @@ impl<C: WorkspaceContext> Host<C> {
                 });
             }
             *live = rule;
+            self.scratch_changed(environment, running);
             let armed = running.proxy.rules();
             // A rule that is not armed has no arming to keep, and arms with the change when someone arms it.
             let _ = armed.retune(resolved);
@@ -389,6 +391,7 @@ impl<C: WorkspaceContext> Host<C> {
                 });
             }
             running.live.remove(name);
+            self.scratch_changed(environment, running);
             // A rule that is not armed has nothing to disarm.
             let _ = running.proxy.rules().disarm(name);
             let was_armed = revisions.was_armed(name);
@@ -520,6 +523,7 @@ impl<C: WorkspaceContext> Host<C> {
             // The rule goes on in the environment that held it, and it is a new definition for every other one.
             let change = if holder == environment {
                 running.live.remove(name);
+                self.scratch_changed(environment, running);
                 Change::LiveRuleKept { rule }
             } else {
                 let definition = RecordedDefinition::Rule(rule);
