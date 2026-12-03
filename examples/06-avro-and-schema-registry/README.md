@@ -10,7 +10,7 @@ Level: medium.
 |---|---|
 | `schemas/order.avsc` | The Avro schema of an order. |
 | `worlds/orders-world.yaml` | A fake cluster whose `orders` topic uses that schema. |
-| `environments/checkout-test.yaml` | The fake cluster, and a built-in schema registry next to it. |
+| `environments/checkout-test.yaml` | The fake cluster with a proxy in front of it, and a built-in schema registry next to it. |
 
 ## Run
 
