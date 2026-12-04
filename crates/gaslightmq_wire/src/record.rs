@@ -118,7 +118,26 @@ impl RecordBatch {
     /// An [`EncodeError`] when a record is too large for the format, or
     /// compressing the batch fails.
     pub fn encode(&self) -> Result<Bytes, EncodeError> {
-        self.encode_with(NO_PARTITION_LEADER_EPOCH, 0)
+        self.encode_with(NO_PARTITION_LEADER_EPOCH, NO_PRODUCER, 0)
+    }
+
+    /// Encode as one batch of the current format, version 2, as an idempotent producer sends it:
+    /// with its producer ID and epoch, the first record at the sequence `base_sequence`, and each next one at the
+    /// next sequence.
+    ///
+    /// Offsets and timestamps are as for [`encode`](Self::encode).
+    ///
+    /// # Errors
+    ///
+    /// An [`EncodeError`] when a record is too large for the format, or
+    /// compressing the batch fails.
+    pub fn encode_idempotent(
+        &self,
+        producer_id: i64,
+        producer_epoch: i16,
+        base_sequence: i32,
+    ) -> Result<Bytes, EncodeError> {
+        self.encode_with(NO_PARTITION_LEADER_EPOCH, (producer_id, producer_epoch), base_sequence)
     }
 
     /// Encode as one batch of the current format, version 2, as the leader of a partition keeps it in its log and
@@ -132,12 +151,12 @@ impl RecordBatch {
     /// An [`EncodeError`] when a record is too large for the format, or
     /// compressing the batch fails.
     pub fn encode_as_leader(&self, leader_epoch: i32) -> Result<Bytes, EncodeError> {
-        self.encode_with(leader_epoch, NO_SEQUENCE)
+        self.encode_with(leader_epoch, NO_PRODUCER, NO_SEQUENCE)
     }
 
-    /// Encode with that leader epoch, the first record at the sequence `base_sequence` and each next one at the
-    /// next sequence.
-    fn encode_with(&self, leader_epoch: i32, base_sequence: i32) -> Result<Bytes, EncodeError> {
+    /// Encode with that leader epoch, as that producer with its epoch, the first record at the sequence
+    /// `base_sequence` and each next one at the next sequence.
+    fn encode_with(&self, leader_epoch: i32, producer: (i64, i16), base_sequence: i32) -> Result<Bytes, EncodeError> {
         if self.records.is_empty() {
             return Ok(Bytes::new());
         }
@@ -151,6 +170,7 @@ impl RecordBatch {
                     record,
                     base + i64::from(index),
                     leader_epoch,
+                    producer,
                     base_sequence.wrapping_add(index),
                 )
             })
@@ -205,7 +225,10 @@ impl FromIterator<Record> for RecordBatch {
     }
 }
 
-fn to_kafka(record: &Record, next_offset: i64, leader_epoch: i32, sequence: i32) -> KafkaRecord {
+/// The producer ID and epoch of a batch that no idempotent producer wrote.
+const NO_PRODUCER: (i64, i16) = (NO_PRODUCER_ID, NO_PRODUCER_EPOCH);
+
+fn to_kafka(record: &Record, next_offset: i64, leader_epoch: i32, producer: (i64, i16), sequence: i32) -> KafkaRecord {
     let mut headers = IndexMap::new();
     for header in &record.headers {
         headers.insert(StrBytes::from_string(header.key.clone()), header.value.clone());
@@ -214,8 +237,8 @@ fn to_kafka(record: &Record, next_offset: i64, leader_epoch: i32, sequence: i32)
         transactional: false,
         control: false,
         partition_leader_epoch: leader_epoch,
-        producer_id: NO_PRODUCER_ID,
-        producer_epoch: NO_PRODUCER_EPOCH,
+        producer_id: producer.0,
+        producer_epoch: producer.1,
         timestamp_type: TimestampType::Creation,
         offset: record.offset.map_or(next_offset, i64::from),
         sequence,
@@ -466,6 +489,20 @@ mod tests {
         plain[12..16].copy_from_slice(&7_i32.to_be_bytes());
         assert_ne!(&bytes[..], &plain[..], "the base sequence differs, under the checksum");
         assert_eq!(bytes.len(), plain.len());
+    }
+
+    #[test]
+    fn an_idempotent_batch_carries_its_producer_and_its_first_sequence() {
+        let bytes = RecordBatch::new(orders()).encode_idempotent(4_000, 3, 41).unwrap();
+
+        // The producer ID at byte 43, its epoch at byte 51, and the base sequence at byte 53.
+        assert_eq!(i64::from_be_bytes(bytes[43..51].try_into().unwrap()), 4_000);
+        assert_eq!(i16::from_be_bytes(bytes[51..53].try_into().unwrap()), 3);
+        assert_eq!(leader_epoch_and_base_sequence(&bytes), (NO_PARTITION_LEADER_EPOCH, 41));
+        assert_eq!(
+            RecordBatch::decode_all(&bytes).unwrap()[0].records.len(),
+            orders().len()
+        );
     }
 
     #[test]
