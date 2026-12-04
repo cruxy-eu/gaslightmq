@@ -123,6 +123,9 @@ gaslightmq_workspace_fs = { path = "crates/gaslightmq_workspace_fs" }
 # Only tests and examples use it: they return `anyhow::Result<()>`. No crate names it in its API or outside them.
 anyhow = "1"
 arc-swap = "1"
+# Only `gaslightmq_schema` names it, behind its feature `avro`: it reads an Avro schema, and writes and reads a record
+# in Avro's binary encoding. No codec of the container file, because a record of Kafka is one value without one.
+apache-avro = { version = "0.23", default-features = false }
 # Only `gaslightmq_control_server` names it: the HTTP and WebSocket server of the control plane.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 bytes = "1"
@@ -151,6 +154,9 @@ kafka-protocol = "0.17"
 # Only `gaslightmq_recording_segments_fs` names it: a sealed segment is mapped into memory, and its bytes go to the
 # codec as ranges of the map.
 memmap2 = "0.9"
+# Only `gaslightmq_schema` names it, behind its feature `protobuf`: it reads the text of a `.proto` file at run time,
+# and through the `prost-reflect` that it re-exports decodes a message of it without generated code.
+protox = { version = "0.10", default-features = false }
 # Only the checks in `xtask/` parse Rust. Line numbers come from `span-locations`.
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 # Only tests name it: the codec of recordings checks that whatever it packs unpacks to the same bytes.

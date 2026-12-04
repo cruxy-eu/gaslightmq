@@ -312,6 +312,23 @@ impl Reader<'_> {
     }
 }
 
+/// The document with the keys of every object in the order of their bytes.
+#[cfg(any(feature = "json", feature = "avro"))]
+pub(crate) fn sorted(value: &Value) -> Value {
+    match value {
+        Value::List(items) => Value::List(items.iter().map(sorted).collect()),
+        Value::Object(fields) => {
+            let mut fields: Vec<(String, Value)> = fields
+                .iter()
+                .map(|(name, field)| (name.clone(), sorted(field)))
+                .collect();
+            fields.sort_by(|(left, _), (right, _)| left.cmp(right));
+            Value::Object(fields)
+        }
+        other => other.clone(),
+    }
+}
+
 pub(crate) fn write(value: &Value) -> String {
     let mut out = String::new();
     write_value(value, &mut out);

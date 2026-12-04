@@ -44,3 +44,30 @@ fn a_format_reads_from_its_word() {
     assert_eq!(Format::Json.to_string(), "json");
     assert_eq!("xml".parse::<Format>(), Err(FormatError { text: "xml".to_owned() }));
 }
+
+#[cfg(feature = "avro")]
+#[test]
+fn avro_reads_from_its_word() {
+    assert_eq!("avro".parse(), Ok(Format::Avro));
+    assert_eq!(Format::Avro.to_string(), "avro");
+}
+
+#[cfg(feature = "protobuf")]
+#[test]
+fn protobuf_reads_from_its_word_and_its_frame_holds_a_place() -> Result<(), FrameError> {
+    use gaslightmq_schema::MessagePlace;
+
+    assert_eq!("protobuf".parse(), Ok(Format::Protobuf));
+    assert_eq!(Format::Protobuf.to_string(), "protobuf");
+
+    let mut record = Vec::new();
+    Frame::of_message(SchemaId::from(3), MessagePlace::new(2, [0, 1])).write(&mut record);
+    record.push(0x08);
+    // Three indexes, 2, 0 and 1, each in zigzag form.
+    assert_eq!(record, [0, 0, 0, 0, 3, 6, 4, 0, 2, 0x08]);
+
+    let (frame, body) = Frame::read(Format::Protobuf, &record)?;
+    assert_eq!(frame.message().map(MessagePlace::indexes), Some(&[2, 0, 1][..]));
+    assert_eq!(body, [0x08]);
+    Ok(())
+}

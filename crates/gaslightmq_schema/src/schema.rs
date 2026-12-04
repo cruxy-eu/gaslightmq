@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::frame::{Format, Frame, SchemaId};
+use crate::frame::{Format, Frame, MessagePlace, SchemaId};
 use crate::made_up::Draws;
 use crate::value::{Value, ValuePath};
 
@@ -15,6 +15,7 @@ use crate::value::{Value, ValuePath};
 ///
 /// Two schemas are equal when their format reads them as the same schema:
 /// the spacing does not count, and neither does the order of the keys of a JSON document.
+/// Two schemas of one `.proto` file are equal when they name the same message.
 #[derive(Clone)]
 pub struct Schema {
     text: Arc<str>,
@@ -40,11 +41,16 @@ pub(crate) trait ReadSchema: Send + Sync {
 
     /// A value made up from the types of the schema.
     fn make_up(&self, draws: &dyn Draws) -> Result<Value, Misfit>;
+
+    /// The place of the message in its file, for a schema of Protobuf.
+    fn message(&self) -> Option<MessagePlace> {
+        None
+    }
 }
 
 impl Schema {
     #[cfg_attr(
-        not(feature = "json"),
+        not(any(feature = "json", feature = "avro", feature = "protobuf")),
         expect(dead_code, reason = "the formats of the features read schemas")
     )]
     pub(crate) fn new(text: &str, read: impl ReadSchema + 'static) -> Self {
@@ -65,8 +71,13 @@ impl Schema {
     }
 
     /// The frame in front of a record of this schema, when the schema has that ID.
+    ///
+    /// The frame of a Protobuf schema holds the place of its message in the file.
     pub fn frame(&self, id: SchemaId) -> Frame {
-        Frame::new(id)
+        match self.read.message() {
+            Some(message) => Frame::of_message(id, message),
+            None => Frame::new(id),
+        }
     }
 
     /// Checks that the value fits the schema.
