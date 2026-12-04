@@ -1,0 +1,89 @@
+//! Group coordination of a simulated cluster, against its [World](gaslightmq_world::World).
+//!
+//! A [`GroupCoordinator`] answers what a client asks about a consumer group, as the coordinators of a broker of
+//! Kafka do: where the group is coordinated, joining it and leaving it, the assignments of a generation, the
+//! heartbeats of its members, and the offsets that it commits.
+//! The members, the generations, the assignments and the committed offsets live in the World,
+//! and the coordinator keeps what only lasts while a broker runs: the calls that wait, and the deadlines.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`GroupCoordinator`] | The coordinators of every node of a simulated cluster. |
+//! | [`Arrived`] | Where and when a request arrived. |
+//! | [`Handled`], [`Reply`], [`Wait`], [`WaitsFor`] | What a request that can wait gets: an answer now, or what it waits for and until when. |
+//! | [`Settled`], [`Answer`], [`Left`] | What a step settled besides the request at hand: the answers to calls that waited. |
+//!
+//! The classic protocol is there: `JoinGroup`, `SyncGroup`, `Heartbeat` and `LeaveGroup`, with `OffsetCommit`,
+//! `OffsetFetch`, `DescribeGroups` and `ListGroups`. The consumer protocol comes later.
+//!
+//! # A call that waits
+//!
+//! A `JoinGroup` waits for the other members of its group, and a `SyncGroup` for the assignment of the leader.
+//! The coordinator keeps such a call under the key that the caller named it with,
+//! and answers it in a later step: when another request ends the wait,
+//! or when [`advance_to`](GroupCoordinator::advance_to) passes its deadline.
+//! [`waits_until`](GroupCoordinator::waits_until) says when the next deadline comes.
+//!
+//! ```
+//! use bytes::Bytes;
+//! use gaslightmq_clock::{Duration, Instant};
+//! use gaslightmq_kernel::prelude::*;
+//! use gaslightmq_sim_group::{Arrived, GroupCoordinator, Reply};
+//! use gaslightmq_wire::messages::join_group_request::JoinGroupRequestProtocol;
+//! use gaslightmq_wire::messages::{GroupId as WireGroupId, JoinGroupRequest};
+//! use gaslightmq_wire::protocol::StrBytes;
+//! use gaslightmq_world::World;
+//!
+//! let mut world = World::empty(ClusterId::from_bytes([7; 16]));
+//! let mut coordinator = GroupCoordinator::new();
+//! let join = JoinGroupRequest::default()
+//!     .with_group_id(WireGroupId(StrBytes::from_static_str("payments")))
+//!     .with_session_timeout_ms(10_000)
+//!     .with_rebalance_timeout_ms(30_000)
+//!     .with_protocol_type(StrBytes::from_static_str("consumer"))
+//!     .with_protocols(vec![
+//!         JoinGroupRequestProtocol::default()
+//!             .with_name(StrBytes::from_static_str("range"))
+//!             .with_metadata(Bytes::from_static(b"orders")),
+//!     ]);
+//! let arrived = Arrived { node: BrokerId::from(1), version: 9, client: None, at: Instant::ZERO };
+//!
+//! // From version 4, a member learns its member ID first.
+//! let handled = coordinator.join(&mut world, "call 1", &arrived, &join);
+//! let Reply::Now(response) = handled.reply else { panic!("a member ID is required") };
+//! assert_eq!(response.error_code, ErrorCode::MEMBER_ID_REQUIRED.value());
+//!
+//! // With it, the first member waits for others, for `group.initial.rebalance.delay.ms`.
+//! let join = join.with_member_id(response.member_id);
+//! let handled = coordinator.join(&mut world, "call 2", &arrived, &join);
+//! assert!(matches!(handled.reply, Reply::Waits(_)));
+//! assert_eq!(coordinator.waits_until(), Some(Instant::ZERO + Duration::from_secs(3)));
+//!
+//! // Then the wait ends, and call 2 gets its answer.
+//! let settled = coordinator.advance_to(&mut world, Instant::ZERO + Duration::from_secs(3));
+//! assert_eq!(settled.answers.len(), 1);
+//! assert_eq!(settled.answers[0].call(), &"call 2");
+//! ```
+//!
+//! # No IO
+//!
+//! The crate is sans-IO: no async code, no IO, no clock and no randomness.
+//! The member IDs that the coordinator makes up follow from the IDs it made up before,
+//! so the same requests at the same instants give the same answers.
+
+mod answer;
+mod arrived;
+mod coordination;
+mod coordinator;
+mod describe;
+mod heartbeat;
+mod join;
+mod leave;
+mod member_id;
+mod offsets;
+mod response;
+mod sync;
+
+pub use answer::{Answer, Handled, Left, Reply, Settled, Wait, WaitsFor};
+pub use arrived::Arrived;
+pub use coordinator::GroupCoordinator;

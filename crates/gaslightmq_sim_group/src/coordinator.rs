@@ -1,0 +1,176 @@
+//! The coordinators of the nodes of a simulated cluster.
+
+use std::collections::BTreeMap;
+
+use gaslightmq_clock::Instant;
+use gaslightmq_kernel::prelude::*;
+use gaslightmq_world::{ClassicGroupState, Node, World};
+
+use crate::answer::Settled;
+use crate::coordination::{Coordination, Slot, Step, Timeouts};
+use crate::member_id::MemberIds;
+use crate::response::join_error;
+use crate::response::sync_error;
+
+/// The group coordinators of every node of a simulated cluster.
+///
+/// The World says which node coordinates a group, and holds its members, its generation, its assignments and its
+/// committed offsets. The coordinator keeps the rest: the calls that wait, the sessions of the members and the
+/// deadlines of a rebalance. A node that does not coordinate a group answers `NOT_COORDINATOR`.
+///
+/// `C` is whatever the caller names its calls with: an answer that comes later carries it.
+///
+/// - **Time passes when the coordinator is told.**
+///   Every request carries the instant at which it arrived, and [`advance_to`](Self::advance_to) ends every wait
+///   and every session that is over by then, in the order of their instants.
+///   Whoever drives the coordinator advances it to an instant before it hands over a request of that instant.
+/// - **An incident changes the World behind the coordinator's back.**
+///   After every incident, [`incident_applied`](Self::incident_applied) reads what changed:
+///   a group whose coordinator moved answers its waiting calls with `NOT_COORDINATOR`,
+///   a group whose coordinator went down has no sessions until it is back,
+///   and a group that an incident rebalances waits for its members to join again.
+#[derive(Debug, Clone)]
+pub struct GroupCoordinator<C> {
+    pub(crate) groups: BTreeMap<GroupId, Coordination<C>>,
+    pub(crate) member_ids: MemberIds,
+}
+
+impl<C> Default for GroupCoordinator<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C> GroupCoordinator<C> {
+    /// Coordinators that hold no call and no deadline yet.
+    pub fn new() -> Self {
+        Self {
+            groups: BTreeMap::new(),
+            member_ids: MemberIds::default(),
+        }
+    }
+
+    /// The node that a `FindCoordinator` for `group` names, or `None` when the node that coordinates the group is down,
+    /// which a `FindCoordinator` answers with `COORDINATOR_NOT_AVAILABLE`.
+    ///
+    /// The first request that names a group gives it its coordinator, as [`World::group_or_insert`] says.
+    pub fn find_coordinator(&self, world: &mut World, group: &GroupId) -> Option<BrokerId> {
+        let coordinator = world.group_or_insert(group).coordinator();
+        world.node(coordinator).filter(|node| !node.is_down()).map(Node::id)
+    }
+
+    /// The next instant at which a wait or a session ends, or `None` when nothing waits.
+    pub fn waits_until(&self) -> Option<Instant> {
+        self.groups
+            .values()
+            .filter_map(Coordination::next_deadline)
+            .map(|(at, _)| at)
+            .min()
+    }
+
+    /// Move the coordinators to `now`: end every wait and every session that is over by then, in the order of their
+    /// instants, and answer the calls that waited for them.
+    pub fn advance_to(&mut self, world: &mut World, now: Instant) -> Settled<C> {
+        let mut settled = Settled::nothing();
+        let timeouts = Timeouts::of(world.configs());
+        loop {
+            let next = self
+                .groups
+                .iter()
+                .filter_map(|(id, run)| run.next_deadline().map(|(at, deadline)| (at, id.clone(), deadline)))
+                .filter(|(at, _, _)| *at <= now)
+                .min();
+            let Some((at, id, deadline)) = next else { break };
+            let Some(run) = self.groups.get_mut(&id) else { break };
+            let Some(group) = world.group_mut(&id).and_then(|group| group.classic_mut()) else {
+                self.groups.remove(&id);
+                continue;
+            };
+            Step::new(group, run, timeouts, at, &mut settled).expire(deadline);
+        }
+        settled
+    }
+
+    /// Read what an incident changed in the World at `now`, and answer the calls that it ended.
+    pub fn incident_applied(&mut self, world: &mut World, now: Instant) -> Settled<C> {
+        let mut settled = Settled::nothing();
+        let ids: Vec<GroupId> = world.groups().keys().cloned().collect();
+        for id in &ids {
+            self.reconcile(world, id, now, &mut settled);
+        }
+        self.groups.retain(|id, _| world.group(id).is_some());
+        settled
+    }
+
+    /// Forget the call `call`: nobody waits for its answer anymore.
+    /// The member that made it stays in its group, as in Kafka, until it leaves or its session ends.
+    pub fn forget(&mut self, call: &C)
+    where
+        C: PartialEq,
+    {
+        for run in self.groups.values_mut() {
+            run.forget_call(call);
+        }
+    }
+
+    /// Bring the coordination of `id` in line with the World:
+    /// a coordinator that moved, went down or came back, and a rebalance that an incident started.
+    pub(crate) fn reconcile(&mut self, world: &mut World, id: &GroupId, now: Instant, settled: &mut Settled<C>) {
+        let timeouts = Timeouts::of(world.configs());
+        let Some(coordinator) = world.group(id).map(gaslightmq_world::Group::coordinator) else {
+            return;
+        };
+        let host = world.node(coordinator).filter(|node| !node.is_down()).map(Node::id);
+        let Some(group) = world.group_mut(id).and_then(|group| group.classic_mut()) else {
+            return;
+        };
+        let run = self
+            .groups
+            .entry(id.clone())
+            .or_insert_with(|| Coordination::hosted_on(None));
+        if run.hosted_on != host {
+            let joins = std::mem::take(&mut run.join_calls);
+            let syncs = std::mem::take(&mut run.sync_calls);
+            if host.is_some() {
+                for waiting in joins {
+                    if let Slot::Later(call) = waiting.call {
+                        let response = join_error(waiting.version, ErrorCode::NOT_COORDINATOR, waiting.member.as_str());
+                        settled.answers.push(crate::Answer::Join { call, response });
+                    }
+                }
+                for waiting in syncs {
+                    if let Slot::Later(call) = waiting.call {
+                        let response = sync_error(ErrorCode::NOT_COORDINATOR);
+                        settled.answers.push(crate::Answer::Sync { call, response });
+                    }
+                }
+            }
+            *run = Coordination::hosted_on(host);
+            if host.is_some() {
+                Step::new(group, run, timeouts, now, settled).load();
+            }
+        } else if host.is_some() && group.state == ClassicGroupState::PreparingRebalance && run.join.is_none() {
+            Step::new(group, run, timeouts, now, settled).rebalance_started();
+        }
+    }
+}
+
+/// The group that a request names, when `node` coordinates it.
+///
+/// # Errors
+///
+/// `INVALID_GROUP_ID` for a group ID that Kafka does not take, and `NOT_COORDINATOR` on a node that does not
+/// coordinate the group.
+pub(crate) fn coordinated(world: &mut World, node: BrokerId, group: &str) -> Result<GroupId, ErrorCode> {
+    let id = GroupId::new(group).map_err(|_| ErrorCode::INVALID_GROUP_ID)?;
+    if world.group_or_insert(&id).coordinator() == node {
+        Ok(id)
+    } else {
+        Err(ErrorCode::NOT_COORDINATOR)
+    }
+}
+
+/// A timeout in milliseconds as the Kafka protocol writes it, or `None` for a negative one.
+pub(crate) fn millis(millis: i32) -> Option<gaslightmq_clock::Duration> {
+    u64::try_from(millis).ok().map(gaslightmq_clock::Duration::from_millis)
+}

@@ -41,6 +41,7 @@ members = [
     "crates/gaslightmq_selector",
     "crates/gaslightmq_selector/conformance",
     "crates/gaslightmq_session",
+    "crates/gaslightmq_sim_group",
     "crates/gaslightmq_surface",
     "crates/gaslightmq_surface/conformance",
     "crates/gaslightmq_test",
@@ -115,6 +116,7 @@ gaslightmq_schema = { path = "crates/gaslightmq_schema" }
 gaslightmq_selector = { path = "crates/gaslightmq_selector" }
 gaslightmq_selector_conformance = { path = "crates/gaslightmq_selector/conformance" }
 gaslightmq_session = { path = "crates/gaslightmq_session" }
+gaslightmq_sim_group = { path = "crates/gaslightmq_sim_group" }
 gaslightmq_surface = { path = "crates/gaslightmq_surface" }
 gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance" }
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }

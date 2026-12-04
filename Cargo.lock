@@ -2549,6 +2549,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_sim_group"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "gaslightmq_clock",
+ "gaslightmq_incident",
+ "gaslightmq_kernel",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+]
+
+[[package]]
 name = "gaslightmq_surface"
 version = "0.2.0"
 dependencies = [

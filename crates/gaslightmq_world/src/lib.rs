@@ -62,8 +62,8 @@ mod world;
 pub use cluster::{EndpointState, Node, NodeState};
 pub use config::{ClusterConfigs, TimestampType, TopicConfigs};
 pub use group::{
-    ClassicGroup, ClassicGroupState, ClassicMember, ConsumerGroup, ConsumerMember, Generation, Group, GroupEpoch,
-    GroupMembers, MemberEpoch,
+    ClassicGroup, ClassicGroupState, ClassicMember, ClassicProtocol, ConsumerGroup, ConsumerMember, Generation, Group,
+    GroupEpoch, GroupMembers, MemberEpoch,
 };
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};
