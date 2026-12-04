@@ -1,0 +1,31 @@
+[package]
+name = "gaslightmq_schema_registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.gaslightmq]
+sans_io_modules = ["answer", "configuration", "error", "registry"]
+
+[dependencies]
+# How long a stop waits for the requests that are being answered.
+gaslightmq_clock.workspace = true
+# The registry serves schemas of every format, so it reads a schema of every format that a request holds.
+gaslightmq_schema = { workspace = true, features = ["json", "avro", "protobuf"] }
+axum.workspace = true
+# The method of a request and the status of an answer: plain values, which the answers without IO name.
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+# The test over HTTP asks the registry as a client of a schema registry does.
+reqwest.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
