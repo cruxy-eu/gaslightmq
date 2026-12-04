@@ -190,9 +190,9 @@ fn a_topic_with_replicas_placed_by_hand_and_a_property_of_its_own() -> anyhow::R
                 .with_name(StrBytes::from_static_str("max.message.bytes"))
                 .with_value(Some(StrBytes::from_static_str("2048"))),
         ]);
-    let unknown_property = creatable("compacted", 1, 1).with_configs(vec![
+    let unknown_property = creatable("typo", 1, 1).with_configs(vec![
         CreatableTopicConfig::default()
-            .with_name(StrBytes::from_static_str("cleanup.policy"))
+            .with_name(StrBytes::from_static_str("cleanup.polcy"))
             .with_value(Some(StrBytes::from_static_str("compact"))),
     ]);
     let create = CreateTopicsRequest::default().with_topics(vec![placed, unknown_property]);
@@ -205,6 +205,10 @@ fn a_topic_with_replicas_placed_by_hand_and_a_property_of_its_own() -> anyhow::R
         (2, 2)
     );
     assert_eq!(created.topics[1].error_code, ResponseError::InvalidConfig.code());
+    assert_eq!(
+        created.topics[1].error_message.as_deref(),
+        Some("Unknown topic config name: cleanup.polcy")
+    );
     let audit = broker
         .world()
         .topic(&"audit".parse()?)
@@ -437,6 +441,56 @@ fn describe_topic_partitions_pages_with_a_cursor() -> anyhow::Result<()> {
     assert_eq!(
         unknown.topics[0].error_code,
         ResponseError::UnknownTopicOrPartition.code()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_property_that_the_broker_does_not_act_on_is_kept_and_shown() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let config = |name: &'static str, value: &'static str| {
+        CreatableTopicConfig::default()
+            .with_name(StrBytes::from_static_str(name))
+            .with_value(Some(StrBytes::from_static_str(value)))
+    };
+    let changelog = creatable("changelog", 1, 1)
+        .with_configs(vec![config("cleanup.policy", "compact"), config("retention.ms", "-1")]);
+    let bad_value = creatable("bad", 1, 1).with_configs(vec![config("cleanup.policy", "shred")]);
+    let create = CreateTopicsRequest::default().with_topics(vec![changelog, bad_value]);
+
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, 7, &create)?;
+
+    assert_eq!(created.topics[0].error_code, 0, "{:?}", created.topics[0].error_message);
+    assert_eq!(created.topics[1].error_code, ResponseError::InvalidConfig.code());
+    assert_eq!(
+        created.topics[1].error_message.as_deref(),
+        Some("Invalid value shred for configuration cleanup.policy: Valid values are: compact, delete")
+    );
+
+    let describe = DescribeConfigsRequest::default().with_resources(vec![
+        DescribeConfigsResource::default()
+            .with_resource_type(2)
+            .with_resource_name(StrBytes::from_static_str("changelog"))
+            .with_configuration_keys(None),
+    ]);
+    let (described, _): (DescribeConfigsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 4, &describe)?;
+    let entries: Vec<(String, String, i8, i8)> = described.results[0]
+        .configs
+        .iter()
+        .map(|config| {
+            let value = config.value.as_deref().unwrap_or_default().to_owned();
+            (config.name.to_string(), value, config.config_source, config.config_type)
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("cleanup.policy".to_owned(), "compact".to_owned(), 1, 7),
+            ("max.message.bytes".to_owned(), "1048588".to_owned(), 5, 3),
+            ("message.timestamp.type".to_owned(), "CreateTime".to_owned(), 5, 2),
+            ("min.insync.replicas".to_owned(), "1".to_owned(), 5, 3),
+            ("retention.ms".to_owned(), "-1".to_owned(), 1, 5),
+        ]
     );
     Ok(())
 }

@@ -1,5 +1,6 @@
 //! The properties of the cluster and of its topics, as `DescribeConfigs` and `CreateTopics` show them.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use gaslightmq_kernel::prelude::*;
@@ -28,6 +29,9 @@ const DEFAULT_CONFIG: i8 = 5;
 const BOOLEAN: i8 = 1;
 const STRING: i8 = 2;
 const INT: i8 = 3;
+const LONG: i8 = 5;
+const DOUBLE: i8 = 6;
+const LIST: i8 = 7;
 
 /// One property with its value, where the value comes from, and the values it would take from elsewhere.
 pub(crate) struct Entry {
@@ -35,7 +39,8 @@ pub(crate) struct Entry {
     pub(crate) value: String,
     pub(crate) source: i8,
     config_type: i8,
-    documentation: &'static str,
+    /// What the property means, for the properties that the broker acts on.
+    documentation: Option<&'static str>,
     /// The property itself and the properties it falls back to, each with its value and its source, the one that
     /// counts first.
     synonyms: Vec<(&'static str, String, i8)>,
@@ -60,7 +65,7 @@ fn of_cluster<T: PartialEq + ToString>(
         value: value.to_string(),
         source,
         config_type,
-        documentation,
+        documentation: Some(documentation),
         synonyms: vec![(name, value.to_string(), source)],
     }
 }
@@ -160,7 +165,8 @@ fn timestamp_type(timestamp: TimestampType) -> &'static str {
     }
 }
 
-/// The properties of a topic, in the order of their names: its own, or those of the cluster.
+/// The properties of a topic, in the order of their names: those that the broker acts on, from the topic or from
+/// the cluster, and the others that the topic sets.
 pub(crate) fn topic_entries(topic: &TopicConfigs, cluster: &ClusterConfigs) -> Vec<Entry> {
     let default = ClusterConfigs::default();
     let inherited = |topic_name: &'static str,
@@ -188,7 +194,7 @@ pub(crate) fn topic_entries(topic: &TopicConfigs, cluster: &ClusterConfigs) -> V
             value,
             source,
             config_type: INT,
-            documentation,
+            documentation: Some(documentation),
             synonyms,
         }
     };
@@ -198,7 +204,7 @@ pub(crate) fn topic_entries(topic: &TopicConfigs, cluster: &ClusterConfigs) -> V
     } else {
         DYNAMIC_TOPIC_CONFIG
     };
-    vec![
+    let mut entries = vec![
         inherited(
             "max.message.bytes",
             "message.max.bytes",
@@ -212,7 +218,9 @@ pub(crate) fn topic_entries(topic: &TopicConfigs, cluster: &ClusterConfigs) -> V
             value: timestamp.to_owned(),
             source: timestamp_source,
             config_type: STRING,
-            documentation: "Define whether the timestamp in the message is message create time or log append time.",
+            documentation: Some(
+                "Define whether the timestamp in the message is message create time or log append time.",
+            ),
             synonyms: vec![("message.timestamp.type", timestamp.to_owned(), timestamp_source)],
         },
         inherited(
@@ -224,13 +232,171 @@ pub(crate) fn topic_entries(topic: &TopicConfigs, cluster: &ClusterConfigs) -> V
             cluster.min_insync_replicas.to_string(),
             default.min_insync_replicas.to_string(),
         ),
-    ]
+    ];
+    for (name, value) in &topic.others {
+        if let Some((name, kind)) = KEPT.iter().find(|(kept, _)| kept == name) {
+            entries.push(Entry {
+                name,
+                value: value.clone(),
+                source: DYNAMIC_TOPIC_CONFIG,
+                config_type: kind.config_type(),
+                documentation: None,
+                synonyms: vec![(name, value.clone(), DYNAMIC_TOPIC_CONFIG)],
+            });
+        }
+    }
+    entries.sort_by_key(|entry| entry.name);
+    entries
+}
+
+/// What a value of a property of a topic of Kafka is, and the values that Kafka takes for it.
+#[derive(Clone, Copy)]
+enum Kind {
+    Boolean,
+    /// A whole number of 32 bits, at least `min`, at most `max`.
+    Int {
+        min: i64,
+        max: i64,
+    },
+    /// A whole number of 64 bits, at least `min`.
+    Long {
+        min: i64,
+    },
+    /// A number with a fraction, from `min` to `max`.
+    Double {
+        min: f64,
+        max: f64,
+    },
+    /// One of these words.
+    OneOf(&'static [&'static str]),
+    /// A list of these words, separated by commas.
+    ListOf(&'static [&'static str]),
+    /// The replicas that Kafka throttles: `*`, or `partition:broker` pairs separated by commas.
+    Throttled,
+}
+
+impl Kind {
+    /// The type that `DescribeConfigs` names.
+    fn config_type(self) -> i8 {
+        match self {
+            Kind::Boolean => BOOLEAN,
+            Kind::Int { .. } => INT,
+            Kind::Long { .. } => LONG,
+            Kind::Double { .. } => DOUBLE,
+            Kind::OneOf(_) => STRING,
+            Kind::ListOf(_) | Kind::Throttled => LIST,
+        }
+    }
+
+    /// Why Kafka does not take `value`, or `None` when it does.
+    fn refuses(self, value: &str) -> Option<String> {
+        match self {
+            Kind::Boolean => (!value.eq_ignore_ascii_case("true") && !value.eq_ignore_ascii_case("false"))
+                .then(|| "Expected value to be either true or false".to_owned()),
+            Kind::Int { min, max } => match value.parse::<i32>() {
+                Err(_) => Some("Not a number of type INT".to_owned()),
+                Ok(number) if i64::from(number) < min => Some(format!("Value must be at least {min}")),
+                Ok(number) if i64::from(number) > max => Some(format!("Value must be no more than {max}")),
+                Ok(_) => None,
+            },
+            Kind::Long { min } => match value.parse::<i64>() {
+                Err(_) => Some("Not a number of type LONG".to_owned()),
+                Ok(number) if number < min => Some(format!("Value must be at least {min}")),
+                Ok(_) => None,
+            },
+            Kind::Double { min, max } => match value.parse::<f64>() {
+                Ok(number) if (min..=max).contains(&number) => None,
+                Ok(_) => Some(format!("Value must be between {min} and {max}")),
+                Err(_) => Some("Not a number of type DOUBLE".to_owned()),
+            },
+            Kind::OneOf(words) => {
+                (!words.contains(&value)).then(|| format!("String must be one of: {}", words.join(", ")))
+            }
+            Kind::ListOf(words) => value
+                .split(',')
+                .map(str::trim)
+                .find(|word| !words.contains(word))
+                .map(|_| format!("Valid values are: {}", words.join(", "))),
+            Kind::Throttled => {
+                let pair = |pair: &str| {
+                    pair.split_once(':').is_some_and(|(partition, broker)| {
+                        partition.trim().parse::<u32>().is_ok() && broker.trim().parse::<u32>().is_ok()
+                    })
+                };
+                let valid = value.trim() == "*" || value.trim().is_empty() || value.split(',').all(pair);
+                (!valid).then(|| {
+                    "Must be the wildcard (*) or a list of replicas in the form [PartitionId]:[BrokerId]".to_owned()
+                })
+            }
+        }
+    }
+}
+
+/// The properties of a topic of Kafka 4.4 that the broker keeps and does not act on, with the values that Kafka takes.
+const KEPT: [(&str, Kind); 29] = [
+    ("cleanup.policy", Kind::ListOf(&["compact", "delete"])),
+    ("compression.gzip.level", Kind::Int { min: -1, max: 9 }),
+    ("compression.lz4.level", Kind::Int { min: 1, max: 17 }),
+    (
+        "compression.type",
+        Kind::OneOf(&["uncompressed", "zstd", "lz4", "snappy", "gzip", "producer"]),
+    ),
+    ("compression.zstd.level", Kind::Int { min: -131_072, max: 22 }),
+    ("delete.retention.ms", Kind::Long { min: 0 }),
+    ("file.delete.delay.ms", Kind::Long { min: 0 }),
+    ("flush.messages", Kind::Long { min: 1 }),
+    ("flush.ms", Kind::Long { min: 0 }),
+    ("follower.replication.throttled.replicas", Kind::Throttled),
+    (
+        "index.interval.bytes",
+        Kind::Int {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+    ),
+    ("leader.replication.throttled.replicas", Kind::Throttled),
+    ("local.retention.bytes", Kind::Long { min: -2 }),
+    ("local.retention.ms", Kind::Long { min: -2 }),
+    ("max.compaction.lag.ms", Kind::Long { min: 1 }),
+    ("message.timestamp.after.max.ms", Kind::Long { min: 0 }),
+    ("message.timestamp.before.max.ms", Kind::Long { min: 0 }),
+    ("min.cleanable.dirty.ratio", Kind::Double { min: 0.0, max: 1.0 }),
+    ("min.compaction.lag.ms", Kind::Long { min: 0 }),
+    ("preallocate", Kind::Boolean),
+    ("remote.log.copy.disable", Kind::Boolean),
+    ("remote.log.delete.on.disable", Kind::Boolean),
+    ("remote.storage.enable", Kind::Boolean),
+    ("retention.bytes", Kind::Long { min: i64::MIN }),
+    ("retention.ms", Kind::Long { min: -1 }),
+    (
+        "segment.bytes",
+        Kind::Int {
+            min: 1_048_576,
+            max: i32::MAX as i64,
+        },
+    ),
+    (
+        "segment.index.bytes",
+        Kind::Int {
+            min: 4,
+            max: i32::MAX as i64,
+        },
+    ),
+    ("segment.jitter.ms", Kind::Long { min: 0 }),
+    ("segment.ms", Kind::Long { min: 1 }),
+];
+
+/// The kind of a property that the broker keeps, by its name.
+fn kept(name: &str) -> Option<Kind> {
+    KEPT.iter().find(|(kept, _)| *kept == name).map(|(_, kind)| *kind)
 }
 
 /// The properties of a topic that a client sets when it creates the topic.
 ///
-/// A property that the broker does not act on is refused with `INVALID_CONFIG`, as a broker of Kafka refuses a
-/// property that it does not know, so `DescribeConfigs` never shows a property that changed nothing.
+/// The broker takes every property of a topic of Kafka 4.4, with the values that Kafka takes for it, so a client
+/// cannot tell it from a real cluster. It acts on `max.message.bytes`, `min.insync.replicas` and
+/// `message.timestamp.type`, and keeps the rest to show them. It refuses what Kafka refuses: a name that Kafka does
+/// not know, or a value that Kafka does not take, with `INVALID_CONFIG`.
 pub(crate) fn topic_configs<'a>(
     configs: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
 ) -> Result<TopicConfigs, Refusal> {
@@ -239,30 +405,48 @@ pub(crate) fn topic_configs<'a>(
         let Some(value) = value else {
             return Err(Refusal::new(
                 ResponseError::InvalidRequest,
-                format!("property {name} has no value"),
+                format!("Null value not supported for topic configs: {name}"),
             ));
         };
-        let invalid = || {
+        let value = value.trim();
+        let invalid = |why: &str| {
             Refusal::new(
                 ResponseError::InvalidConfig,
-                format!("{value:?} is no value of property {name}"),
+                format!("Invalid value {value} for configuration {name}: {why}"),
             )
         };
         match name {
-            "max.message.bytes" => topic.max_message_bytes = Some(value.parse().map_err(|_| invalid())?),
-            "min.insync.replicas" => topic.min_insync_replicas = Some(value.parse().map_err(|_| invalid())?),
+            "max.message.bytes" => {
+                let bytes: i32 = value.parse().map_err(|_| invalid("Not a number of type INT"))?;
+                let bytes = u32::try_from(bytes).map_err(|_| invalid("Value must be at least 0"))?;
+                topic.max_message_bytes = Some(bytes);
+            }
+            "min.insync.replicas" => {
+                let replicas: i32 = value.parse().map_err(|_| invalid("Not a number of type INT"))?;
+                let replicas = u32::try_from(replicas)
+                    .ok()
+                    .and_then(NonZeroU32::new)
+                    .ok_or_else(|| invalid("Value must be at least 1"))?;
+                topic.min_insync_replicas = Some(replicas);
+            }
             "message.timestamp.type" => {
                 topic.message_timestamp_type = match value {
                     "CreateTime" => TimestampType::CreateTime,
                     "LogAppendTime" => TimestampType::LogAppendTime,
-                    _ => return Err(invalid()),
+                    _ => return Err(invalid("String must be one of: CreateTime, LogAppendTime")),
                 };
             }
             _ => {
-                return Err(Refusal::new(
-                    ResponseError::InvalidConfig,
-                    format!("the simulated cluster has no topic property {name}"),
-                ));
+                let kind = kept(name).ok_or_else(|| {
+                    Refusal::new(
+                        ResponseError::InvalidConfig,
+                        format!("Unknown topic config name: {name}"),
+                    )
+                })?;
+                if let Some(why) = kind.refuses(value) {
+                    return Err(invalid(&why));
+                }
+                topic.others.insert(name.to_owned(), value.to_owned());
             }
         }
     }
@@ -356,5 +540,5 @@ fn described(entry: Entry, synonyms: bool, documentation: bool) -> DescribeConfi
         .with_config_source(entry.source)
         .with_synonyms(synonyms)
         .with_config_type(entry.config_type)
-        .with_documentation(documentation.then(|| text(entry.documentation)))
+        .with_documentation(entry.documentation.filter(|_| documentation).map(text))
 }
