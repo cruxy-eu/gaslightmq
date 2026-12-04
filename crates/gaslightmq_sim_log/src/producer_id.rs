@@ -7,8 +7,11 @@ use gaslightmq_world::World;
 use crate::partition::code;
 
 pub(crate) fn init_producer_id(world: &mut World, request: &InitProducerIdRequest) -> InitProducerIdResponse {
-    if request.transactional_id.is_some() {
-        return refused(ErrorCode::UNSUPPORTED_VERSION);
+    match request.transactional_id.as_deref() {
+        None => {}
+        // Kafka's coordinator of transactions refuses an empty transactional ID before it looks for its transaction.
+        Some(id) if id.is_empty() => return refused(ErrorCode::INVALID_REQUEST),
+        Some(_) => return refused(ErrorCode::UNSUPPORTED_VERSION),
     }
     // A producer that has an ID names it with its epoch, and one without names neither.
     if (request.producer_id.0 == -1) != (request.producer_epoch == -1) {

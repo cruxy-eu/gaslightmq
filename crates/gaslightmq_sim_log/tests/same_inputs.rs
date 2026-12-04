@@ -47,7 +47,10 @@ fn the_same_calls_at_the_same_instants_give_the_same_bytes() -> anyhow::Result<(
         )?;
         let mut responses = Vec::new();
 
-        let initialised = log.init_producer_id(&mut world, &InitProducerIdRequest::default());
+        let initialised = log.init_producer_id(
+            &mut world,
+            &InitProducerIdRequest::default().with_transactional_id(None),
+        );
         responses.push(
             Response::new(
                 Api::of::<InitProducerIdRequest>(INIT_PRODUCER_ID_V5),
