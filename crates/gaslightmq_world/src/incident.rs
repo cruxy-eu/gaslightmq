@@ -22,9 +22,9 @@ use crate::world::World;
 /// use gaslightmq_clock::Instant;
 /// use gaslightmq_incident::prelude::*;
 /// use gaslightmq_kernel::prelude::*;
-/// use gaslightmq_world::{ClusterId, ImpossibleIncident, World};
+/// use gaslightmq_world::{ImpossibleIncident, World};
 ///
-/// let mut world = World::empty(ClusterId::new([0; 16]));
+/// let mut world = World::empty(ClusterId::from_bytes([0; 16]));
 /// let down = Incident::BrokerGoesDown { broker: BrokerId::from(9), failover: false };
 /// let error = world.apply(down, Instant::ZERO).unwrap_err();
 /// assert_eq!(error.to_string(), "broker-goes-down cannot happen: the cluster has no broker 9");

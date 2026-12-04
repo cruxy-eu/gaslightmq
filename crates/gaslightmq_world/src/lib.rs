@@ -4,7 +4,6 @@
 //! |---|---|
 //! | [`World`] | The state of a simulated cluster: nodes, topics, partitions, logs, groups and producers. |
 //! | [`WorldStart`], [`TopicStart`], [`TopicRecords`], [`StoredLog`] | The start of a World, as its definition gives it. |
-//! | [`ClusterId`] | The ID of the cluster. |
 //! | [`Node`], [`NodeState`], [`EndpointState`] | A broker node, whether it is live, unresponsive or down, and whether its endpoint is open. |
 //! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`] | The properties of the cluster and of a topic, as Kafka names them. |
 //! | [`Topic`], [`RecordSource`] | A topic, and where its records come from. |
@@ -26,10 +25,10 @@
 //! use gaslightmq_clock::Instant;
 //! use gaslightmq_incident::prelude::*;
 //! use gaslightmq_kernel::prelude::*;
-//! use gaslightmq_world::{ClusterId, NodeState, TopicStart, World, WorldStart};
+//! use gaslightmq_world::{NodeState, TopicStart, World, WorldStart};
 //!
 //! let orders = TopicName::new("orders").expect("a topic name");
-//! let start = WorldStart::new(ClusterId::new([7; 16]))
+//! let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
 //!     .with_nodes([BrokerId::from(1), BrokerId::from(2)])
 //!     .with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16]).expect("a topic ID")));
 //! let mut world = World::new(start).expect("a World");
@@ -58,7 +57,7 @@ mod start;
 mod topic;
 mod world;
 
-pub use cluster::{ClusterId, EndpointState, Node, NodeState};
+pub use cluster::{EndpointState, Node, NodeState};
 pub use config::{ClusterConfigs, TimestampType, TopicConfigs};
 pub use group::{
     ClassicGroup, ClassicGroupState, ClassicMember, ConsumerGroup, ConsumerMember, Generation, Group, GroupEpoch,

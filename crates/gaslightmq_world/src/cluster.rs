@@ -1,62 +1,6 @@
 //! The cluster as a whole: its ID and its broker nodes.
 
-use std::fmt::{self, Write as _};
-
 use gaslightmq_kernel::prelude::*;
-
-/// The ID of a cluster, as `DescribeCluster` and Metadata answer it.
-///
-/// It is sixteen bytes, as a UUID, and Kafka writes it as URL-safe base64 without padding.
-/// The World of a definition derives it from the seed and the name of the world.
-///
-/// ```
-/// use gaslightmq_world::ClusterId;
-///
-/// let id = ClusterId::new([
-///     0xbd, 0x74, 0x06, 0xca, 0xa1, 0x29, 0x47, 0x47, 0x8c, 0x5a, 0xe7, 0x5d, 0xb4, 0xf6, 0x20, 0x23,
-/// ]);
-/// assert_eq!(id.to_string(), "vXQGyqEpR0eMWuddtPYgIw");
-/// ```
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ClusterId([u8; 16]);
-
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-impl ClusterId {
-    /// The cluster ID of these sixteen bytes.
-    pub const fn new(bytes: [u8; 16]) -> Self {
-        Self(bytes)
-    }
-
-    /// The sixteen bytes of the ID.
-    pub const fn as_bytes(&self) -> &[u8; 16] {
-        &self.0
-    }
-}
-
-/// Writes the ID as Kafka does: 22 characters of URL-safe base64.
-impl fmt::Display for ClusterId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for chunk in self.0.chunks(3) {
-            let mut bits = 0u32;
-            for index in 0..3 {
-                bits = bits << 8 | u32::from(chunk.get(index).copied().unwrap_or(0));
-            }
-            // Three bytes give four characters, and the last byte gives two.
-            for index in 0..=chunk.len() {
-                let sextet = (bits >> (18 - 6 * index)) & 0b11_1111;
-                f.write_char(char::from(ALPHABET[sextet as usize]))?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for ClusterId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ClusterId({self})")
-    }
-}
 
 /// The state of a broker node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -8,12 +8,12 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClusterConfigs, ClusterId, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch,
-    TopicRecords, TopicStart, World, WorldStart, WorldStartError,
+    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicRecords,
+    TopicStart, World, WorldStart, WorldStartError,
 };
 
 /// The ID of the cluster of the empty World, which follows from the seed 0 and the empty name.
-const EMPTY_WORLD: ClusterId = ClusterId::new([
+const EMPTY_WORLD: ClusterId = ClusterId::from_bytes([
     0xbd, 0x74, 0x06, 0xca, 0xa1, 0x29, 0x47, 0x47, 0x8c, 0x5a, 0xe7, 0x5d, 0xb4, 0xf6, 0x20, 0x23,
 ]);
 
@@ -47,7 +47,7 @@ fn replicas_go_round_the_nodes_in_the_order_of_their_ids() -> anyhow::Result<()>
     let [b1, b2, b3] = [1, 2, 3].map(BrokerId::from);
     let orders: TopicName = "orders".parse()?;
     let two = NonZeroU32::new(2).ok_or_else(|| anyhow::anyhow!("two replicas"))?;
-    let start = WorldStart::new(ClusterId::new([7; 16]))
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
         .with_nodes([b3, b1, b2])
         .with_topic(
             TopicStart::new(orders.clone(), TopicId::new([1; 16])?)
@@ -82,7 +82,7 @@ fn a_topic_without_partitions_or_replication_takes_those_of_the_cluster() -> any
         default_replication_factor: NonZeroU32::new(2).ok_or_else(|| anyhow::anyhow!("two replicas"))?,
         ..ClusterConfigs::default()
     };
-    let start = WorldStart::new(ClusterId::new([7; 16]))
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
         .with_nodes([1, 2].map(BrokerId::from))
         .with_configs(configs)
         .with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?));
@@ -115,7 +115,7 @@ fn existing_virtual_records_fill_the_partitions_in_turn() -> anyhow::Result<()> 
 
     for (case, partitions, existing, ends) in cases {
         let topic: TopicName = "orders.eu".parse()?;
-        let start = WorldStart::new(ClusterId::new([7; 16])).with_topic(
+        let start = WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(
             TopicStart::new(topic.clone(), TopicId::new([1; 16])?)
                 .with_partitions(PartitionCount::new(partitions)?)
                 .with_records(TopicRecords::Virtual { existing }),
@@ -167,7 +167,7 @@ fn a_stored_log_starts_and_ends_where_its_records_say() -> anyhow::Result<()> {
         high_watermark: Offset::from(130),
         batches: vec![batch(100, 10)?, batch(120, 5)?],
     };
-    let start = WorldStart::new(ClusterId::new([7; 16])).with_topic(
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(
         TopicStart::new(payments.clone(), TopicId::new([1; 16])?)
             .with_partitions(PartitionCount::new(2)?)
             .with_records(TopicRecords::Stored([(PartitionNumber::from(1), recorded)].into())),
@@ -202,7 +202,7 @@ fn a_stored_log_starts_and_ends_where_its_records_say() -> anyhow::Result<()> {
 fn a_group_of_the_definition_is_empty_with_the_coordinator_of_its_hash() -> anyhow::Result<()> {
     let payments: GroupId = "payments".parse()?;
     let analytics: GroupId = "analytics-etl".parse()?;
-    let start = WorldStart::new(ClusterId::new([7; 16]))
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
         .with_nodes([1, 2, 3].map(BrokerId::from))
         .with_group(payments.clone())
         .with_group(analytics.clone());
@@ -257,7 +257,7 @@ fn a_start_that_does_not_fit_starts_no_world() -> anyhow::Result<()> {
     let three = NonZeroU32::new(3).ok_or_else(|| anyhow::anyhow!("three replicas"))?;
     let stored = |log: StoredLog| TopicRecords::Stored(BTreeMap::from([(PartitionNumber::from(0), log)]));
     let batch = StoredBatch::new(Offset::from(5), NonZeroU32::MIN, Bytes::from_static(b"batch"));
-    let empty = WorldStart::new(ClusterId::new([7; 16]));
+    let empty = WorldStart::new(ClusterId::from_bytes([7; 16]));
 
     let cases = [
         (
@@ -345,7 +345,7 @@ fn a_start_that_does_not_fit_starts_no_world() -> anyhow::Result<()> {
         );
     }
     assert!(matches!(
-        World::new(WorldStart::new(ClusterId::new([7; 16])).with_topic(orders_topic()?).with_topic(orders_topic()?)),
+        World::new(WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(orders_topic()?).with_topic(orders_topic()?)),
         Err(WorldStartError::DuplicateTopic { topic }) if topic == orders
     ));
     Ok(())

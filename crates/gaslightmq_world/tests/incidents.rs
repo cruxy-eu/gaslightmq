@@ -10,11 +10,11 @@ use gaslightmq_clock::{Instant, UtcInstant};
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClassicGroup, ClassicGroupState, ClassicMember, ClusterId, ConsumerGroup, ConsumerMember, EpochStart, GroupEpoch,
+    ClassicGroup, ClassicGroupState, ClassicMember, ConsumerGroup, ConsumerMember, EpochStart, GroupEpoch,
     GroupMembers, ImpossibleIncident, NodeState, Stretch, TopicRecords, TopicStart, World, WorldStart,
 };
 
-const CLUSTER: ClusterId = ClusterId::new([7; 16]);
+const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 
 /// Three nodes; `orders` with three partitions of three replicas, where broker 1 leads `orders/0`, 2 leads `orders/1`
 /// and 3 leads `orders/2`; `clicks` with two partitions of one replica and ten existing virtual records, five in each;

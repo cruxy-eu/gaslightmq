@@ -7,7 +7,7 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::{Coordinator, Topology};
 use gaslightmq_kernel::prelude::*;
 
-use crate::cluster::{ClusterId, EndpointState, Node};
+use crate::cluster::{EndpointState, Node};
 use crate::config::ClusterConfigs;
 use crate::group::{Group, coordinator_by_hash};
 use crate::log::Log;

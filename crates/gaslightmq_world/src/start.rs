@@ -7,7 +7,6 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 
-use crate::cluster::ClusterId;
 use crate::config::{ClusterConfigs, TopicConfigs};
 use crate::log::StoredBatch;
 
@@ -22,12 +21,12 @@ const DEFAULT_START_MILLIS: u64 = 1_767_225_600_000;
 /// ```
 /// use gaslightmq_incident::PartitionCount;
 /// use gaslightmq_kernel::prelude::*;
-/// use gaslightmq_world::{ClusterId, TopicStart, World, WorldStart, WorldStartError};
+/// use gaslightmq_world::{TopicStart, World, WorldStart, WorldStartError};
 ///
 /// let orders = TopicName::new("orders.eu").expect("a topic name");
 /// let orders_id = TopicId::new([1; 16]).expect("a topic ID");
 /// let six = PartitionCount::new(6).expect("a partition count");
-/// let start = WorldStart::new(ClusterId::new([7; 16]))
+/// let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
 ///     .with_nodes([BrokerId::from(1), BrokerId::from(2), BrokerId::from(3)])
 ///     .with_topic(TopicStart::new(orders.clone(), orders_id).with_partitions(six));
 /// let world = World::new(start)?;
