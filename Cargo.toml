@@ -43,6 +43,7 @@ members = [
     "crates/gaslightmq_selector/conformance",
     "crates/gaslightmq_session",
     "crates/gaslightmq_sim_group",
+    "crates/gaslightmq_sim_log",
     "crates/gaslightmq_surface",
     "crates/gaslightmq_surface/conformance",
     "crates/gaslightmq_test",
@@ -119,6 +120,7 @@ gaslightmq_selector = { path = "crates/gaslightmq_selector" }
 gaslightmq_selector_conformance = { path = "crates/gaslightmq_selector/conformance" }
 gaslightmq_session = { path = "crates/gaslightmq_session" }
 gaslightmq_sim_group = { path = "crates/gaslightmq_sim_group" }
+gaslightmq_sim_log = { path = "crates/gaslightmq_sim_log" }
 gaslightmq_surface = { path = "crates/gaslightmq_surface" }
 gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance" }
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }
@@ -142,9 +144,11 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 bytes = "1"
 # Only `gmq` names it: the flags and the environment variables of the binary.
 clap = { version = "4", default-features = false, features = ["std", "derive", "env", "help", "usage", "error-context", "suggestions"] }
-# Only `gaslightmq_wire` and `gaslightmq_recording_segments` name it. `wire`: the checksum of a record batch whose
-# attributes it wrote again. It is the checksum that Kafka gives its record batches, and `kafka-protocol` builds with
-# the same crate. `recording_segments`: the checksum of every header, record and chunk of a recording, as stored.
+# Only `gaslightmq_wire`, `gaslightmq_sim_log` and `gaslightmq_recording_segments` name it. `wire`: the checksum of a
+# record batch whose attributes it wrote again. It is the checksum that Kafka gives its record batches, and
+# `kafka-protocol` builds with the same crate. `sim_log`: the checksum of a produced batch, which a broker checks before
+# it appends, and writes again for a topic that keeps the time of the append. `recording_segments`: the checksum of
+# every header, record and chunk of a recording, as stored.
 crc32c = "0.6"
 # Only `gaslightmq_ui` names it: the web UI, a Dioxus application. The renderer of the browser comes on wasm32 alone.
 dioxus = { version = "0.7", default-features = false, features = ["lib", "launch", "router"] }

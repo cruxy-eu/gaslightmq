@@ -8,6 +8,7 @@
 //! | [`Response`] | A frame with its response header decoded. The body decodes on demand. |
 //! | [`Api`] | An API key with a version, which decides how headers and bodies encode. |
 //! | [`RecordBatch`] | Records as they travel inside Produce and Fetch. |
+//! | [`ProducerSequence`] | Where a batch lies in the sequence of an idempotent producer. |
 //! | [`RecordBatches`] | The batches of a `records` field with everything they hold, for a rewrite that keeps the rest as it was. |
 //!
 //! The crate is sans-IO.
@@ -68,7 +69,7 @@ pub use api::Api;
 pub use batches::RecordBatches;
 pub use error::{DecodeError, EncodeError, FrameError};
 pub use frame::{Frame, FrameDecoder};
-pub use record::{Offset, Partition, Record, RecordBatch, RecordHeader};
+pub use record::{Offset, Partition, ProducerSequence, Record, RecordBatch, RecordHeader};
 pub use request::Request;
 pub use response::Response;
 
