@@ -36,6 +36,9 @@ pub struct ClusterConfigs {
     /// `group.consumer.assignors`: the assignors that a member of the consumer protocol may ask for.
     /// The first one assigns the partitions of a group whose members ask for none.
     pub group_consumer_assignors: Vec<ConsumerAssignor>,
+    /// `group.consumer.migration.policy`: whether a group with members of one protocol takes a member of the other
+    /// and migrates. A group without members takes a member of either protocol, whatever the policy.
+    pub group_consumer_migration_policy: MigrationPolicy,
 }
 
 impl Default for ClusterConfigs {
@@ -52,6 +55,7 @@ impl Default for ClusterConfigs {
             group_consumer_session_timeout: Duration::from_secs(45),
             group_consumer_heartbeat_interval: Duration::from_secs(5),
             group_consumer_assignors: vec![ConsumerAssignor::Uniform, ConsumerAssignor::Range],
+            group_consumer_migration_policy: MigrationPolicy::Bidirectional,
         }
     }
 }
@@ -82,6 +86,59 @@ impl ConsumerAssignor {
     /// The assignor that Kafka has built in under `name`, if there is one.
     pub fn named(name: &str) -> Option<ConsumerAssignor> {
         Self::ALL.into_iter().find(|assignor| assignor.name() == name)
+    }
+}
+
+/// `group.consumer.migration.policy`: which way a group with members migrates between the protocols, as Kafka names
+/// the values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MigrationPolicy {
+    /// `disabled`: a group with members refuses a member of the other protocol, and never migrates.
+    Disabled,
+    /// `upgrade`: a group of the classic protocol becomes a group of the consumer protocol when a member of the
+    /// consumer protocol joins it.
+    Upgrade,
+    /// `downgrade`: a group of the consumer protocol becomes a group of the classic protocol when its last member of
+    /// the consumer protocol leaves.
+    Downgrade,
+    /// `bidirectional`: both.
+    Bidirectional,
+}
+
+impl MigrationPolicy {
+    /// Every value of the property.
+    pub const ALL: [MigrationPolicy; 4] = [
+        MigrationPolicy::Disabled,
+        MigrationPolicy::Upgrade,
+        MigrationPolicy::Downgrade,
+        MigrationPolicy::Bidirectional,
+    ];
+
+    /// The value as Kafka writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Upgrade => "upgrade",
+            Self::Downgrade => "downgrade",
+            Self::Bidirectional => "bidirectional",
+        }
+    }
+
+    /// The value that Kafka writes as `name`, in any case, if there is one.
+    pub fn named(name: &str) -> Option<MigrationPolicy> {
+        Self::ALL
+            .into_iter()
+            .find(|policy| policy.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Whether a group of the classic protocol with members becomes a group of the consumer protocol.
+    pub fn upgrades(self) -> bool {
+        matches!(self, Self::Upgrade | Self::Bidirectional)
+    }
+
+    /// Whether a group of the consumer protocol whose last member of that protocol leaves becomes classic.
+    pub fn downgrades(self) -> bool {
+        matches!(self, Self::Downgrade | Self::Bidirectional)
     }
 }
 

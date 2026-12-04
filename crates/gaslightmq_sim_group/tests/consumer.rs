@@ -14,7 +14,10 @@ use gaslightmq_wire::messages::{
     offset_commit_request::{OffsetCommitRequestPartition, OffsetCommitRequestTopic},
 };
 use gaslightmq_wire::protocol::StrBytes;
-use gaslightmq_world::{ConsumerGroup, ConsumerGroupState, GroupEpoch, MemberEpoch, TopicStart, World, WorldStart};
+use gaslightmq_world::{
+    ClusterConfigs, ConsumerGroup, ConsumerGroupState, GroupEpoch, MemberEpoch, MigrationPolicy, TopicStart, World,
+    WorldStart,
+};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const HEARTBEAT_VERSION: i16 = 1;
@@ -498,8 +501,14 @@ fn delete_groups_deletes_a_group_without_members() -> anyhow::Result<()> {
 }
 
 #[test]
-fn a_group_of_the_classic_protocol_takes_a_consumer_member_only_while_it_is_empty() -> anyhow::Result<()> {
-    let mut world = orders_world()?;
+fn without_migration_a_group_takes_a_member_of_the_other_protocol_only_while_it_is_empty() -> anyhow::Result<()> {
+    let orders = TopicStart::new(TopicName::new("orders")?, TopicId::new(ORDERS_ID)?)
+        .with_partitions(PartitionCount::new(ORDERS_PARTITIONS)?);
+    let no_migration = ClusterConfigs {
+        group_consumer_migration_policy: MigrationPolicy::Disabled,
+        ..ClusterConfigs::default()
+    };
+    let mut world = World::new(WorldStart::new(CLUSTER).with_configs(no_migration).with_topic(orders))?;
     let mut coordinator = GroupCoordinator::new();
     let start = arrived_at(Instant::ZERO)?;
     let classic_join = JoinGroupRequest::default()

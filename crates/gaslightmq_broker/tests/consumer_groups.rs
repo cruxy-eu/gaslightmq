@@ -4,6 +4,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use bytes::BytesMut;
 use gaslightmq_backend::prelude::*;
 use gaslightmq_broker::prelude::*;
 use gaslightmq_call::CallId;
@@ -11,14 +12,17 @@ use gaslightmq_field::prelude::*;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions;
+use gaslightmq_wire::messages::describe_configs_request::DescribeConfigsResource;
 use gaslightmq_wire::messages::find_coordinator_request::FindCoordinatorRequest;
+use gaslightmq_wire::messages::join_group_request::JoinGroupRequestProtocol;
 use gaslightmq_wire::messages::{
     self, ConsumerGroupDescribeRequest, ConsumerGroupDescribeResponse, ConsumerGroupHeartbeatRequest,
-    ConsumerGroupHeartbeatResponse, DeleteGroupsRequest, DeleteGroupsResponse, FindCoordinatorResponse,
+    ConsumerGroupHeartbeatResponse, ConsumerProtocolSubscription, DeleteGroupsRequest, DeleteGroupsResponse,
+    DescribeConfigsRequest, DescribeConfigsResponse, FindCoordinatorResponse, JoinGroupRequest, JoinGroupResponse,
 };
-use gaslightmq_wire::protocol::StrBytes;
+use gaslightmq_wire::protocol::{Encodable, StrBytes};
 use gaslightmq_wire::{Request, Response};
-use gaslightmq_world::{TopicStart, World, WorldStart};
+use gaslightmq_world::{ClusterConfigs, MigrationPolicy, TopicStart, World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const FIRST_CONSUMER: ConnectionNumber = ConnectionNumber::new(1);
@@ -37,6 +41,10 @@ const FIND_COORDINATOR_V6: i16 = 6;
 const HEARTBEAT_V1: i16 = 1;
 const DESCRIBE_V1: i16 = 1;
 const DELETE_V2: i16 = 2;
+const JOIN_V9: i16 = 9;
+const DESCRIBE_CONFIGS_V4: i16 = 4;
+/// The version of the consumer protocol that a classic consumer embeds in its `JoinGroup`.
+const EMBEDDED_V1: i16 = 1;
 
 /// The response that `call` got in `outputs`.
 fn response_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
@@ -356,5 +364,90 @@ fn the_same_heartbeats_give_the_same_bytes() -> anyhow::Result<()> {
 
     assert!(first.len() > 6, "{first:#?}");
     assert_eq!(first, second);
+    Ok(())
+}
+
+#[test]
+fn a_classic_member_joins_a_consumer_group_and_is_answered_at_once() -> anyhow::Result<()> {
+    let (mut broker, coordinator) = three_nodes_and_the_coordinator()?;
+    let join_call = CallId::new(10)?;
+    broker.handle(Input::Request(BackendRequest::new(
+        join_call,
+        FIRST_CONSUMER,
+        coordinator,
+        Request::new(HEARTBEAT_V1, 2, Some("consumer-1"), &join(FIRST_MEMBER))?,
+    )));
+
+    // A classic consumer subscribes to orders, in the consumer protocol that it embeds.
+    let mut subscription = BytesMut::from(&EMBEDDED_V1.to_be_bytes()[..]);
+    ConsumerProtocolSubscription::default()
+        .with_topics(vec![StrBytes::from_static_str("orders")])
+        .encode(&mut subscription, EMBEDDED_V1)?;
+    let classic_join = |member: &str| {
+        JoinGroupRequest::default()
+            .with_group_id(group_id())
+            .with_session_timeout_ms(10_000)
+            .with_rebalance_timeout_ms(30_000)
+            .with_member_id(StrBytes::from_string(member.to_owned()))
+            .with_protocol_type(StrBytes::from_static_str("consumer"))
+            .with_protocols(vec![
+                JoinGroupRequestProtocol::default()
+                    .with_name(StrBytes::from_static_str("range"))
+                    .with_metadata(subscription.clone().freeze()),
+            ])
+    };
+    let required_call = join_call.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        required_call,
+        SECOND_CONSUMER,
+        coordinator,
+        Request::new(JOIN_V9, 2, Some("consumer-2"), &classic_join(""))?,
+    )));
+    let required: JoinGroupResponse = response_of(&outputs, required_call)?.body()?;
+    assert_eq!(required.error_code, ErrorCode::MEMBER_ID_REQUIRED.value());
+
+    let joined_call = required_call.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        joined_call,
+        SECOND_CONSUMER,
+        coordinator,
+        Request::new(JOIN_V9, 3, Some("consumer-2"), &classic_join(&required.member_id))?,
+    )));
+    let joined: JoinGroupResponse = response_of(&outputs, joined_call)?.body()?;
+    assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
+    assert_eq!(
+        joined.generation_id, 2,
+        "the epoch that the group took for the classic member"
+    );
+    assert!(changed(&outputs));
+    Ok(())
+}
+
+#[test]
+fn describe_configs_shows_the_migration_policy_of_the_cluster() -> anyhow::Result<()> {
+    let configs = ClusterConfigs {
+        group_consumer_migration_policy: MigrationPolicy::Downgrade,
+        ..ClusterConfigs::default()
+    };
+    let start = WorldStart::new(CLUSTER).with_configs(configs);
+    let mut broker = Broker::start(World::new(start)?, BrokerConfiguration::default());
+    let policy = StrBytes::from_static_str("group.consumer.migration.policy");
+    let describe = DescribeConfigsRequest::default().with_resources(vec![
+        DescribeConfigsResource::default()
+            .with_resource_type(4)
+            .with_resource_name(StrBytes::from_static_str("1"))
+            .with_configuration_keys(Some(vec![policy])),
+    ]);
+    let call = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        call,
+        FIRST_CONSUMER,
+        Endpoint::Broker(BrokerId::from(1)),
+        Request::new(DESCRIBE_CONFIGS_V4, 1, Some("admin"), &describe)?,
+    )));
+    let described: DescribeConfigsResponse = response_of(&outputs, call)?.body()?;
+    let config = &described.results[0].configs[0];
+    assert_eq!(config.name.as_str(), "group.consumer.migration.policy");
+    assert_eq!(config.value.as_deref(), Some("downgrade"));
     Ok(())
 }

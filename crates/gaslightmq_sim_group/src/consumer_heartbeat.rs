@@ -12,8 +12,8 @@ use gaslightmq_world::{
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
-use crate::assignor::assign;
-use crate::consumer::{ConsumerCoordination, fence, subscribed_of, subscription_regex, topics_of};
+use crate::classic_members::retarget;
+use crate::consumer::{ConsumerCoordination, subscribed_of, subscription_regex, topics_of};
 use crate::coordinator::{GroupCoordinator, coordinated, millis};
 use crate::reconcile::reconcile;
 use crate::response::{code, text};
@@ -99,7 +99,7 @@ impl GroupCoordinator {
             .transpose()
             .map_err(|error| Refusal::with(ErrorCode::INVALID_REQUEST, error.to_string()))?;
         if matches!(request.member_epoch, LEAVE_EPOCH | LEAVE_STATIC_EPOCH) {
-            self.consumer_leave(world, &id, request, instance, settled)?;
+            self.consumer_leave(world, &id, arrived, request, instance, settled)?;
             return Ok(ConsumerGroupHeartbeatResponse::default()
                 .with_member_id(Some(request.member_id.clone()))
                 .with_member_epoch(request.member_epoch));
@@ -130,6 +130,9 @@ impl GroupCoordinator {
         let joining = request.member_epoch == 0;
         let topics = topics_of(world);
         let owned = request.topic_partitions.as_deref().map(owned_assignment);
+        if joining {
+            self.upgrade(world, id, arrived.node, arrived.at, settled)?;
+        }
         let missing = not_found(world, id);
         let found = world.group_mut(id).and_then(|group| {
             if joining {
@@ -210,12 +213,7 @@ impl GroupCoordinator {
 
         // 3. The target assignment of the epoch.
         if group.epoch > group.assignment_epoch {
-            let assignor = preferred_assignor(group, &configs.group_consumer_assignors);
-            let mut targets = assign(assignor, &group.members, &group.subscribed);
-            for (member, known) in &mut group.members {
-                known.target = targets.remove(member).unwrap_or_default();
-            }
-            group.assignment_epoch = group.epoch;
+            retarget(group, &configs.group_consumer_assignors);
         }
 
         // 4. The member moves toward its target.
@@ -257,11 +255,11 @@ impl GroupCoordinator {
         &mut self,
         world: &mut World,
         id: &GroupId,
+        arrived: &Arrived,
         request: &ConsumerGroupHeartbeatRequest,
         instance: Option<GroupInstanceId>,
         settled: &mut Settled,
     ) -> Result<(), Refusal> {
-        let topics = topics_of(world);
         let missing = not_found(world, id);
         let Some(group) = world.group_mut(id).and_then(Group::consumer_mut) else {
             return Err(missing);
@@ -295,8 +293,7 @@ impl GroupCoordinator {
                 known
             }
         };
-        fence(group, run, &leaving, &topics);
-        settled.groups_changed = true;
+        self.fence_member(world, id, &leaving, arrived.at, settled);
         Ok(())
     }
 }

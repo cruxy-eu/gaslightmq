@@ -19,6 +19,8 @@ use crate::response::{code, text};
 
 /// What a member of the consumer protocol is, as `ConsumerGroupDescribe` writes it from version 1.
 const CONSUMER_MEMBER: i8 = 1;
+/// What a member of the classic protocol is, as `ConsumerGroupDescribe` writes it from version 1.
+const CLASSIC_MEMBER: i8 = 0;
 /// What version 0 writes in its place: nothing, which the codec keeps as the default `-1`.
 const UNKNOWN_MEMBER: i8 = -1;
 
@@ -102,7 +104,11 @@ fn describe(
                 .with_subscribed_topic_regex(member.subscribed_regex.as_deref().map(text))
                 .with_assignment(wire_assignment(&member.assigned, names))
                 .with_target_assignment(wire_assignment(&member.target, names))
-                .with_member_type(if version >= 1 { CONSUMER_MEMBER } else { UNKNOWN_MEMBER })
+                .with_member_type(match (version >= 1, member.uses_classic_protocol()) {
+                    (false, _) => UNKNOWN_MEMBER,
+                    (true, true) => CLASSIC_MEMBER,
+                    (true, false) => CONSUMER_MEMBER,
+                })
         })
         .collect();
     described

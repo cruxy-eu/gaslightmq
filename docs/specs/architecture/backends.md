@@ -425,6 +425,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
 | `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |
 | `group.consumer.heartbeat.interval.ms` | `5000` | Tells a member of the consumer protocol to send a heartbeat that often. |
+| `group.consumer.migration.policy` | `bidirectional` | Lets a group with members of one protocol take a member of the other: `upgrade` turns a classic group into a consumer group when a member of the consumer protocol joins, `downgrade` turns it back when its last member of the consumer protocol leaves, `bidirectional` does both and `disabled` neither. |
 | `group.consumer.assignors` | `uniform,range` | Lets a member of the consumer protocol ask for these assignors, and assigns the partitions of a group whose members ask for none with the first. |
 
 | Property of a topic | Default | The broker |

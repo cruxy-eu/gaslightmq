@@ -7,7 +7,7 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{ClassicGroupState, Group, MemberState, Node, World};
 
 use crate::answer::Settled;
-use crate::consumer::{ConsumerCoordination, ConsumerDeadline, fence, topics_of};
+use crate::consumer::{ConsumerCoordination, ConsumerDeadline};
 use crate::coordination::{Coordination, Deadline, Step, Timeouts};
 use crate::member_id::MemberIds;
 use crate::response::join_error;
@@ -106,24 +106,38 @@ impl GroupCoordinator {
                     };
                     Step::new(&id, group, run, timeouts, at, &mut settled).expire(deadline);
                 }
-                Due::Consumer(deadline) => self.expire_consumer(world, &id, deadline, &mut settled),
+                Due::Consumer(deadline) => self.expire_consumer(world, &id, at, deadline, &mut settled),
             }
         }
         settled
     }
 
     /// What happens when a deadline of a group of the consumer protocol comes: the member is fenced.
-    fn expire_consumer(&mut self, world: &mut World, id: &GroupId, deadline: ConsumerDeadline, settled: &mut Settled) {
-        let topics = topics_of(world);
+    fn expire_consumer(
+        &mut self,
+        world: &mut World,
+        id: &GroupId,
+        at: Instant,
+        deadline: ConsumerDeadline,
+        settled: &mut Settled,
+    ) {
         let Some(run) = self.consumers.get_mut(id) else { return };
-        let Some(group) = world.group_mut(id).and_then(Group::consumer_mut) else {
+        let Some(group) = world.group(id).and_then(Group::consumer) else {
             self.consumers.remove(id);
             return;
         };
         let member = match deadline {
             ConsumerDeadline::Session(member) => {
                 run.sessions.remove(&member);
-                Some(member).filter(|member| group.members.contains_key(member))
+                member
+            }
+            ConsumerDeadline::Sync(member) => {
+                run.syncs.remove(&member);
+                member
+            }
+            ConsumerDeadline::Join(member) => {
+                run.joins.remove(&member);
+                member
             }
             ConsumerDeadline::Revocation(member) => {
                 let revocation = run.revocations.remove(&member);
@@ -131,13 +145,13 @@ impl GroupCoordinator {
                     known.state == MemberState::UnrevokedPartitions
                         && revocation.is_some_and(|revocation| revocation.epoch == known.epoch)
                 });
-                late.then_some(member)
+                if !late {
+                    return;
+                }
+                member
             }
         };
-        if let Some(member) = member {
-            fence(group, run, &member, &topics);
-            settled.groups_changed = true;
-        }
+        self.fence_member(world, id, &member, at, settled);
     }
 
     /// Read what an incident changed in the World at `now`, and answer the calls that it ended.

@@ -2,7 +2,7 @@
 
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{HeartbeatRequest, HeartbeatResponse};
-use gaslightmq_world::{ClassicGroup, ClassicGroupState, World};
+use gaslightmq_world::{ClassicGroup, ClassicGroupState, Group, World};
 
 use crate::arrived::Arrived;
 use crate::coordinator::{GroupCoordinator, coordinated};
@@ -21,6 +21,9 @@ impl GroupCoordinator {
 
     fn beat(&mut self, world: &mut World, arrived: &Arrived, request: &HeartbeatRequest) -> Result<(), ErrorCode> {
         let id = coordinated(world, arrived.node, &request.group_id)?;
+        if world.group(&id).and_then(Group::consumer).is_some() {
+            return self.beat_in_consumer_group(world, &id, arrived.at, request);
+        }
         let member = MemberId::from_wire(&request.member_id)
             .ok()
             .flatten()
