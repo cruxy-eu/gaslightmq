@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_backend"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_call",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_backend_upstream"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_call"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_combine",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_checks"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "serde",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_clock"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_clock_waitable"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_clock",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_combine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_field",
@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_control_api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_call",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_control_client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_control_server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_definition_api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "thiserror 2.0.21",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_definition_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_api",
@@ -1932,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_definition_memory"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_api",
@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_definition_text"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde-saphyr",
@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_environment"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_call",
  "gaslightmq_clock",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_environment_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_conformance",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_field"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_kernel",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_incident"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_kernel",
  "serde",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_index"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_call",
  "gaslightmq_clock",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_journal"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_incident",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_kafka_client_api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_kafka_client_native"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2143,7 +2143,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_kernel"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2153,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_lie"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_field",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_lie_api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_combine",
@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_lie_refusal"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_call",
  "gaslightmq_field",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_listener"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_field",
@@ -2206,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_overlay"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "gaslightmq_backend",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_pipeline"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2244,7 +2244,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_quick_inject"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_field",
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording_compression"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_recording",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "futures",
@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording_segments"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording_segments_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "futures",
@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_recording_segments_fs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_resource"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_rule"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_definition_api",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_rule_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_conformance",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_scenario"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_call",
  "gaslightmq_clock",
@@ -2414,7 +2414,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_scenario_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_conformance",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jsonschema",
  "serde_json",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_selector"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_definition_api",
  "gaslightmq_definition_memory",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_selector_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_conformance",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_session"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arc-swap",
  "gaslightmq_call",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_surface"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_definition_api",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_surface_conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "gaslightmq_definition_conformance",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_test"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_control_api",
@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_test_kafka"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_testcontainers"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_control_api",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_traffic"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_call",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_trigger"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gaslightmq_clock",
  "gaslightmq_kernel",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dioxus",
  "futures",
@@ -2604,7 +2604,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_wire"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "crc32c",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_wire_edit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "gaslightmq_field",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_workspace"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_workspace_fs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gaslightmq_clock",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "gmq"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
