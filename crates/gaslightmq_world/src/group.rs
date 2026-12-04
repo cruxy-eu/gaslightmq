@@ -182,7 +182,7 @@ impl ClassicGroup {
             self.state = ClassicGroupState::Stable;
             return;
         }
-        self.protocol = self.choose_protocol();
+        self.protocol = self.chosen_protocol();
         if !self
             .leader
             .as_ref()
@@ -193,9 +193,10 @@ impl ClassicGroup {
         self.state = ClassicGroupState::CompletingRebalance;
     }
 
-    /// Each member votes for the first protocol that it prefers among those that every member speaks.
-    /// The protocol with the most votes wins, and of two with as many, the one that comes first in a vote.
-    fn choose_protocol(&self) -> Option<String> {
+    /// The protocol that the members choose: each member votes for the first protocol that it prefers among those
+    /// that every member speaks. The protocol with the most votes wins, and of two with as many, the one that comes
+    /// first in a vote.
+    pub fn chosen_protocol(&self) -> Option<String> {
         let mut votes: Vec<(&str, usize)> = Vec::new();
         for member in self.members.values() {
             let choice = member.protocols.iter().find(|protocol| {
@@ -341,9 +342,25 @@ pub struct ConsumerMember {
     pub pending_revocation: Assignment,
     /// The partitions that the target assignment of the group gives the member.
     pub target: Assignment,
+    /// What a member of the classic protocol joined with, or `None` for a member of the consumer protocol.
+    pub classic: Option<ClassicJoin>,
+}
+
+/// What a member of the classic protocol in a group of the consumer protocol joined with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClassicJoin {
+    /// How long the member stays after its last heartbeat.
+    pub session_timeout: Duration,
+    /// The protocols that the member speaks, in the order that it prefers them.
+    pub protocols: Vec<ClassicProtocol>,
 }
 
 impl ConsumerMember {
+    /// Whether the member speaks the classic protocol: `JoinGroup`, `SyncGroup` and `Heartbeat`.
+    pub fn uses_classic_protocol(&self) -> bool {
+        self.classic.is_some()
+    }
+
     /// Whether the member has every partition of the target assignment of `epoch`, in that epoch.
     pub fn reconciled_to(&self, epoch: GroupEpoch) -> bool {
         self.state == MemberState::Stable && !self.left_temporarily && self.epoch == MemberEpoch(epoch.0)
@@ -426,6 +443,27 @@ impl ConsumerGroup {
         self.members.values().any(|member| {
             member.assigned.contains(topic, partition) || member.pending_revocation.contains(topic, partition)
         })
+    }
+
+    /// Whether a member of the classic protocol of `protocol_type` that speaks `protocols` may join the group, as
+    /// Kafka's `supportsClassicProtocols` says: a group without members takes any protocol type with a protocol,
+    /// and a group with members a member of the type `consumer` that speaks a protocol that every member of the
+    /// classic protocol speaks.
+    pub fn supports_classic_protocols<'a>(
+        &self,
+        protocol_type: &str,
+        mut protocols: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        if self.members.is_empty() {
+            return !protocol_type.is_empty() && protocols.next().is_some();
+        }
+        protocol_type == "consumer"
+            && protocols.any(|name| {
+                self.members
+                    .values()
+                    .filter_map(|member| member.classic.as_ref())
+                    .all(|classic| classic.protocols.iter().any(|protocol| protocol.name == name))
+            })
     }
 
     /// The epoch after the current one.

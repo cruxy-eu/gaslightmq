@@ -27,10 +27,26 @@
 //! A member whose session ends, or that does not give up its partitions within its rebalance timeout, is fenced
 //! when [`advance_to`](GroupCoordinator::advance_to) passes that instant.
 //!
-//! A group speaks one protocol. A group without members takes a member of either, and a group with members refuses
-//! one of the other protocol, as Kafka does when `group.consumer.migration.policy` allows no migration.
-//! That is not Kafka's default yet: Kafka's default, `bidirectional`, takes a member of the other protocol into a
-//! group with members and migrates the group online. It comes with the second part of this work.
+//! # Migration between the protocols
+//!
+//! A group without members takes a member of either protocol, and becomes a group of that protocol.
+//! A group with members migrates as `group.consumer.migration.policy` allows, Kafka's default `bidirectional` both
+//! ways:
+//!
+//! - **Upgrade.** A member of the consumer protocol that joins a classic group of consumers makes it a group of the
+//!   consumer protocol. Each classic member keeps its generation as its epoch, and the partitions that the consumer
+//!   protocol embedded in its last assignment. The calls that wait for the classic rebalance hear
+//!   `REBALANCE_IN_PROGRESS`.
+//! - **Classic members in a group of the consumer protocol.** Their `JoinGroup`, `SyncGroup`, `Heartbeat` and
+//!   `LeaveGroup` are translated, as Kafka translates them: a join is answered at once with the member's epoch as
+//!   the generation, a sync with its partitions in the consumer protocol, and a heartbeat tells it to join again when
+//!   it has partitions to give up or to take.
+//! - **Downgrade.** When the last member of the consumer protocol leaves, and only classic members stay, the group
+//!   becomes classic again, in the generation of its epoch, and rebalances.
+//!
+//! Where the policy allows no upgrade, a classic group with members refuses a member of the consumer protocol,
+//! whose `ConsumerGroupHeartbeat` hears `GROUP_ID_NOT_FOUND`. A classic member joins a group of the consumer
+//! protocol with members whatever the policy, as in Kafka.
 //!
 //! A member that subscribes with a regular expression subscribes to every topic whose whole name it matches, as
 //! Kafka matches with RE2/J. This crate matches with the same syntax of RE2, with one difference that the coordinator
@@ -117,6 +133,7 @@
 mod answer;
 mod arrived;
 mod assignor;
+mod classic_members;
 mod consumer;
 mod consumer_describe;
 mod consumer_heartbeat;
@@ -124,10 +141,12 @@ mod coordination;
 mod coordinator;
 mod delete;
 mod describe;
+mod embedded;
 mod heartbeat;
 mod join;
 mod leave;
 mod member_id;
+mod migration;
 mod offsets;
 mod reconcile;
 mod response;

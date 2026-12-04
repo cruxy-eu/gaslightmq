@@ -60,11 +60,11 @@ mod topic;
 mod world;
 
 pub use cluster::{EndpointState, Node, NodeState};
-pub use config::{ClusterConfigs, ConsumerAssignor, TimestampType, TopicConfigs};
+pub use config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
 pub use group::{
-    Assignment, ClassicGroup, ClassicGroupState, ClassicMember, ClassicProtocol, CommittedOffset, ConsumerGroup,
-    ConsumerGroupState, ConsumerMember, Generation, Group, GroupEpoch, GroupMembers, MemberEpoch, MemberState,
-    SubscribedTopic,
+    Assignment, ClassicGroup, ClassicGroupState, ClassicJoin, ClassicMember, ClassicProtocol, CommittedOffset,
+    ConsumerGroup, ConsumerGroupState, ConsumerMember, Generation, Group, GroupEpoch, GroupMembers, MemberEpoch,
+    MemberState, SubscribedTopic,
 };
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};

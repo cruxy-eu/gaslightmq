@@ -17,6 +17,10 @@ pub(crate) struct ConsumerCoordination {
     pub sessions: BTreeMap<MemberId, Instant>,
     /// When a member that has partitions to give up is fenced, unless it gave them up by then.
     pub revocations: BTreeMap<MemberId, Revocation>,
+    /// When a member of the classic protocol that joined is fenced, unless it asked for its assignment by then.
+    pub syncs: BTreeMap<MemberId, Instant>,
+    /// When a member of the classic protocol that was told to join again is fenced, unless it joined by then.
+    pub joins: BTreeMap<MemberId, Instant>,
 }
 
 /// A member has to give up partitions in its epoch, until an instant.
@@ -33,6 +37,10 @@ pub(crate) enum ConsumerDeadline {
     Session(MemberId),
     /// A member that did not give up its partitions within its rebalance timeout is fenced.
     Revocation(MemberId),
+    /// A member of the classic protocol that did not ask for its assignment within its rebalance timeout is fenced.
+    Sync(MemberId),
+    /// A member of the classic protocol that did not join again within its rebalance timeout is fenced.
+    Join(MemberId),
 }
 
 impl ConsumerCoordination {
@@ -41,6 +49,8 @@ impl ConsumerCoordination {
             hosted_on: host,
             sessions: BTreeMap::new(),
             revocations: BTreeMap::new(),
+            syncs: BTreeMap::new(),
+            joins: BTreeMap::new(),
         }
     }
 
@@ -55,20 +65,35 @@ impl ConsumerCoordination {
             .revocations
             .iter()
             .map(|(member, revocation)| (revocation.until, ConsumerDeadline::Revocation(member.clone())));
-        sessions.chain(revocations).min()
+        let syncs = self
+            .syncs
+            .iter()
+            .map(|(member, at)| (*at, ConsumerDeadline::Sync(member.clone())));
+        let joins = self
+            .joins
+            .iter()
+            .map(|(member, at)| (*at, ConsumerDeadline::Join(member.clone())));
+        sessions.chain(revocations).chain(syncs).chain(joins).min()
     }
 
     /// Forget the deadlines of a member.
     pub(crate) fn forget_member(&mut self, member: &MemberId) {
         self.sessions.remove(member);
         self.revocations.remove(member);
+        self.syncs.remove(member);
+        self.joins.remove(member);
     }
 
     /// A coordinator takes the group over, as Kafka loads a group: every session starts now, and every member that
     /// has partitions to give up has its rebalance timeout from now.
+    /// A member of the classic protocol has the session timeout that it joined with, and the others `session_timeout`.
     pub(crate) fn load(&mut self, group: &ConsumerGroup, session_timeout: Duration, now: Instant) {
         for (id, member) in &group.members {
-            self.sessions.insert(id.clone(), now + session_timeout);
+            let timeout = member
+                .classic
+                .as_ref()
+                .map_or(session_timeout, |classic| classic.session_timeout);
+            self.sessions.insert(id.clone(), now + timeout);
             if member.state == MemberState::UnrevokedPartitions {
                 self.revocations.insert(
                     id.clone(),
@@ -170,9 +195,8 @@ pub(crate) fn subscribed_of(
     subscribed
 }
 
-/// Kafka's `consumerGroupFenceMember`: the member leaves the group, which takes its next epoch with the topics that
-/// the members that stay subscribe to.
-pub(crate) fn fence(
+/// The member leaves the group, which takes its next epoch with the topics that the members that stay subscribe to.
+pub(crate) fn remove_member(
     group: &mut ConsumerGroup,
     run: &mut ConsumerCoordination,
     member: &MemberId,

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{SyncGroupRequest, SyncGroupResponse};
-use gaslightmq_world::{ClassicGroup, ClassicGroupState, World};
+use gaslightmq_world::{ClassicGroup, ClassicGroupState, Group, World};
 
 use crate::answer::{Handled, Reply, Settled, Wait, WaitsFor};
 use crate::arrived::Arrived;
@@ -40,6 +40,12 @@ impl GroupCoordinator {
         };
         let mut settled = Settled::nothing();
         self.reconcile(world, &id, at, &mut settled);
+        if world.group(&id).and_then(Group::consumer).is_some() {
+            return Handled {
+                reply: Reply::Now(self.sync_consumer_group(world, &id, arrived, request)),
+                settled,
+            };
+        }
         let timeouts = Timeouts::of(world.configs());
         let refuse = |error, settled| Handled {
             reply: Reply::Now(sync_error(error)),

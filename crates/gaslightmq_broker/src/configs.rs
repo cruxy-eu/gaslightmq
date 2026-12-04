@@ -171,6 +171,18 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             &assignors(&configs.group_consumer_assignors),
             &assignors(&default.group_consumer_assignors),
         ),
+        of_cluster(
+            "group.consumer.migration.policy",
+            STRING,
+            "The config that enables converting the non-empty classic group using the consumer embedded protocol to \
+             the non-empty consumer group using the consumer group protocol and vice versa; conversions of empty \
+             groups in both directions are always enabled regardless of this policy. bidirectional: both upgrade from \
+             classic group to consumer group and downgrade from consumer group to classic group are enabled, \
+             upgrade: only upgrade from classic group to consumer group is enabled, downgrade: only downgrade from \
+             consumer group to classic group is enabled, disabled: neither upgrade nor downgrade is enabled.",
+            &configs.group_consumer_migration_policy.name(),
+            &default.group_consumer_migration_policy.name(),
+        ),
     ];
     entries.sort_by_key(|entry| entry.name);
     entries

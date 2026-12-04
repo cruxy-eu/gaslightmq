@@ -2,7 +2,7 @@
 
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{LeaveGroupRequest, LeaveGroupResponse, leave_group_response::MemberResponse};
-use gaslightmq_world::World;
+use gaslightmq_world::{Group, World};
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
@@ -82,6 +82,13 @@ impl GroupCoordinator {
         settled: &mut Settled,
     ) -> Vec<Option<ErrorCode>> {
         self.reconcile(world, id, arrived.at, settled);
+        if world.group(id).and_then(Group::consumer).is_some() {
+            let leaving: Vec<(String, Option<String>)> = leaving
+                .iter()
+                .map(|leaving| (leaving.member.clone(), leaving.instance.clone()))
+                .collect();
+            return self.leave_consumer_group(world, id, &leaving, settled);
+        }
         let timeouts = Timeouts::of(world.configs());
         let Some(group) = world.group_mut(id).and_then(|group| group.classic_mut()) else {
             return leaving.iter().map(|_| Some(ErrorCode::UNKNOWN_MEMBER_ID)).collect();

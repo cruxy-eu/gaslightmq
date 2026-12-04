@@ -266,8 +266,9 @@ fn fetched_fields(version: i16, committed: Option<CommittedOffset>) -> (i64, i32
 ///
 /// # Errors
 ///
-/// `UNKNOWN_MEMBER_ID` for a member that the group does not have, `UNSUPPORTED_VERSION` for a member that commits
-/// with a version before 9, and `STALE_MEMBER_EPOCH` for a member that commits in another epoch.
+/// `UNKNOWN_MEMBER_ID` for a member that the group does not have, `UNSUPPORTED_VERSION` for a member of the consumer
+/// protocol that commits with a version before 9, and `STALE_MEMBER_EPOCH` for a member of the consumer protocol that
+/// commits in another epoch, or `ILLEGAL_GENERATION` for a member of the classic protocol.
 fn consumer_may_commit(
     group: &ConsumerGroup,
     member: Option<&MemberId>,
@@ -280,6 +281,13 @@ fn consumer_may_commit(
     let known = member
         .and_then(|member| group.members.get(member))
         .ok_or(ErrorCode::UNKNOWN_MEMBER_ID)?;
+    if known.uses_classic_protocol() {
+        return if wire_epoch(known) == asked {
+            Ok(())
+        } else {
+            Err(ErrorCode::ILLEGAL_GENERATION)
+        };
+    }
     if version < 9 {
         return Err(ErrorCode::UNSUPPORTED_VERSION);
     }
@@ -313,7 +321,11 @@ fn consumer_may_fetch(world: &World, group: &str, member: Option<&str>, epoch: i
         .and_then(|member| consumer.members.get(&member))
         .ok_or(ErrorCode::UNKNOWN_MEMBER_ID)?;
     if wire_epoch(known) != epoch {
-        return Err(ErrorCode::STALE_MEMBER_EPOCH);
+        return Err(if known.uses_classic_protocol() {
+            ErrorCode::ILLEGAL_GENERATION
+        } else {
+            ErrorCode::STALE_MEMBER_EPOCH
+        });
     }
     Ok(())
 }

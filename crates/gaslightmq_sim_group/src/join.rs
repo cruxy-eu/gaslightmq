@@ -8,6 +8,7 @@ use gaslightmq_world::{ClassicGroupState, ClassicMember, ClassicProtocol, World}
 
 use crate::answer::{Handled, Reply, Settled, Wait, WaitsFor};
 use crate::arrived::Arrived;
+use crate::classic_members::hosts_classic_members;
 use crate::coordination::{Coordination, Step, Timeouts};
 use crate::coordinator::{GroupCoordinator, coordinated, millis};
 use crate::heartbeat::known_member;
@@ -15,15 +16,15 @@ use crate::member_id::MemberIds;
 use crate::response::{join_answer, join_error};
 
 /// What a `JoinGroup` says about the member that joins.
-struct Joining {
-    version: i16,
-    client: Option<ClientId>,
-    host: Option<ClientHost>,
-    instance: Option<GroupInstanceId>,
-    session_timeout: Duration,
-    rebalance_timeout: Duration,
-    protocol_type: String,
-    protocols: Vec<ClassicProtocol>,
+pub(crate) struct Joining {
+    pub version: i16,
+    pub client: Option<ClientId>,
+    pub host: Option<ClientHost>,
+    pub instance: Option<GroupInstanceId>,
+    pub session_timeout: Duration,
+    pub rebalance_timeout: Duration,
+    pub protocol_type: String,
+    pub protocols: Vec<ClassicProtocol>,
 }
 
 impl Joining {
@@ -108,16 +109,16 @@ impl GroupCoordinator {
             session_timeout,
             rebalance_timeout,
             protocol_type: request.protocol_type.to_string(),
-            protocols: request
-                .protocols
-                .iter()
-                .map(|protocol| ClassicProtocol {
-                    name: protocol.name.to_string(),
-                    metadata: protocol.metadata.clone(),
-                })
-                .collect(),
+            protocols: protocols_of(request),
         };
 
+        if hosts_classic_members(world, &id) {
+            let response = self.join_consumer_group(world, &id, arrived, &joining, member, &mut settled);
+            return Handled {
+                reply: Reply::Now(response),
+                settled,
+            };
+        }
         let Some(group) = world.group_mut(&id).and_then(|group| group.classic_or_insert()) else {
             // A group of the consumer protocol with members takes no member of the classic protocol.
             return refuse(ErrorCode::INCONSISTENT_GROUP_PROTOCOL);
@@ -163,6 +164,18 @@ impl GroupCoordinator {
         };
         Handled { reply, settled }
     }
+}
+
+/// The protocols that a `JoinGroup` offers, in the order that the member prefers them.
+fn protocols_of(request: &JoinGroupRequest) -> Vec<ClassicProtocol> {
+    request
+        .protocols
+        .iter()
+        .map(|protocol| ClassicProtocol {
+            name: protocol.name.to_string(),
+            metadata: protocol.metadata.clone(),
+        })
+        .collect()
 }
 
 /// Kafka's `supportsProtocols`: an empty group takes any protocol type with a protocol,
