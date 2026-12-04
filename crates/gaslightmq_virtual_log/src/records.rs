@@ -138,7 +138,7 @@ impl Records {
     /// # Errors
     ///
     /// [`RecordsError::NothingToMakeRecordsFrom`] for virtual records without a template, which need a schema:
-    /// see [`with_schema`](Records::with_schema).
+    /// see [`with_schema_of`](Records::with_schema_of).
     pub fn new(source: Source) -> Result<Self, RecordsError> {
         Self::with_schema_of(source, Format::Json, None, None)
     }
