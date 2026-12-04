@@ -5,6 +5,7 @@
 //! its type left out, repeated numbers packed, and the entries of a map in the order of the value.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use protox::file::{File, FileResolver, GoogleFileResolver};
 use protox::prost::Message as _;
@@ -25,10 +26,12 @@ const FILE: &str = "schema.proto";
 const TIMESTAMP: &str = "google.protobuf.Timestamp";
 
 impl Schema {
-    /// Reads a message of a `.proto` file from the text of the file.
+    /// Reads a `.proto` file from its text. A record is its first message, until [`message`](Schema::message)
+    /// names another.
     ///
-    /// `message` names the message that a record is: by its full name, `shop.Order`, or by its name in the package of
-    /// the file, `Order` or `Order.Item`. Without a name, the record is the first message of the file.
+    /// The file is the schema, as a schema registry has it: two schemas of one file are equal whatever message
+    /// each names, and share an ID. The [`Frame`](crate::Frame) of a record holds the place of its message, and
+    /// [`decode_framed`](Schema::decode_framed) reads the message at that place.
     ///
     /// A message is an [`Object`](Value::Object) with its fields under the names of the file, in the order of the
     /// file. A 64-bit number is a [`Number`], an enum is the name of its value, bytes are [`Bytes`](Value::Bytes) or
@@ -40,15 +43,18 @@ impl Schema {
     /// ```
     /// use gaslightmq_schema::{Schema, SchemaError, Value};
     ///
-    /// let order = Schema::protobuf(
+    /// let shop = Schema::protobuf(
     ///     r#"syntax = "proto3";
     ///     package shop;
+    ///     message Customer { string name = 1; }
     ///     message Order {
     ///         string id = 1;
     ///         int64 amount = 2;
     ///     }"#,
-    ///     Some("Order"),
     /// )?;
+    /// let order = shop.message("Order")?;
+    /// assert_eq!(order, shop, "one file, one schema");
+    ///
     /// let fits = Value::object([("id", Value::from("order-0")), ("amount", Value::from(493))]);
     /// assert_eq!(order.encode(&fits).ok(), Some(b"\x0a\x07order-0\x10\xed\x03".to_vec()));
     ///
@@ -59,8 +65,9 @@ impl Schema {
     ///
     /// # Errors
     ///
-    /// A [`SchemaError`] when the text is no `.proto` file, imports another file, or has no such message.
-    pub fn protobuf(text: &str, message: Option<&str>) -> Result<Self, SchemaError> {
+    /// A [`SchemaError`] when the text is no `.proto` file, imports another file than Protobuf's own, or has no
+    /// message.
+    pub fn protobuf(text: &str) -> Result<Self, SchemaError> {
         let error = |reason: String| SchemaError {
             format: Format::Protobuf,
             reason,
@@ -75,35 +82,23 @@ impl Schema {
         let file = pool
             .get_file_by_name(FILE)
             .ok_or_else(|| error("the compiler holds no file of the schema".to_owned()))?;
-        let message = match message {
-            None => file
-                .messages()
-                .next()
-                .ok_or_else(|| error("the file has no message".to_owned()))?,
-            Some(name) => {
-                let in_package = format!("{}.{name}", file.package_name());
-                [name, in_package.as_str()]
-                    .into_iter()
-                    .filter_map(|name| pool.get_message_by_name(name))
-                    .find(|message| message.parent_file().name() == FILE)
-                    .ok_or_else(|| error(format!("the file has no message `{name}`")))?
-            }
-        };
+        let message = file
+            .messages()
+            .next()
+            .ok_or_else(|| error("the file has no message".to_owned()))?;
         // The descriptor of the file without the places and the comments of its source.
         let mut descriptor = file.file_descriptor_proto().clone();
         descriptor.source_code_info = None;
-        let mut canonical = descriptor.encode_to_vec().iter().fold(String::new(), |mut hex, byte| {
+        let canonical = descriptor.encode_to_vec().iter().fold(String::new(), |mut hex, byte| {
             let _ = write!(hex, "{byte:02x}");
             hex
         });
-        let _ = write!(canonical, " {}", message.full_name());
-        let place = place_of(&message);
         Ok(Self::new(
             text,
             ProtobufSchema {
+                place: place_of(&message),
                 message,
-                place,
-                canonical,
+                canonical: Arc::from(canonical),
             },
         ))
     }
@@ -147,10 +142,22 @@ fn place_of(message: &MessageDescriptor) -> MessagePlace {
     MessagePlace::new(outermost, inside.iter().copied())
 }
 
+/// A `.proto` file, and the message of its records.
 struct ProtobufSchema {
     message: MessageDescriptor,
     place: MessagePlace,
-    canonical: String,
+    /// The descriptor of the file, which every message of the file shares.
+    canonical: Arc<str>,
+}
+
+impl ProtobufSchema {
+    fn with(&self, message: MessageDescriptor) -> Arc<dyn ReadSchema> {
+        Arc::new(Self {
+            place: place_of(&message),
+            message,
+            canonical: Arc::clone(&self.canonical),
+        })
+    }
 }
 
 impl ReadSchema for ProtobufSchema {
@@ -186,8 +193,38 @@ impl ReadSchema for ProtobufSchema {
         making.message(&self.message, &ValuePath::root())
     }
 
-    fn message(&self) -> Option<MessagePlace> {
+    fn place(&self) -> Option<MessagePlace> {
         Some(self.place.clone())
+    }
+
+    fn named(&self, name: &str) -> Result<Arc<dyn ReadSchema>, String> {
+        let file = self.message.parent_file();
+        let pool = self.message.parent_pool();
+        let in_package = format!("{}.{name}", file.package_name());
+        [name, in_package.as_str()]
+            .into_iter()
+            .filter_map(|name| pool.get_message_by_name(name))
+            .find(|message| message.parent_file().name() == FILE && !message.is_map_entry())
+            .map(|message| self.with(message))
+            .ok_or_else(|| format!("the file has no message `{name}`"))
+    }
+
+    fn placed(&self, place: &MessagePlace) -> Result<Arc<dyn ReadSchema>, String> {
+        let missing = || format!("the file has no message at the place {:?}", place.indexes());
+        let (&outermost, inside) = place.indexes().split_first().ok_or_else(missing)?;
+        let file = self.message.parent_file();
+        let mut message = file
+            .messages()
+            .nth(usize::try_from(outermost).map_err(|_| missing())?)
+            .ok_or_else(missing)?;
+        for &index in inside {
+            let child = message
+                .child_messages()
+                .nth(usize::try_from(index).map_err(|_| missing())?)
+                .ok_or_else(missing)?;
+            message = child;
+        }
+        Ok(self.with(message))
     }
 }
 

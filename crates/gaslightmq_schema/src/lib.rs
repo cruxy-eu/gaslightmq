@@ -43,7 +43,7 @@
 //! |---|---|---|
 //! | `json` | On | [`Schema::json`]: a JSON Schema. |
 //! | `avro` | Off | `Schema::avro`: an Avro schema, and records in Avro's binary encoding. |
-//! | `protobuf` | Off | `Schema::protobuf`: a message of a `.proto` file, and records in Protobuf's encoding. |
+//! | `protobuf` | Off | `Schema::protobuf`: a `.proto` file, `Schema::message` to name the message of a record, and records in Protobuf's encoding. |
 //!
 //! The crate reads no file and asks no registry.
 

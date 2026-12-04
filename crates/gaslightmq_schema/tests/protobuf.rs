@@ -4,7 +4,8 @@
 #![cfg(feature = "protobuf")]
 
 use gaslightmq_schema::{
-    Draws, Format, Frame, MessagePlace, Misfit, Number, Schema, SchemaId, SubjectName, Subjects, Value, ValuePath,
+    Draws, Format, Frame, MessagePlace, Misfit, Number, Schema, SchemaId, Subject, SubjectName, Subjects, Value,
+    ValuePath,
 };
 
 /// A file with an order, a message inside another one, and the types that a made-up message covers.
@@ -97,7 +98,9 @@ fn number(text: &str) -> Value {
 }
 
 fn order() -> Schema {
-    Schema::protobuf(SHOP, Some("Shop.Order")).expect("the order of the shop")
+    Schema::protobuf(SHOP)
+        .and_then(|shop| shop.message("Shop.Order"))
+        .expect("the order of the shop")
 }
 
 #[test]
@@ -184,7 +187,7 @@ fn a_decoded_order_holds_every_field_without_presence() -> Result<(), Misfit> {
 #[test]
 fn the_frame_holds_the_place_of_the_message() -> Result<(), Misfit> {
     let order = order();
-    let customer = Schema::protobuf(SHOP, None).expect("the first message of the file");
+    let customer = Schema::protobuf(SHOP).expect("the first message of the file");
     let value = Value::object([("id", Value::from("order-0"))]);
 
     let mut record = Vec::new();
@@ -255,40 +258,42 @@ fn a_misfit_names_its_field() {
 
 #[test]
 fn a_message_is_named_in_its_package_or_in_full() {
-    let in_package = Schema::protobuf(SHOP, Some("Item")).expect("the item");
-    let in_full = Schema::protobuf(SHOP, Some("shop.Item")).expect("the item");
+    let in_package = Schema::protobuf(SHOP)
+        .and_then(|shop| shop.message("Item"))
+        .expect("the item");
+    let in_full = Schema::protobuf(SHOP)
+        .and_then(|shop| shop.message("shop.Item"))
+        .expect("the item");
 
     assert_eq!(in_package, in_full);
-    assert!(Schema::protobuf(SHOP, Some("Basket")).is_err(), "no such message");
-    assert!(Schema::protobuf(SHOP, Some("Status")).is_err(), "an enum is no message");
     assert!(
-        Schema::protobuf("syntax = \"proto3\";", None).is_err(),
+        Schema::protobuf(SHOP).and_then(|shop| shop.message("Basket")).is_err(),
+        "no such message"
+    );
+    assert!(
+        Schema::protobuf(SHOP).and_then(|shop| shop.message("Status")).is_err(),
+        "an enum is no message"
+    );
+    assert!(
+        Schema::protobuf("syntax = \"proto3\";").is_err(),
         "a file without a message"
     );
     let elsewhere = "syntax = \"proto3\"; import \"shop/customer.proto\"; message Order { string id = 1; }";
     assert!(
-        Schema::protobuf(elsewhere, None).is_err(),
+        Schema::protobuf(elsewhere).is_err(),
         "a schema imports no other file of the workspace"
     );
 }
 
 #[test]
 fn two_schemas_are_equal_when_they_read_as_the_same_message() {
-    let spaced = Schema::protobuf(
-        "syntax = \"proto3\";\n\n// An order.\nmessage Order {\n    string id = 1;\n}\n",
-        None,
-    )
-    .expect("an order");
-    let tight = Schema::protobuf(r#"syntax="proto3";message Order{string id=1;}"#, None).expect("an order");
-    let renumbered = Schema::protobuf(r#"syntax="proto3";message Order{string id=2;}"#, None).expect("an order");
+    let spaced = Schema::protobuf("syntax = \"proto3\";\n\n// An order.\nmessage Order {\n    string id = 1;\n}\n")
+        .expect("an order");
+    let tight = Schema::protobuf(r#"syntax="proto3";message Order{string id=1;}"#).expect("an order");
+    let renumbered = Schema::protobuf(r#"syntax="proto3";message Order{string id=2;}"#).expect("an order");
 
     assert_eq!(spaced, tight);
     assert_ne!(tight, renumbered);
-    assert_ne!(
-        order(),
-        Schema::protobuf(SHOP, Some("Item")).expect("the item"),
-        "one file, two messages"
-    );
 
     let subjects = Subjects::new([
         (SubjectName::value_of("orders.us"), tight),
@@ -363,7 +368,6 @@ fn a_message_that_holds_itself_is_made_up_once() -> Result<(), Misfit> {
             map<int64, Node> by_number = 4;
             map<int64, string> labels = 5;
         }"#,
-        None,
     )
     .expect("a node");
 
@@ -394,4 +398,60 @@ fn a_message_that_holds_itself_is_made_up_once() -> Result<(), Misfit> {
         ])
     );
     Ok(())
+}
+
+#[test]
+fn two_subjects_that_name_two_messages_of_one_file_share_its_id() -> Result<(), Misfit> {
+    let order = order();
+    let item = Schema::protobuf(SHOP)
+        .and_then(|shop| shop.message("Item"))
+        .expect("the item");
+    assert_eq!(order, item, "one file is one schema");
+    let subjects = Subjects::new([
+        (SubjectName::value_of("orders"), order.clone()),
+        (SubjectName::value_of("items"), item.clone()),
+    ])
+    .expect("one schema for each subject");
+    let id = |topic: &str| subjects.get(&SubjectName::value_of(topic)).map(Subject::id);
+    assert_eq!(id("orders"), Some(SchemaId::from(1)));
+    assert_eq!(id("items"), Some(SchemaId::from(1)));
+
+    let record = |schema: &Schema, value: &Value| -> Result<Vec<u8>, Misfit> {
+        let mut record = Vec::new();
+        schema.frame(SchemaId::from(1)).write(&mut record);
+        record.extend(schema.encode(value)?);
+        Ok(record)
+    };
+    let an_order = Value::object([("id", Value::from("order-0"))]);
+    let an_item = Value::object([("sku", Value::from("sku-1")), ("quantity", Value::from(2))]);
+    let records = [record(&order, &an_order)?, record(&item, &an_item)?];
+
+    // Whichever subject the ID finds, the place in each frame says which message the record is.
+    let registered = subjects.schema(SchemaId::from(1)).expect("the schema of the ID");
+    let decoded: Vec<Value> = records
+        .iter()
+        .map(|record| {
+            let (frame, body) = Frame::read(Format::Protobuf, record).expect("a frame");
+            registered.decode_framed(&frame, body).expect("a message")
+        })
+        .collect();
+    assert_eq!(decoded[0].field("id"), Some(&Value::from("order-0")));
+    assert_eq!(
+        decoded[1],
+        Value::object([
+            ("sku", Value::from("sku-1")),
+            ("quantity", Value::from(2)),
+            ("price", Value::from(0))
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_frame_that_places_no_message_of_the_file_does_not_decode() {
+    let mut record = Vec::new();
+    Frame::of_message(SchemaId::from(1), MessagePlace::new(1, [5])).write(&mut record);
+    let (frame, body) = Frame::read(Format::Protobuf, &record).expect("a frame");
+
+    assert!(order().decode_framed(&frame, body).is_err());
 }

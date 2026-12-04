@@ -15,7 +15,8 @@ use crate::value::{Value, ValuePath};
 ///
 /// Two schemas are equal when their format reads them as the same schema:
 /// the spacing does not count, and neither does the order of the keys of a JSON document.
-/// Two schemas of one `.proto` file are equal when they name the same message.
+/// Two schemas of one `.proto` file are equal whatever message each names, as a schema registry has one schema for
+/// the file.
 #[derive(Clone)]
 pub struct Schema {
     text: Arc<str>,
@@ -42,9 +43,19 @@ pub(crate) trait ReadSchema: Send + Sync {
     /// A value made up from the types of the schema.
     fn make_up(&self, draws: &dyn Draws) -> Result<Value, Misfit>;
 
-    /// The place of the message in its file, for a schema of Protobuf.
-    fn message(&self) -> Option<MessagePlace> {
+    /// The place of the message of a record in its file, for a schema of Protobuf.
+    fn place(&self) -> Option<MessagePlace> {
         None
+    }
+
+    /// The same schema, whose records are the message of that name.
+    fn named(&self, _name: &str) -> Result<Arc<dyn ReadSchema>, String> {
+        Err(format!("a schema of the format {} has no messages", self.format()))
+    }
+
+    /// The same schema, whose records are the message at that place of the file.
+    fn placed(&self, _place: &MessagePlace) -> Result<Arc<dyn ReadSchema>, String> {
+        Err(format!("a schema of the format {} has no messages", self.format()))
     }
 }
 
@@ -74,10 +85,29 @@ impl Schema {
     ///
     /// The frame of a Protobuf schema holds the place of its message in the file.
     pub fn frame(&self, id: SchemaId) -> Frame {
-        match self.read.message() {
+        match self.read.place() {
             Some(message) => Frame::of_message(id, message),
             None => Frame::new(id),
         }
+    }
+
+    /// The same schema, whose records are the message of that name: by its full name, `shop.Order`, or by its name
+    /// in the package of the file, `Order` or `Order.Item`.
+    ///
+    /// A world names the message of a topic with the key `message`.
+    ///
+    /// # Errors
+    ///
+    /// A [`SchemaError`] when the schema is no `.proto` file, or the file has no message of that name.
+    pub fn message(&self, name: &str) -> Result<Self, SchemaError> {
+        let read = self.read.named(name).map_err(|reason| SchemaError {
+            format: self.format(),
+            reason,
+        })?;
+        Ok(Self {
+            text: Arc::clone(&self.text),
+            read,
+        })
     }
 
     /// Checks that the value fits the schema.
@@ -114,6 +144,26 @@ impl Schema {
             format: self.format(),
             reason,
         })
+    }
+
+    /// The value in the body of a record after its frame.
+    ///
+    /// A record of Protobuf is the message at the place that its frame holds, whatever message this schema names.
+    /// A record of another format is read as [`decode`](Schema::decode) reads it.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] when the file has no message at the place of the frame, or the body is not a value in the
+    /// encoding of the format.
+    pub fn decode_framed(&self, frame: &Frame, body: &[u8]) -> Result<Value, DecodeError> {
+        let error = |reason| DecodeError {
+            format: self.format(),
+            reason,
+        };
+        match frame.message() {
+            Some(place) => self.read.placed(place).map_err(error)?.decode(body).map_err(error),
+            None => self.decode(body),
+        }
     }
 
     /// A value made up from the types of the schema, with the draws of one record.
