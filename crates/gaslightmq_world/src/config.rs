@@ -1,5 +1,6 @@
 //! The properties of a simulated cluster and of its topics: Kafka's own, with Kafka's defaults.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -62,6 +63,9 @@ pub struct TopicConfigs {
     pub min_insync_replicas: Option<NonZeroU32>,
     /// `message.timestamp.type`: whose timestamps a record keeps.
     pub message_timestamp_type: TimestampType,
+    /// The other properties of a topic of Kafka that the topic sets, by name, with their values as Kafka writes
+    /// them: `cleanup.policy`, `retention.ms` and the rest. The World keeps and shows them, and acts on none of them.
+    pub others: BTreeMap<String, String>,
 }
 
 impl TopicConfigs {

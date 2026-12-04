@@ -1836,6 +1836,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_broker"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "gaslightmq_backend",
+ "gaslightmq_call",
+ "gaslightmq_clock",
+ "gaslightmq_field",
+ "gaslightmq_incident",
+ "gaslightmq_kernel",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "gaslightmq_call"
 version = "0.2.0"
 dependencies = [
@@ -2761,6 +2777,7 @@ dependencies = [
  "gaslightmq_clock",
  "gaslightmq_incident",
  "gaslightmq_kernel",
+ "gaslightmq_virtual_log",
  "thiserror 2.0.21",
 ]
 

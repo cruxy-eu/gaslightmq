@@ -167,13 +167,9 @@ impl World {
                     group.rebalance();
                 }
             }
-            Change::PartitionsAdded { topic, count } => self.add_partitions(&topic, count),
+            Change::PartitionsAdded { topic, count } => self.add_partitions_by_incident(&topic, count),
             Change::TopicDeleted { topic } => {
-                self.topics_mut().remove(&topic);
-                for group in self.groups_mut().values_mut() {
-                    group.forget_topic(&topic);
-                }
-                self.producers_mut().forget_topic(&topic);
+                self.delete_topic(&topic);
             }
             Change::RecordsAppended { partition, records, at } => {
                 if let Some(partition) = self.partition_mut(&partition) {
@@ -220,7 +216,7 @@ impl World {
         }
     }
 
-    fn add_partitions(&mut self, topic: &TopicName, count: u32) {
+    fn add_partitions_by_incident(&mut self, topic: &TopicName, count: u32) {
         let Some(existing) = self.topic(topic) else {
             return;
         };
