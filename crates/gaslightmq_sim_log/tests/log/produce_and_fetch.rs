@@ -128,3 +128,61 @@ fn a_consumer_at_the_end_waits_until_a_producer_appends_or_its_wait_ends() -> an
     assert_eq!(records[0].records[0].value, Some(Bytes::from("order 1")));
     Ok(())
 }
+
+#[test]
+fn a_fetch_takes_whole_batches_up_to_its_limits_and_always_the_first_one() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    let orders_0 = orders.partition(PartitionNumber::from(0));
+    let broker = BrokerId::from(1);
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(TopicStart::new(orders, TopicId::new([1; 16])?)),
+    )?;
+    let log = ClusterLog::new();
+    let batch = RecordBatch::new(vec![Record::new("order")]).encode()?;
+    let batch_size = i32::try_from(batch.len())?;
+    for _ in 0..3 {
+        let asked = Asked {
+            node: broker,
+            version: PRODUCE_V11,
+            at: Instant::ZERO,
+        };
+        log.produce(&mut world, asked, &orders_0.produce(batch.clone()));
+    }
+
+    let two_and_a_half = batch_size * 5 / 2;
+    let half = batch_size / 2;
+    let cases = [
+        (
+            "a partition limit of two and a half batches",
+            orders_0.fetch_at(0).with_max_bytes(two_and_a_half * 2),
+            two_and_a_half,
+            2,
+        ),
+        (
+            "a response limit of two and a half batches",
+            orders_0.fetch_at(0).with_max_bytes(two_and_a_half),
+            two_and_a_half * 2,
+            2,
+        ),
+        (
+            "limits of half a batch, which still take the first",
+            orders_0.fetch_at(0).with_max_bytes(half),
+            half,
+            1,
+        ),
+    ];
+    for (case, mut fetch, partition_max_bytes, batches) in cases {
+        fetch.topics[0].partitions[0].partition_max_bytes = partition_max_bytes;
+        let asked = Asked {
+            node: broker,
+            version: FETCH_V12,
+            at: Instant::ZERO,
+        };
+        let Fetched::Answer(fetched) = log.fetch(&world, asked, fetch) else {
+            anyhow::bail!("a Fetch that waits for no time does not wait");
+        };
+        let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();
+        assert_eq!(records.len(), batch.len() * batches, "{case}");
+    }
+    Ok(())
+}
