@@ -1,0 +1,22 @@
+[package]
+name = "gaslightmq_virtual_log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+gaslightmq_clock = { workspace = true, features = ["serde"] }
+gaslightmq_journal = { workspace = true, features = ["serde"] }
+gaslightmq_kernel.workspace = true
+gaslightmq_schema.workspace = true
+gaslightmq_wire.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

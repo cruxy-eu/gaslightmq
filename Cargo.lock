@@ -2661,6 +2661,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_virtual_log"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "gaslightmq_clock",
+ "gaslightmq_journal",
+ "gaslightmq_kernel",
+ "gaslightmq_schema",
+ "gaslightmq_wire",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "gaslightmq_wire"
 version = "0.2.0"
 dependencies = [
@@ -2738,7 +2754,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_world"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",

@@ -48,6 +48,7 @@ members = [
     "crates/gaslightmq_traffic",
     "crates/gaslightmq_trigger",
     "crates/gaslightmq_ui",
+    "crates/gaslightmq_virtual_log",
     "crates/gaslightmq_wire",
     "crates/gaslightmq_wire_edit",
     "crates/gaslightmq_workspace",
@@ -117,6 +118,7 @@ gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }
 gaslightmq_traffic = { path = "crates/gaslightmq_traffic" }
 gaslightmq_trigger = { path = "crates/gaslightmq_trigger" }
+gaslightmq_virtual_log = { path = "crates/gaslightmq_virtual_log" }
 gaslightmq_wire = { path = "crates/gaslightmq_wire" }
 gaslightmq_wire_edit = { path = "crates/gaslightmq_wire_edit" }
 gaslightmq_workspace = { path = "crates/gaslightmq_workspace" }
