@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_virtual_log::Seed;
 
 use crate::config::{ClusterConfigs, TopicConfigs};
 use crate::log::StoredBatch;
@@ -38,6 +39,8 @@ const DEFAULT_START_MILLIS: u64 = 1_767_225_600_000;
 pub struct WorldStart {
     /// The ID of the cluster.
     pub cluster_id: ClusterId,
+    /// The seed of everything that the World makes up, such as the ID of a topic that a client creates.
+    pub seed: Seed,
     /// The instant at which the clock of the World starts.
     pub start: UtcInstant,
     /// The IDs of the broker nodes.
@@ -51,17 +54,25 @@ pub struct WorldStart {
 }
 
 impl WorldStart {
-    /// The start of the empty World, with this cluster ID: one node with the ID 1, no topic and no group,
+    /// The start of the empty World, with this cluster ID: the seed 0, one node with the ID 1, no topic and no group,
     /// every property of the cluster at its default, and the clock at `2026-01-01T00:00:00Z`.
     pub fn new(cluster_id: ClusterId) -> Self {
         Self {
             cluster_id,
+            seed: Seed::default(),
             start: UtcInstant::new(DEFAULT_START_MILLIS).unwrap_or(UtcInstant::LAST),
             nodes: vec![BrokerId::from(1)],
             configs: ClusterConfigs::default(),
             topics: Vec::new(),
             groups: Vec::new(),
         }
+    }
+
+    /// Everything that the World makes up follows from `seed`.
+    #[must_use]
+    pub fn with_seed(mut self, seed: Seed) -> Self {
+        self.seed = seed;
+        self
     }
 
     /// The World starts with these broker nodes, in place of the one it had.

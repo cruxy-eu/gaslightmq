@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::{Coordinator, PartitionCount, Topology};
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_virtual_log::Seed;
 
 use crate::cluster::{EndpointState, Node};
 use crate::config::ClusterConfigs;
@@ -28,6 +29,7 @@ use crate::topic::{Partition, PartitionCreationError, Placement, RecordSource, T
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
     cluster_id: ClusterId,
+    seed: Seed,
     started_at: UtcInstant,
     configs: ClusterConfigs,
     nodes: Vec<Node>,
@@ -56,6 +58,7 @@ impl World {
     pub fn new(start: WorldStart) -> Result<World, WorldStartError> {
         let WorldStart {
             cluster_id,
+            seed,
             start: started_at,
             nodes,
             configs,
@@ -74,6 +77,7 @@ impl World {
         }
         let mut world = World {
             cluster_id,
+            seed,
             started_at,
             configs,
             nodes: ids.into_iter().map(Node::live).collect(),
@@ -107,6 +111,7 @@ impl World {
         let node = BrokerId::from(1);
         World {
             cluster_id,
+            seed: Seed::default(),
             started_at: WorldStart::new(cluster_id).start,
             configs: ClusterConfigs::default(),
             nodes: vec![Node::live(node)],
@@ -163,6 +168,11 @@ impl World {
     /// The cluster ID.
     pub fn cluster_id(&self) -> ClusterId {
         self.cluster_id
+    }
+
+    /// The seed of everything that the World makes up.
+    pub fn seed(&self) -> Seed {
+        self.seed
     }
 
     /// The instant at which the clock of the World started.
@@ -224,8 +234,8 @@ impl World {
 
     /// How many topics of this name the World had before, also the ones that are gone since.
     ///
-    /// The ID of a topic that someone creates follows from it, so the same topic gets the same ID in every run:
-    /// `derive(seed, hash("topic-id"), hash(name), n)`, where `n` is this count.
+    /// The ID of a topic that someone creates follows from it and from the seed, so the same topic gets the same ID
+    /// in every run: see [`Seed::topic_id`].
     pub fn earlier_topics(&self, topic: &TopicName) -> u64 {
         self.named.get(topic).copied().unwrap_or(0)
     }
@@ -240,8 +250,10 @@ impl World {
         self.replicas_of_new_topic(topic, placement).map(|_| ())
     }
 
-    /// Create a topic with this ID, its replicas placed as `placement` says, and with an empty log on each partition.
+    /// Create a topic, its replicas placed as `placement` says, and with an empty log on each partition.
     ///
+    /// Its ID follows from the seed of the World, the name of the topic and how many topics of that name the World
+    /// had before, so the same topic gets the same ID in every run.
     /// Its in-sync replicas are its replicas on nodes that are not down, and the first of them leads, with the
     /// leader epoch 0.
     ///
@@ -252,11 +264,14 @@ impl World {
     pub fn create_topic(
         &mut self,
         topic: TopicName,
-        id: TopicId,
         configs: TopicConfigs,
         placement: &Placement,
     ) -> Result<&Topic, TopicCreationError> {
         let replicas = self.replicas_of_new_topic(&topic, placement)?;
+        let id = self
+            .seed
+            .topic_id(&topic, self.earlier_topics(&topic))
+            .ok_or_else(|| TopicCreationError::NoTopicId { topic: topic.clone() })?;
         let partitions = replicas
             .into_iter()
             .map(|replicas| self.partition_on(replicas))

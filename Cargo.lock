@@ -2777,6 +2777,7 @@ dependencies = [
  "gaslightmq_clock",
  "gaslightmq_incident",
  "gaslightmq_kernel",
+ "gaslightmq_virtual_log",
  "thiserror 2.0.21",
 ]
 

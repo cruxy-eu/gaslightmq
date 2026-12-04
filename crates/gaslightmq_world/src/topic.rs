@@ -222,6 +222,9 @@ pub enum TopicCreationError {
     /// Replicas that a client placed by hand cannot go where it placed them.
     #[error("topic {topic} cannot have its replicas where they were placed: {reason}")]
     InvalidAssignment { topic: TopicName, reason: String },
+    /// The ID that follows from the seed is all zeros, which Kafka reads as no topic ID: one case in 2¹²².
+    #[error("the ID of topic {topic} would be all zeros")]
+    NoTopicId { topic: TopicName },
 }
 
 /// Why the World adds no partitions to a topic.

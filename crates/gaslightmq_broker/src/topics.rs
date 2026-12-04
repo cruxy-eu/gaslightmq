@@ -54,6 +54,7 @@ impl From<TopicCreationError> for Refusal {
             TopicCreationError::InvalidPartitions { .. } => ResponseError::InvalidPartitions,
             TopicCreationError::InvalidReplication { .. } => ResponseError::InvalidReplicationFactor,
             TopicCreationError::InvalidAssignment { .. } => ResponseError::InvalidReplicaAssignment,
+            TopicCreationError::NoTopicId { .. } => ResponseError::UnknownServerError,
         };
         Self::new(code, error.to_string())
     }
@@ -78,7 +79,7 @@ struct Wanted {
 }
 
 impl Broker {
-    /// Create a topic, with the ID that follows from its name and the topics of that name before it.
+    /// Create a topic, with the ID that the World derives for it.
     pub(crate) fn create(
         &mut self,
         topic: &TopicName,
@@ -86,13 +87,7 @@ impl Broker {
         placement: &Placement,
     ) -> Result<(), Refusal> {
         self.world().check_topic(topic, placement)?;
-        let id = self.topic_id(topic).ok_or_else(|| {
-            Refusal::new(
-                ResponseError::UnknownServerError,
-                format!("the ID of topic {topic} would be all zeros"),
-            )
-        })?;
-        self.world_mut().create_topic(topic.clone(), id, configs, placement)?;
+        self.world_mut().create_topic(topic.clone(), configs, placement)?;
         Ok(())
     }
 
@@ -401,16 +396,4 @@ fn brokers(ids: &[i32]) -> Result<Vec<BrokerId>, Refusal> {
                 .map_err(|_| Refusal::new(ResponseError::InvalidReplicaAssignment, format!("{id} is no broker ID")))
         })
         .collect()
-}
-
-impl Broker {
-    /// The ID of a new topic of that name. PENDING: the seed of the World.
-    fn topic_id(&self, topic: &TopicName) -> Option<TopicId> {
-        let earlier = self.world().earlier_topics(topic);
-        let mut bytes = [0u8; 16];
-        for (place, byte) in topic.as_str().bytes().chain(earlier.to_be_bytes()).enumerate() {
-            bytes[place % 16] ^= byte;
-        }
-        TopicId::from_wire(bytes)
-    }
 }
