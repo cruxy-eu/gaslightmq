@@ -168,18 +168,20 @@ fn check(
 ///
 /// The log remembers the last batches of each producer, as Kafka does. Of those, it counts the ones that are still
 /// in the log: a truncated log lost the later ones, and a log that starts after all of them has none of them.
-/// A producer that has no batch in the log may start at any sequence number.
+/// A producer that has no batch in the log may start at any sequence number, as Kafka's state of the producers of a
+/// partition takes it: that is also a producer whose ID the World never gave out.
 fn retried(world: &World, partition: &TopicPartition, batch: &ProducedBatch) -> Result<Option<Written>, Refusal> {
     let Some((producer, epoch)) = batch.producer() else {
         return Ok(None);
     };
-    let known = world.producers().get(producer).ok_or(ErrorCode::UNKNOWN_PRODUCER_ID)?;
     let log = world
         .partition(partition)
         .map(Partition::log)
         .ok_or(ErrorCode::UNKNOWN_TOPIC_OR_PARTITION)?;
+    // A producer ID that the World never gave out has no batches, as in Kafka, which does not check the ID.
+    let known = world.producers().get(producer);
     let mut batches: Vec<&ProducerBatch> = known
-        .batches(partition)
+        .map_or(&[][..], |known| known.batches(partition))
         .iter()
         .filter(|appended| appended.base_offset < log.high_watermark())
         .collect();
@@ -235,9 +237,8 @@ fn write(world: &mut World, asked: Asked, checked: Checked) -> Result<Written, R
         .append_stored(offsets, stamped)
         .ok_or(ErrorCode::KAFKA_STORAGE_ERROR)?;
     let log_start = found.log().log_start();
-    if let Some((producer, epoch)) = batch.producer()
-        && let Some(known) = world.producers_mut().get_mut(producer)
-    {
+    if let Some((producer, epoch)) = batch.producer() {
+        let known = world.producers_mut().get_or_insert(producer);
         let last_offset = base_offset
             .checked_add(u64::from(offsets.get()) - 1)
             .unwrap_or(base_offset);

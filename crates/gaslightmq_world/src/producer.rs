@@ -103,10 +103,23 @@ impl Producers {
     ///
     /// Returns `None` when every producer ID is taken.
     pub fn init(&mut self) -> Option<ProducerId> {
-        let id = ProducerId::new(self.next).ok()?;
+        let mut id = ProducerId::new(self.next).ok()?;
+        // A producer may have written with an ID before the World gave it out: that ID is taken.
+        while self.producers.contains_key(&id) {
+            self.next += 1;
+            id = ProducerId::new(self.next).ok()?;
+        }
         self.next += 1;
         self.producers.insert(id, Producer::new());
         Some(id)
+    }
+
+    /// The producer with this ID, which the World adds, with the epoch 0, when it never gave the ID out.
+    ///
+    /// A broker of Kafka takes the batches of a producer ID that it did not give out, as it takes those of any
+    /// producer without batches in a partition: the World remembers them the same way.
+    pub fn get_or_insert(&mut self, id: ProducerId) -> &mut Producer {
+        self.producers.entry(id).or_insert_with(Producer::new)
     }
 
     /// The producer with this ID.
