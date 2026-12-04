@@ -2668,6 +2668,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_world"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "gaslightmq_clock",
+ "gaslightmq_incident",
+ "gaslightmq_kernel",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "generational-box"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
