@@ -1,7 +1,16 @@
-//! The requests of a client about one partition, as the tests send them to the log.
+//! The requests of a client about one partition, as the tests send them to the log, and the virtual topics of the
+//! examples.
+
+use std::num::NonZeroU32;
 
 use bytes::Bytes;
+use gaslightmq_clock::UtcInstant;
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_schema::Value;
+use gaslightmq_virtual_log::{
+    BatchSize, List, ListName, Lists, Rate, RecordValues, Seed, Template, TemplateText, VirtualRecords, VirtualTopic,
+    WorldTopic,
+};
 use gaslightmq_wire::messages::delete_records_request::{DeleteRecordsPartition, DeleteRecordsTopic};
 use gaslightmq_wire::messages::fetch_request::{FetchPartition, FetchTopic};
 use gaslightmq_wire::messages::list_offsets_request::{ListOffsetsPartition, ListOffsetsTopic};
@@ -125,4 +134,71 @@ fn topic_name(partition: &TopicPartition) -> StrBytes {
 
 fn partition_index(partition: &TopicPartition) -> i32 {
     i32::from(partition.partition())
+}
+
+/// The world of example 02, whose records the golden vectors of `world.md` hold.
+pub struct ExampleTwo;
+
+impl ExampleTwo {
+    /// Its seed.
+    pub const SEED: u64 = 7;
+    /// Its start, `2026-01-01T00:00:00Z`.
+    pub const START: u64 = 1_767_225_600_000;
+    /// The existing records of `orders`, over its three partitions.
+    pub const EXISTING: u64 = 100_000_000;
+    /// The order template of `world.md` § Templates.
+    pub const ORDER_TEMPLATE: &str = r#"{
+  "id": "order-{{seq}}",
+  "customer": "{{pick customers}}",
+  "amount": "{{number 5 500}}",
+  "placed_at": "{{timestamp}}"
+}"#;
+
+    /// The topic `orders`: three partitions, a hundred million existing records, the order template,
+    /// the list `customers: [acme, globex, initech]` and the key `order-{{seq}}`.
+    pub fn orders() -> VirtualTopic {
+        let customers =
+            List::new([Value::from("acme"), Value::from("globex"), Value::from("initech")]).expect("a list");
+        let lists = Lists::new([(ListName::new("customers").expect("a list name"), customers)]).expect("one list");
+        let records = VirtualRecords::new(Self::EXISTING, None)
+            .expect("existing records")
+            .with_key(TemplateText::new("order-{{seq}}").expect("a key"));
+        VirtualTopic::new(
+            WorldTopic {
+                seed: Seed::new(Self::SEED),
+                start: UtcInstant::new(Self::START).expect("an instant"),
+                topic: TopicName::new("orders").expect("a topic name"),
+                partitions: NonZeroU32::new(3).expect("three partitions"),
+            },
+            &records,
+            BatchSize::DEFAULT,
+            RecordValues {
+                template: Some(Template::from_json(Self::ORDER_TEMPLATE).expect("the order template")),
+                schema: None,
+            },
+            &lists,
+        )
+        .expect("the topic of example 02")
+    }
+
+    /// A topic `clicks` of the same world, with one partition and no existing records,
+    /// whose records arrive at `rate`, each with the value `{"id":"click-{{seq}}"}`.
+    pub fn clicks(rate: Rate) -> VirtualTopic {
+        VirtualTopic::new(
+            WorldTopic {
+                seed: Seed::new(Self::SEED),
+                start: UtcInstant::new(Self::START).expect("an instant"),
+                topic: TopicName::new("clicks").expect("a topic name"),
+                partitions: NonZeroU32::MIN,
+            },
+            &VirtualRecords::new(0, Some(rate)).expect("arriving records"),
+            BatchSize::DEFAULT,
+            RecordValues {
+                template: Some(Template::from_json(r#"{"id": "click-{{seq}}"}"#).expect("a template")),
+                schema: None,
+            },
+            &Lists::default(),
+        )
+        .expect("the topic clicks")
+    }
 }

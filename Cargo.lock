@@ -2588,6 +2588,8 @@ dependencies = [
  "gaslightmq_clock",
  "gaslightmq_incident",
  "gaslightmq_kernel",
+ "gaslightmq_schema",
+ "gaslightmq_virtual_log",
  "gaslightmq_wire",
  "gaslightmq_world",
 ]

@@ -1,15 +1,13 @@
 //! `ListOffsets`: the log start, the end, or the first offset at a time.
 
-use bytes::Bytes;
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_wire::RecordBatch;
 use gaslightmq_wire::messages::list_offsets_response::{ListOffsetsPartitionResponse, ListOffsetsTopicResponse};
 use gaslightmq_wire::messages::{ListOffsetsRequest, ListOffsetsResponse};
-use gaslightmq_world::{Log, Partition, Stretch, World};
+use gaslightmq_world::{Partition, World};
 
 use crate::Asked;
-use crate::batch::StoredHeader;
 use crate::partition::{NONE, code, epoch_for_offset, led_by, partition_of, topic_named};
+use crate::records::{PartitionRecords, TimedRecord, VirtualTopics};
 
 /// The timestamp that asks for the end of the log.
 const LATEST: i64 = -1;
@@ -46,7 +44,12 @@ impl Found {
     }
 }
 
-pub(crate) fn list_offsets(world: &World, asked: Asked, request: &ListOffsetsRequest) -> ListOffsetsResponse {
+pub(crate) fn list_offsets(
+    topics: &VirtualTopics,
+    world: &World,
+    asked: Asked,
+    request: &ListOffsetsRequest,
+) -> ListOffsetsResponse {
     let topics = request
         .topics
         .iter()
@@ -58,13 +61,14 @@ pub(crate) fn list_offsets(world: &World, asked: Asked, request: &ListOffsetsReq
                 .map(|asked_for| {
                     let answer =
                         ListOffsetsPartitionResponse::default().with_partition_index(asked_for.partition_index);
-                    let partition = name
+                    let Some(partition) = name
                         .as_ref()
                         .and_then(|name| partition_of(name, asked_for.partition_index))
-                        .ok_or(ErrorCode::UNKNOWN_TOPIC_OR_PARTITION)
-                        .and_then(|partition| led_by(world, asked.node, &partition, asked_for.current_leader_epoch));
-                    let found = match partition {
-                        Ok(led) => find(led, asked_for.timestamp),
+                    else {
+                        return failed(answer, ErrorCode::UNKNOWN_TOPIC_OR_PARTITION);
+                    };
+                    let found = match led_by(world, asked.node, &partition, asked_for.current_leader_epoch) {
+                        Ok(led) => find(led, topics.records(world, &partition), asked_for.timestamp),
                         Err(error) => return failed(answer, error),
                     };
                     answer
@@ -82,75 +86,22 @@ pub(crate) fn list_offsets(world: &World, asked: Asked, request: &ListOffsetsReq
 }
 
 /// The offset that `timestamp` asks for in the log of a partition that the node leads.
-fn find(partition: &Partition, timestamp: i64) -> Found {
+fn find(partition: &Partition, records: Option<PartitionRecords<'_>>, timestamp: i64) -> Found {
     let log = partition.log();
+    let found = |record: Option<TimedRecord>| {
+        record.map_or(Found::NOTHING, |record| Found {
+            timestamp: record.timestamp,
+            offset: i64::from(record.offset),
+            leader_epoch: record.leader_epoch,
+        })
+    };
     match timestamp {
         LATEST => Found::at(log.high_watermark(), Some(partition.leader_epoch())),
         EARLIEST | EARLIEST_LOCAL => Found::at(log.log_start(), epoch_for_offset(partition, log.log_start())),
         LATEST_TIERED => Found::NOTHING,
-        MAX_TIMESTAMP => highest_timestamp(log).unwrap_or(Found::NOTHING),
-        _ => first_at(log, timestamp).unwrap_or(Found::NOTHING),
+        MAX_TIMESTAMP => found(records.and_then(|records| records.highest_timestamp())),
+        _ => found(records.and_then(|records| records.first_at(timestamp))),
     }
-}
-
-/// The first record at or after `timestamp`, from the log start on, as Kafka finds it:
-/// the first batch whose highest timestamp reaches it, and the first record in it that does.
-fn first_at(log: &Log, timestamp: i64) -> Option<Found> {
-    stored(log)
-        .filter(|(_, header)| header.max_timestamp >= timestamp)
-        .find_map(|(bytes, header)| {
-            records(bytes, header)
-                .find(|(offset, time)| *time >= timestamp && *offset >= i64::from(log.log_start()))
-                .map(|(offset, time)| Found {
-                    timestamp: time,
-                    offset,
-                    leader_epoch: header.leader_epoch,
-                })
-        })
-}
-
-/// The record with the highest timestamp, as Kafka finds it: the first batch with the highest timestamp of all,
-/// and the first record in it with that timestamp.
-fn highest_timestamp(log: &Log) -> Option<Found> {
-    let (bytes, header) = stored(log).fold(None, |highest: Option<(&Bytes, StoredHeader)>, batch| match highest {
-        Some(highest) if highest.1.max_timestamp >= batch.1.max_timestamp => Some(highest),
-        _ => Some(batch),
-    })?;
-    records(bytes, header)
-        .find(|(_, time)| *time == header.max_timestamp)
-        .map(|(offset, time)| Found {
-            timestamp: time,
-            offset,
-            leader_epoch: header.leader_epoch,
-        })
-}
-
-/// The stored batches of the log that hold a record at or after the log start, with their headers.
-fn stored(log: &Log) -> impl Iterator<Item = (&Bytes, StoredHeader)> {
-    log.stretches().iter().filter_map(move |stretch| match stretch {
-        Stretch::Stored(batch) if batch.next_offset().is_none_or(|next| next > log.log_start()) => {
-            StoredHeader::read(batch.bytes()).map(|header| (batch.bytes(), header))
-        }
-        _ => None,
-    })
-}
-
-/// The offset and the timestamp of each record of a stored batch.
-/// A batch that keeps the time of its append gives every record that time.
-fn records(bytes: &Bytes, header: StoredHeader) -> impl Iterator<Item = (i64, i64)> {
-    RecordBatch::decode_all(bytes)
-        .unwrap_or_default()
-        .into_iter()
-        .flat_map(|batch| batch.records)
-        .filter_map(move |record| {
-            let offset = i64::try_from(record.offset?.value()).ok()?;
-            let time = if header.log_append_time {
-                header.max_timestamp
-            } else {
-                record.timestamp?
-            };
-            Some((offset, time))
-        })
 }
 
 /// The answer for a partition that the node cannot answer for.

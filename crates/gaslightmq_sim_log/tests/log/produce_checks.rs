@@ -151,7 +151,7 @@ fn the_log_writes_the_offset_and_the_leader_epoch_into_a_batch_and_the_time_of_t
         version: FETCH_V12,
         at: produced_at,
     };
-    let Fetched::Answer(fetched) = log.fetch(&world, asked, orders_0.fetch_at(0)) else {
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, orders_0.fetch_at(0)) else {
         anyhow::bail!("a Fetch that waits for no time does not wait");
     };
     let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();

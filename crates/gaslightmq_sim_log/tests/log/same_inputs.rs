@@ -70,7 +70,7 @@ fn the_same_calls_at_the_same_instants_give_the_same_bytes() -> anyhow::Result<(
             version: LIST_OFFSETS_V9,
             at: later,
         };
-        let listed = log.list_offsets(&world, asked, &orders_0.list_offsets(&[EARLIEST]));
+        let listed = log.list_offsets(&mut world, asked, &orders_0.list_offsets(&[EARLIEST]));
         let api = Api::of::<ListOffsetsRequest>(LIST_OFFSETS_V9);
         responses.push(Response::new(api, CORRELATION_ID, &listed)?.frame().to_bytes());
 
@@ -79,7 +79,7 @@ fn the_same_calls_at_the_same_instants_give_the_same_bytes() -> anyhow::Result<(
             version: FETCH_V12,
             at: later,
         };
-        let Fetched::Answer(fetched) = log.fetch(&world, asked, orders_0.fetch_at(1)) else {
+        let Fetched::Answer(fetched) = log.fetch(&mut world, asked, orders_0.fetch_at(1)) else {
             anyhow::bail!("a Fetch that waits for no time does not wait");
         };
         let api = Api::of::<FetchRequest>(FETCH_V12);

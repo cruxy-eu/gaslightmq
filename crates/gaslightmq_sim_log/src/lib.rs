@@ -45,7 +45,7 @@
 //!     .with_topics(vec![FetchTopic::default().with_topic(wire_name()).with_partitions(vec![
 //!         FetchPartition::default().with_partition(0).with_fetch_offset(0).with_partition_max_bytes(1 << 20),
 //!     ])]);
-//! let Fetched::Waits(wait) = log.fetch(&world, Asked { node: broker, version: 12, at: Instant::ZERO }, fetch) else {
+//! let Fetched::Waits(wait) = log.fetch(&mut world, Asked { node: broker, version: 12, at: Instant::ZERO }, fetch) else {
 //!     unreachable!("orders/0 is empty")
 //! };
 //! assert_eq!(wait.until(), Instant::ZERO + Duration::from_millis(500));
@@ -59,7 +59,7 @@
 //! let produced = log.produce(&mut world, Asked { node: broker, version: 11, at: later }, &produce);
 //! assert_eq!(produced.responses[0].partition_responses[0].base_offset, 0);
 //!
-//! let Fetched::Answer(fetched) = log.fetch_again(&world, wait, later) else { unreachable!("orders/0 has a record") };
+//! let Fetched::Answer(fetched) = log.fetch_again(&mut world, wait, later) else { unreachable!("orders/0 has a record") };
 //! let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();
 //! assert_eq!(RecordBatch::decode_all(&records)?[0].records[0].value, Some(Bytes::from("order 1")));
 //! # Ok::<(), gaslightmq_wire::DecodeError>(())
@@ -75,8 +75,10 @@
 //! A retry of one of the last batches of a producer is answered with the offset that the batch got the first time,
 //! as Kafka answers it, and is not appended again.
 //!
-//! This version reads the batches that the World stores. Virtual records come next:
-//! a Fetch stops at the first virtual record that it meets.
+//! Virtual records lie in the log as the World places them: the existing ones from offset 0, and the arriving ones
+//! after every batch that is there when they arrive. Their batches are stable: an existing batch starts at a multiple of
+//! its size, and the arriving records of one tick of the clock of the World form one batch, which is there at the
+//! next tick. A Fetch at the end of a partition with arriving records [wakes](FetchWait::wakes_at) at that tick.
 //!
 //! # No IO
 //!
@@ -91,17 +93,21 @@ mod list_offsets;
 mod partition;
 mod produce;
 mod producer_id;
+mod records;
 
 pub use fetch::{FetchWait, Fetched};
 
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_virtual_log::VirtualTopic;
 use gaslightmq_wire::messages::{
     DeleteRecordsRequest, DeleteRecordsResponse, FetchRequest, InitProducerIdRequest, InitProducerIdResponse,
     ListOffsetsRequest, ListOffsetsResponse, OffsetForLeaderEpochRequest, OffsetForLeaderEpochResponse, ProduceRequest,
     ProduceResponse,
 };
 use gaslightmq_world::World;
+
+use crate::records::VirtualTopics;
 
 /// Which node a request arrived at, at which version of its API, and when, on the clock of the World.
 ///
@@ -123,17 +129,34 @@ pub struct Asked {
 /// Each call takes the request of a client and answers it as a broker of Kafka does, from the World and onto it:
 /// a Produce appends to the log of a partition, and a Fetch reads from it.
 /// A Produce with `acks=0` gets a response too, which nobody sends: a client that asks for no response gets none.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClusterLog {}
+///
+/// The log holds the [virtual topics](VirtualTopic) of its World, which make the virtual records that the World
+/// places in its logs. Every call first brings the arriving records into the logs, up to the instant that it is asked
+/// at, so the World changes with the clock as each call sees it, and with no call between.
+#[derive(Debug, Clone, Default)]
+pub struct ClusterLog {
+    topics: VirtualTopics,
+}
 
 impl ClusterLog {
-    /// The log of a cluster whose records are the batches that its World stores.
+    /// The log of a cluster whose records are the batches that its World stores, and no virtual records.
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
-    /// Append the batch of each partition of a Produce to its log.
+    /// The log makes the virtual records of `topic`, which the World places in the logs of its partitions.
+    ///
+    /// A topic of the World whose records are virtual and that the log has no virtual topic for is read up to its
+    /// first virtual record.
+    #[must_use]
+    pub fn with_virtual_topic(mut self, topic: VirtualTopic) -> Self {
+        self.topics.insert(topic);
+        self
+    }
+
+    /// Append the batch of each partition of a Produce to its log, after the virtual records that arrived by then.
     pub fn produce(&self, world: &mut World, asked: Asked, request: &ProduceRequest) -> ProduceResponse {
+        self.topics.arrive(world, asked.at);
         produce::produce(world, asked, request)
     }
 
@@ -141,30 +164,34 @@ impl ClusterLog {
     ///
     /// The Fetch is answered at once when it finds its minimum of bytes, when a partition is answered with an error,
     /// and when it waits for no time. Otherwise it waits, and the caller [asks again](Self::fetch_again).
-    pub fn fetch(&self, world: &World, asked: Asked, request: FetchRequest) -> Fetched {
-        fetch::fetch(world, asked, request)
+    pub fn fetch(&self, world: &mut World, asked: Asked, request: FetchRequest) -> Fetched {
+        self.topics.arrive(world, asked.at);
+        fetch::fetch(&self.topics, world, asked, request)
     }
 
     /// Ask again for the records of a Fetch that waits, at `now`.
     ///
     /// It is answered as [`fetch`](Self::fetch) answers it, and at the end of its wait whatever it finds.
     /// Until then, it waits on, until the same instant.
-    pub fn fetch_again(&self, world: &World, wait: FetchWait, now: Instant) -> Fetched {
-        fetch::fetch_again(world, wait, now)
+    pub fn fetch_again(&self, world: &mut World, wait: FetchWait, now: Instant) -> Fetched {
+        self.topics.arrive(world, now);
+        fetch::fetch_again(&self.topics, world, wait, now)
     }
 
     /// Find the offsets that a `ListOffsets` asks for: the log start, the end, or the first offset at a time.
-    pub fn list_offsets(&self, world: &World, asked: Asked, request: &ListOffsetsRequest) -> ListOffsetsResponse {
-        list_offsets::list_offsets(world, asked, request)
+    pub fn list_offsets(&self, world: &mut World, asked: Asked, request: &ListOffsetsRequest) -> ListOffsetsResponse {
+        self.topics.arrive(world, asked.at);
+        list_offsets::list_offsets(&self.topics, world, asked, request)
     }
 
     /// Find where each leader epoch that an `OffsetForLeaderEpoch` names ends in the log.
     pub fn offset_for_leader_epoch(
         &self,
-        world: &World,
+        world: &mut World,
         asked: Asked,
         request: &OffsetForLeaderEpochRequest,
     ) -> OffsetForLeaderEpochResponse {
+        self.topics.arrive(world, asked.at);
         leader_epoch::offset_for_leader_epoch(world, asked, request)
     }
 
@@ -175,6 +202,7 @@ impl ClusterLog {
         asked: Asked,
         request: &DeleteRecordsRequest,
     ) -> DeleteRecordsResponse {
+        self.topics.arrive(world, asked.at);
         delete_records::delete_records(world, asked, request)
     }
 

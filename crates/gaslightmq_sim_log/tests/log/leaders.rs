@@ -95,7 +95,7 @@ fn offset_for_leader_epoch_says_where_each_epoch_ends_after_the_leader_moved_and
         version: OFFSET_FOR_LEADER_EPOCH_V4,
         at: Instant::ZERO,
     };
-    let ends: Vec<(i16, i32, i64)> = log.offset_for_leader_epoch(&world, asked, &request).topics[0]
+    let ends: Vec<(i16, i32, i64)> = log.offset_for_leader_epoch(&mut world, asked, &request).topics[0]
         .partitions
         .iter()
         .map(|partition| (partition.error_code, partition.leader_epoch, partition.end_offset))
@@ -110,7 +110,7 @@ fn offset_for_leader_epoch_says_where_each_epoch_ends_after_the_leader_moved_and
             (UNKNOWN_LEADER_EPOCH, NO_EPOCH, NO_OFFSET),
         ]
     );
-    let at_one = log.offset_for_leader_epoch(&world, Asked { node: one, ..asked }, &request);
+    let at_one = log.offset_for_leader_epoch(&mut world, Asked { node: one, ..asked }, &request);
     assert_eq!(at_one.topics[0].partitions[0].error_code, NOT_LEADER_OR_FOLLOWER);
 
     // The log loses offset 1 on: epoch 1 is gone, and epochs 0 and 1 end at 1, where epoch 2 starts.
@@ -121,7 +121,7 @@ fn offset_for_leader_epoch_says_where_each_epoch_ends_after_the_leader_moved_and
     world.apply(truncated, Instant::ZERO)?;
     let unknown_current = -1;
     let request = orders_0.offset_for_leader_epoch(&[(0, unknown_current), (1, unknown_current)]);
-    let ends: Vec<(i16, i32, i64)> = log.offset_for_leader_epoch(&world, asked, &request).topics[0]
+    let ends: Vec<(i16, i32, i64)> = log.offset_for_leader_epoch(&mut world, asked, &request).topics[0]
         .partitions
         .iter()
         .map(|partition| (partition.error_code, partition.leader_epoch, partition.end_offset))
@@ -185,7 +185,7 @@ fn a_fetch_learns_where_its_log_diverges_and_that_its_epoch_is_fenced() -> anyho
         version: FETCH_V16,
         at: Instant::ZERO,
     };
-    let Fetched::Answer(fetched) = log.fetch(&world, asked, fetch.clone()) else {
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, fetch.clone()) else {
         anyhow::bail!("a diverging log is answered at once");
     };
     let diverging = &fetched.responses[0].partitions[0].diverging_epoch;
@@ -193,7 +193,7 @@ fn a_fetch_learns_where_its_log_diverges_and_that_its_epoch_is_fenced() -> anyho
 
     // A consumer that still knows epoch 1 is fenced, and told who leads under which epoch.
     fetch.topics[0].partitions[0].current_leader_epoch = 1;
-    let Fetched::Answer(fenced) = log.fetch(&world, asked, fetch) else {
+    let Fetched::Answer(fenced) = log.fetch(&mut world, asked, fetch) else {
         anyhow::bail!("an error is answered at once");
     };
     let partition = &fenced.responses[0].partitions[0];
