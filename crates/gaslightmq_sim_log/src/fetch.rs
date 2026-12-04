@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use gaslightmq_clock::{Duration, Instant};
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::fetch_request::FetchPartition;
@@ -10,10 +10,11 @@ use gaslightmq_wire::messages::fetch_response::{
     EpochEndOffset, FetchableTopicResponse, LeaderIdAndEpoch, PartitionData,
 };
 use gaslightmq_wire::messages::{FetchRequest, FetchResponse};
-use gaslightmq_world::{Log, Stretch, World};
+use gaslightmq_world::World;
 
 use crate::Asked;
 use crate::partition::{NONE, code, current_leader, end_of_epoch, led_by, partition_of, topic_named, topic_with_id};
+use crate::records::VirtualTopics;
 
 /// The first version of Fetch that names a topic by its ID.
 const TOPIC_IDS: i16 = 13;
@@ -30,7 +31,7 @@ pub enum Fetched {
     /// The response, to send now.
     Answer(FetchResponse),
     /// The Fetch waits for records. Ask [again](crate::ClusterLog::fetch_again) when one of its partitions changed,
-    /// and at the end of its wait.
+    /// and at the instant at which it [wakes](FetchWait::wakes_at).
     Waits(FetchWait),
 }
 
@@ -40,10 +41,17 @@ pub struct FetchWait {
     asked: Asked,
     request: FetchRequest,
     until: Instant,
+    wakes_at: Instant,
     partitions: BTreeSet<TopicPartition>,
 }
 
 impl FetchWait {
+    /// The instant at which to ask again, whatever else happens: the next tick at which virtual records arrive in a
+    /// partition that the Fetch waits for, or the end of the wait, whichever comes first.
+    pub fn wakes_at(&self) -> Instant {
+        self.wakes_at
+    }
+
     /// The instant at which the wait ends, and the Fetch gets its response whatever it finds.
     pub fn until(&self) -> Instant {
         self.until
@@ -65,21 +73,28 @@ impl FetchWait {
     }
 }
 
-pub(crate) fn fetch(world: &World, asked: Asked, request: FetchRequest) -> Fetched {
+pub(crate) fn fetch(topics: &VirtualTopics, world: &World, asked: Asked, request: FetchRequest) -> Fetched {
     let wait = Duration::from_millis(u64::try_from(request.max_wait_ms).unwrap_or(0));
     let until = asked.at.checked_add(wait).unwrap_or(Instant::MAX);
-    answer_or_wait(world, asked, request, until, asked.at)
+    answer_or_wait(topics, world, asked, request, until, asked.at)
 }
 
-pub(crate) fn fetch_again(world: &World, wait: FetchWait, now: Instant) -> Fetched {
-    answer_or_wait(world, wait.asked, wait.request, wait.until, now)
+pub(crate) fn fetch_again(topics: &VirtualTopics, world: &World, wait: FetchWait, now: Instant) -> Fetched {
+    answer_or_wait(topics, world, wait.asked, wait.request, wait.until, now)
 }
 
-fn answer_or_wait(world: &World, asked: Asked, request: FetchRequest, until: Instant, now: Instant) -> Fetched {
+fn answer_or_wait(
+    topics: &VirtualTopics,
+    world: &World,
+    asked: Asked,
+    request: FetchRequest,
+    until: Instant,
+    now: Instant,
+) -> Fetched {
     if !FULL_FETCH.contains(&request.session_epoch) {
         return Fetched::Answer(FetchResponse::default().with_error_code(code(ErrorCode::FETCH_SESSION_ID_NOT_FOUND)));
     }
-    let read = read(world, Asked { at: now, ..asked }, &request);
+    let read = read(topics, world, Asked { at: now, ..asked }, &request);
     let enough = usize::try_from(request.min_bytes).map_or(true, |min| read.bytes >= min);
     if now >= until || read.partitions.is_empty() || enough || read.answered_now {
         return Fetched::Answer(
@@ -88,10 +103,16 @@ fn answer_or_wait(world: &World, asked: Asked, request: FetchRequest, until: Ins
                 .with_responses(read.responses),
         );
     }
+    let wakes_at = read
+        .partitions
+        .iter()
+        .filter_map(|partition| topics.next_arrival(world, partition, now))
+        .fold(until, Instant::min);
     Fetched::Waits(FetchWait {
         asked,
         request,
         until,
+        wakes_at,
         partitions: read.partitions,
     })
 }
@@ -107,7 +128,7 @@ struct Read {
     answered_now: bool,
 }
 
-fn read(world: &World, asked: Asked, request: &FetchRequest) -> Read {
+fn read(topics: &VirtualTopics, world: &World, asked: Asked, request: &FetchRequest) -> Read {
     let by_id = asked.version >= TOPIC_IDS;
     let mut read = Read {
         responses: Vec::new(),
@@ -132,7 +153,16 @@ fn read(world: &World, asked: Asked, request: &FetchRequest) -> Read {
                     let found = partition.as_ref().map(|partition| {
                         (
                             partition,
-                            read_partition(world, asked, request, partition, asked_for, room, read.bytes == 0),
+                            read_partition(
+                                topics,
+                                world,
+                                asked,
+                                request,
+                                partition,
+                                asked_for,
+                                room,
+                                read.bytes == 0,
+                            ),
                         )
                     });
                     match found {
@@ -161,7 +191,12 @@ fn read(world: &World, asked: Asked, request: &FetchRequest) -> Read {
 }
 
 /// The records of one partition from the offset that the Fetch asks for, after the checks of a broker of Kafka.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a partition is read with what the whole Fetch knows"
+)]
 fn read_partition(
+    topics: &VirtualTopics,
     world: &World,
     asked: Asked,
     request: &FetchRequest,
@@ -215,41 +250,13 @@ fn read_partition(
         return failed(asked_for.partition, ErrorCode::OFFSET_OUT_OF_RANGE);
     };
     let limit = usize::try_from(asked_for.partition_max_bytes).unwrap_or(0).min(room);
-    fetched.with_records(Some(batches_from(log, offset, limit, first)))
-}
-
-/// The whole batches of the log from the one that holds `offset` on, up to `limit` bytes.
-/// The first batch of a response comes whatever its size, so that a consumer always moves on.
-///
-/// This is where a Fetch meets the records of a partition, stored or virtual. It reads the stored ones,
-/// and stops at the first virtual record.
-fn batches_from(log: &Log, offset: Offset, limit: usize, first: bool) -> Bytes {
-    let mut records = BytesMut::new();
-    let from = log
-        .stretches()
-        .partition_point(|stretch| next_offset(stretch).is_some_and(|next| next <= offset));
-    for stretch in &log.stretches()[from..] {
-        let Stretch::Stored(batch) = stretch else {
-            break;
-        };
-        let bytes = batch.bytes();
-        let fits = records.len() + bytes.len() <= limit;
-        if !(fits || first && records.is_empty()) {
-            break;
-        }
-        records.extend_from_slice(bytes);
-    }
-    records.freeze()
-}
-
-/// The offset after a stretch.
-fn next_offset(stretch: &Stretch) -> Option<Offset> {
-    match stretch {
-        Stretch::Existing { records } => Offset::ZERO.checked_add(*records),
-        Stretch::Arriving {
-            base_offset, records, ..
-        } => base_offset.checked_add(*records),
-        Stretch::Stored(batch) => batch.next_offset(),
+    // Virtual records that cannot be made are a log that the broker cannot read.
+    match topics
+        .records(world, partition)
+        .map(|records| records.read(offset, limit, first))
+    {
+        Some(Ok(records)) => fetched.with_records(Some(records)),
+        Some(Err(_)) | None => failed(asked_for.partition, ErrorCode::KAFKA_STORAGE_ERROR),
     }
 }
 

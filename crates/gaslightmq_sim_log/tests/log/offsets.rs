@@ -46,7 +46,7 @@ fn list_offsets_finds_the_log_start_the_end_and_the_first_offset_at_a_time() -> 
         version: LIST_OFFSETS_V9,
         at: Instant::ZERO,
     };
-    let found: Vec<(i16, i64, i64, i32)> = log.list_offsets(&world, asked, &request).topics[0]
+    let found: Vec<(i16, i64, i64, i32)> = log.list_offsets(&mut world, asked, &request).topics[0]
         .partitions
         .iter()
         .map(|partition| {
@@ -103,7 +103,7 @@ fn a_fetch_outside_the_log_is_out_of_range() -> anyhow::Result<()> {
             version: FETCH_V12,
             at: Instant::ZERO,
         };
-        let Fetched::Answer(fetched) = log.fetch(&world, asked, orders_0.fetch_at(offset)) else {
+        let Fetched::Answer(fetched) = log.fetch(&mut world, asked, orders_0.fetch_at(offset)) else {
             anyhow::bail!("a Fetch that waits for no time does not wait");
         };
         let partition = &fetched.responses[0].partitions[0];
@@ -161,7 +161,7 @@ fn delete_records_moves_the_log_start_forward_and_never_beyond_the_end() -> anyh
         version: FETCH_V12,
         at: Instant::ZERO,
     };
-    let Fetched::Answer(fetched) = log.fetch(&world, asked, orders_0.fetch_at(0)) else {
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, orders_0.fetch_at(0)) else {
         anyhow::bail!("a Fetch that waits for no time does not wait");
     };
     assert_eq!(fetched.responses[0].partitions[0].error_code, OFFSET_OUT_OF_RANGE);

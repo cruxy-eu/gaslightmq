@@ -7,7 +7,7 @@ use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
 use gaslightmq_wire::{Record, RecordBatch};
 use gaslightmq_world::{TopicStart, World, WorldStart};
 
-use crate::support::PartitionRequests;
+use crate::support::{FetchSteps, PartitionRequests};
 
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
@@ -46,7 +46,7 @@ fn a_consumer_reads_what_a_producer_appended() -> anyhow::Result<()> {
         version: FETCH_V12,
         at: Instant::ZERO,
     };
-    let Fetched::Answer(fetched) = log.fetch(&world, asked, orders_0.fetch_at(1)) else {
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, orders_0.fetch_at(1)) else {
         anyhow::bail!("a Fetch that waits for no time does not wait");
     };
 
@@ -95,23 +95,23 @@ fn a_consumer_at_the_end_waits_until_a_producer_appends_or_its_wait_ends() -> an
     };
 
     // Nobody produces: the wait ends after its maximum, with no records.
-    let Fetched::Waits(wait) = log.fetch(&world, asked, fetch.clone()) else {
+    let Fetched::Waits(wait) = log.fetch(&mut world, asked, fetch.clone()) else {
         anyhow::bail!("orders/0 is empty, so the Fetch waits");
     };
     assert_eq!(wait.until(), Instant::ZERO + max_wait);
     assert_eq!(wait.partitions().iter().collect::<Vec<_>>(), [&orders_0]);
     let halfway = Instant::ZERO + max_wait / 2;
-    let Fetched::Waits(wait) = log.fetch_again(&world, wait, halfway) else {
+    let Fetched::Waits(wait) = log.fetch_again(&mut world, wait, halfway) else {
         anyhow::bail!("nothing changed, so the Fetch waits on");
     };
     assert_eq!(wait.until(), Instant::ZERO + max_wait);
-    let Fetched::Answer(timed_out) = log.fetch_again(&world, wait, Instant::ZERO + max_wait) else {
+    let Fetched::Answer(timed_out) = log.fetch_again(&mut world, wait, Instant::ZERO + max_wait) else {
         anyhow::bail!("the wait is over");
     };
     assert_eq!(timed_out.responses[0].partitions[0].records, Some(Bytes::new()));
 
     // A producer appends while the consumer waits: the consumer gets the record when it asks again.
-    let Fetched::Waits(wait) = log.fetch(&world, asked, fetch) else {
+    let Fetched::Waits(wait) = log.fetch(&mut world, asked, fetch) else {
         anyhow::bail!("orders/0 is still empty");
     };
     let order = RecordBatch::new(vec![Record::new("order 1")]).encode()?;
@@ -121,7 +121,7 @@ fn a_consumer_at_the_end_waits_until_a_producer_appends_or_its_wait_ends() -> an
         at: halfway,
     };
     log.produce(&mut world, produce_asked, &orders_0.produce(order));
-    let Fetched::Answer(fetched) = log.fetch_again(&world, wait, halfway) else {
+    let Fetched::Answer(fetched) = log.fetch_again(&mut world, wait, halfway) else {
         anyhow::bail!("orders/0 has a record now");
     };
     let records = RecordBatch::decode_all(&fetched.responses[0].partitions[0].records.clone().unwrap_or_default())?;
@@ -154,31 +154,33 @@ fn a_fetch_takes_whole_batches_up_to_its_limits_and_always_the_first_one() -> an
     let cases = [
         (
             "a partition limit of two and a half batches",
-            orders_0.fetch_at(0).with_max_bytes(two_and_a_half * 2),
-            two_and_a_half,
+            orders_0
+                .fetch_at(0)
+                .in_all_at_most(two_and_a_half * 2)
+                .at_most(two_and_a_half),
             2,
         ),
         (
             "a response limit of two and a half batches",
-            orders_0.fetch_at(0).with_max_bytes(two_and_a_half),
-            two_and_a_half * 2,
+            orders_0
+                .fetch_at(0)
+                .in_all_at_most(two_and_a_half)
+                .at_most(two_and_a_half * 2),
             2,
         ),
         (
             "limits of half a batch, which still take the first",
-            orders_0.fetch_at(0).with_max_bytes(half),
-            half,
+            orders_0.fetch_at(0).in_all_at_most(half).at_most(half),
             1,
         ),
     ];
-    for (case, mut fetch, partition_max_bytes, batches) in cases {
-        fetch.topics[0].partitions[0].partition_max_bytes = partition_max_bytes;
+    for (case, fetch, batches) in cases {
         let asked = Asked {
             node: broker,
             version: FETCH_V12,
             at: Instant::ZERO,
         };
-        let Fetched::Answer(fetched) = log.fetch(&world, asked, fetch) else {
+        let Fetched::Answer(fetched) = log.fetch(&mut world, asked, fetch) else {
             anyhow::bail!("a Fetch that waits for no time does not wait");
         };
         let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();

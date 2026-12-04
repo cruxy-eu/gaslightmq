@@ -10,3 +10,4 @@ mod offsets;
 mod produce_and_fetch;
 mod produce_checks;
 mod same_inputs;
+mod virtual_records;
