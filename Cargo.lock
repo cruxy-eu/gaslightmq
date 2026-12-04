@@ -2555,6 +2555,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "gaslightmq_clock",
+ "gaslightmq_field",
  "gaslightmq_incident",
  "gaslightmq_kernel",
  "gaslightmq_wire",

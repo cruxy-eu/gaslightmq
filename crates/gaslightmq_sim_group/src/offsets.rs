@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_wire::messages::offset_commit_request::OffsetCommitRequestPartition;
 use gaslightmq_wire::messages::offset_commit_response::{OffsetCommitResponsePartition, OffsetCommitResponseTopic};
 use gaslightmq_wire::messages::offset_fetch_response::{
     OffsetFetchResponseGroup, OffsetFetchResponsePartition, OffsetFetchResponsePartitions, OffsetFetchResponseTopic,
@@ -11,7 +12,8 @@ use gaslightmq_wire::messages::offset_fetch_response::{
 use gaslightmq_wire::messages::{
     OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest, OffsetFetchResponse, TopicName as WireTopicName,
 };
-use gaslightmq_world::{ClassicGroupState, Group, GroupMembers, World};
+use gaslightmq_wire::protocol::StrBytes;
+use gaslightmq_world::{ClassicGroupState, CommittedOffset, Group, GroupMembers, World};
 
 use crate::arrived::Arrived;
 use crate::coordinator::{GroupCoordinator, coordinated};
@@ -42,7 +44,7 @@ impl GroupCoordinator {
                     .map(|partition| {
                         let index = partition.partition_index;
                         let error = match &allowed {
-                            Ok(id) => commit(world, id, &topic.name, index, partition.committed_offset).err(),
+                            Ok(id) => commit(world, id, &topic.name, arrived.version, partition).err(),
                             Err(error) => Some(*error),
                         };
                         OffsetCommitResponsePartition::default()
@@ -149,10 +151,13 @@ impl GroupCoordinator {
                         .map(|TopicOffsets { name, partitions }| {
                             let partitions = partitions
                                 .into_iter()
-                                .map(|(partition, offset)| {
+                                .map(|(partition, committed)| {
+                                    let (offset, epoch, metadata) = fetched_fields(version, committed);
                                     OffsetFetchResponsePartitions::default()
                                         .with_partition_index(partition)
                                         .with_committed_offset(offset)
+                                        .with_committed_leader_epoch(epoch)
+                                        .with_metadata(Some(metadata))
                                 })
                                 .collect();
                             OffsetFetchResponseTopics::default()
@@ -206,10 +211,13 @@ impl GroupCoordinator {
             .map(|TopicOffsets { name, partitions }| {
                 let partitions = partitions
                     .into_iter()
-                    .map(|(partition, offset)| {
+                    .map(|(partition, committed)| {
+                        let (offset, epoch, metadata) = fetched_fields(version, committed);
                         OffsetFetchResponsePartition::default()
                             .with_partition_index(partition)
                             .with_committed_offset(offset)
+                            .with_committed_leader_epoch(epoch)
+                            .with_metadata(Some(metadata))
                     })
                     .collect();
                 OffsetFetchResponseTopic::default()
@@ -223,10 +231,28 @@ impl GroupCoordinator {
     }
 }
 
-/// The committed offsets of a group on the partitions of one topic: `-1` for a partition without one.
+/// The committed offsets of a group on the partitions of one topic, and `None` for a partition without one.
 struct TopicOffsets {
     name: WireTopicName,
-    partitions: Vec<(i32, i64)>,
+    partitions: Vec<(i32, Option<CommittedOffset>)>,
+}
+
+/// The offset, the leader epoch and the metadata that a fetch answers for a partition: `-1`, `-1` and an empty
+/// string for a partition without an offset, and from version 5 the leader epoch of the commit.
+fn fetched_fields(version: i16, committed: Option<CommittedOffset>) -> (i64, i32, StrBytes) {
+    let Some(committed) = committed else {
+        return (-1, -1, StrBytes::default());
+    };
+    let epoch = if version >= 5 {
+        LeaderEpoch::to_wire(committed.leader_epoch)
+    } else {
+        -1
+    };
+    (
+        Offset::to_wire(Some(committed.offset)),
+        epoch,
+        text(&committed.metadata),
+    )
 }
 
 /// The committed offsets of a group, by topic and partition, on the partitions `asked`, or on all of them.
@@ -242,14 +268,10 @@ fn fetched(
 ) -> Result<Vec<TopicOffsets>, ErrorCode> {
     let id = coordinated(world, node, group)?;
     let committed = world.group(&id).map(Group::committed).cloned().unwrap_or_default();
-    let offset = |topic: &str, partition: i32| -> i64 {
-        let Ok(topic) = TopicName::new(topic) else { return -1 };
-        let Ok(partition) = PartitionNumber::try_from(partition) else {
-            return -1;
-        };
-        committed
-            .get(&topic.partition(partition))
-            .map_or(-1, |offset| Offset::to_wire(Some(*offset)))
+    let offset = |topic: &str, partition: i32| -> Option<CommittedOffset> {
+        let topic = TopicName::new(topic).ok()?;
+        let partition = PartitionNumber::try_from(partition).ok()?;
+        committed.get(&topic.partition(partition)).cloned()
     };
     if let Some(asked) = asked {
         return Ok(asked
@@ -263,13 +285,13 @@ fn fetched(
             })
             .collect());
     }
-    let mut topics: BTreeMap<String, Vec<(i32, i64)>> = BTreeMap::new();
-    for (partition, offset) in &committed {
+    let mut topics: BTreeMap<String, Vec<(i32, Option<CommittedOffset>)>> = BTreeMap::new();
+    for (partition, offset) in committed {
         let number = i32::try_from(partition.partition().value()).unwrap_or(i32::MAX);
         topics
             .entry(partition.topic().as_str().to_owned())
             .or_default()
-            .push((number, Offset::to_wire(Some(*offset))));
+            .push((number, Some(offset)));
     }
     Ok(topics
         .into_iter()
@@ -280,12 +302,20 @@ fn fetched(
         .collect())
 }
 
-/// Commit `offset` on a partition of the World, or forget the offset for a negative one.
+/// Commit the offset of `asked` on a partition of the World, with its leader epoch from version 6 and its metadata,
+/// or forget the offset for a negative one.
 ///
 /// # Errors
 ///
 /// `UNKNOWN_TOPIC_OR_PARTITION` for a partition that the World does not have.
-fn commit(world: &mut World, group: &GroupId, topic: &str, partition: i32, offset: i64) -> Result<(), ErrorCode> {
+fn commit(
+    world: &mut World,
+    group: &GroupId,
+    topic: &str,
+    version: i16,
+    asked: &OffsetCommitRequestPartition,
+) -> Result<(), ErrorCode> {
+    let (partition, offset) = (asked.partition_index, asked.committed_offset);
     let unknown = ErrorCode::UNKNOWN_TOPIC_OR_PARTITION;
     let topic = TopicName::new(topic).map_err(|_| unknown)?;
     let partition = PartitionNumber::try_from(partition).map_err(|_| unknown)?;
@@ -295,7 +325,19 @@ fn commit(world: &mut World, group: &GroupId, topic: &str, partition: i32, offse
     }
     let group = world.group_or_insert(group);
     match Offset::from_wire(offset) {
-        Ok(Some(offset)) => group.commit(partition, offset),
+        Ok(Some(offset)) => {
+            let leader_epoch = if version >= 6 {
+                LeaderEpoch::from_wire(asked.committed_leader_epoch).ok().flatten()
+            } else {
+                None
+            };
+            let committed = CommittedOffset {
+                offset,
+                leader_epoch,
+                metadata: asked.committed_metadata.as_deref().unwrap_or_default().to_owned(),
+            };
+            group.commit(partition, committed);
+        }
         _ => group.uncommit(&partition),
     }
     Ok(())

@@ -25,7 +25,7 @@ use gaslightmq_wire::messages::{
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Api, Response};
-use gaslightmq_world::{ClassicGroupState, Generation, Group, TopicStart, World, WorldStart};
+use gaslightmq_world::{ClassicGroupState, CommittedOffset, Generation, Group, TopicStart, World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const JOIN_VERSION: i16 = 9;
@@ -45,6 +45,11 @@ const INITIAL_DELAY: Duration = Duration::from_secs(3);
 /// The `client.id` of the consumers of the group `payments`.
 const PAYMENTS_CONSUMER: &str = "consumer-payments-1";
 const SECOND_PAYMENTS_CONSUMER: &str = "consumer-payments-2";
+/// The host that the consumer of the group `payments` connects from.
+const PAYMENTS_HOST: &str = "10.0.4.27";
+/// What a consumer commits with its offsets.
+const COMMITTED_LEADER_EPOCH: i32 = 4;
+const COMMITTED_METADATA: &str = "after order 41";
 const SUBSCRIPTION: &[u8] = b"subscribes to orders";
 const ASSIGNMENT_ONE: &[u8] = b"orders/0";
 const ASSIGNMENT_TWO: &[u8] = b"orders/1";
@@ -119,6 +124,7 @@ fn one_member_joins_and_syncs() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: None,
         at: Instant::ZERO,
     };
 
@@ -204,6 +210,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: None,
         at: Instant::ZERO,
     };
 
@@ -230,6 +237,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
     let second_comes = stable + Duration::from_secs(2);
     let second = Arrived {
         client: Some(ClientId::new(SECOND_PAYMENTS_CONSUMER)?),
+        host: None,
         at: second_comes,
         ..first.clone()
     };
@@ -334,6 +342,7 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: None,
         at: Instant::ZERO,
     };
 
@@ -416,6 +425,7 @@ fn members_leave() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: None,
         at: Instant::ZERO,
     };
     coordinator.join(&mut world, &join_at, &join_request(""));
@@ -492,6 +502,10 @@ fn members_leave() -> anyhow::Result<()> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test commits and refuses commits, then fetches what it committed in both layouts of the request"
+)]
 fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
     let orders = TopicName::new("orders")?;
     let start = WorldStart::new(CLUSTER).with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?));
@@ -502,6 +516,7 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: None,
+        host: None,
         at: Instant::ZERO,
     };
     coordinator.join(&mut world, &join_at, &join_request(""));
@@ -536,7 +551,9 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
                     .with_partitions(vec![
                         OffsetCommitRequestPartition::default()
                             .with_partition_index(partition)
-                            .with_committed_offset(offset),
+                            .with_committed_offset(offset)
+                            .with_committed_leader_epoch(COMMITTED_LEADER_EPOCH)
+                            .with_committed_metadata(Some(StrBytes::from_static_str(COMMITTED_METADATA))),
                     ]),
             ])
     };
@@ -559,9 +576,14 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
         .map(Group::committed)
         .cloned()
         .unwrap_or_default();
+    let forty_two = CommittedOffset {
+        offset: Offset::from(42),
+        leader_epoch: Some(LeaderEpoch::from(4)),
+        metadata: COMMITTED_METADATA.to_owned(),
+    };
     assert_eq!(
         committed,
-        [(orders.partition(PartitionNumber::from(0)), Offset::from(42))].into()
+        [(orders.partition(PartitionNumber::from(0)), forty_two)].into()
     );
 
     // A fetch of version 8 or later asks about groups; one of a group that the node does not coordinate is refused.
@@ -584,9 +606,19 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
     assert_eq!(
         partitions
             .iter()
-            .map(|partition| (partition.partition_index, partition.committed_offset))
+            .map(|partition| {
+                (
+                    partition.partition_index,
+                    partition.committed_offset,
+                    partition.committed_leader_epoch,
+                    partition.metadata.as_deref(),
+                )
+            })
             .collect::<Vec<_>>(),
-        [(0, 42), (1, -1)]
+        [
+            (0, 42, COMMITTED_LEADER_EPOCH, Some(COMMITTED_METADATA)),
+            (1, -1, -1, Some(""))
+        ]
     );
 
     // A fetch of version 7 asks about one group, here about every partition with an offset.
@@ -609,6 +641,7 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: Some(PAYMENTS_HOST.parse()?),
         at: Instant::ZERO,
     };
     coordinator.join(&mut world, &join_at, &join_request(""));
@@ -628,7 +661,9 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
     let described_member = DescribedGroupMember::default()
         .with_member_id(text(&member))
-        .with_client_id(StrBytes::from_static_str(PAYMENTS_CONSUMER));
+        .with_client_id(StrBytes::from_static_str(PAYMENTS_CONSUMER))
+        // Kafka writes the host as Java writes an address.
+        .with_client_host(StrBytes::from_static_str("/10.0.4.27"));
     assert_eq!(
         response.groups[0],
         DescribedGroup::default()
@@ -709,6 +744,7 @@ fn find_coordinator_follows_the_world() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: None,
+        host: None,
         at: Instant::ZERO,
     };
     let handled = coordinator.join(&mut world, &elsewhere, &join_request(""));
@@ -773,6 +809,7 @@ fn a_rebalance_incident_makes_every_member_join_again() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: None,
+        host: None,
         at: Instant::ZERO,
     };
     coordinator.join(&mut world, &join_at, &join_request(""));
@@ -824,6 +861,7 @@ fn a_static_member_that_joins_again_keeps_its_place() -> anyhow::Result<()> {
         node: BrokerId::from(1),
         version: JOIN_VERSION,
         client: None,
+        host: None,
         at: Instant::ZERO,
     };
     let join = join_request("").with_group_instance_id(Some(StrBytes::from_static_str("etl-0")));
@@ -874,6 +912,7 @@ fn every_answer_encodes_at_the_version_of_its_request() -> anyhow::Result<()> {
             node: BrokerId::from(1),
             version,
             client: None,
+            host: None,
             at: Instant::ZERO,
         };
         let join = join_request("").with_group_instance_id((version >= 5).then(|| StrBytes::from_static_str("etl-0")));
@@ -924,6 +963,7 @@ fn the_same_requests_give_the_same_answers() -> anyhow::Result<()> {
                 node: BrokerId::from(1),
                 version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
                 client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+                host: None,
                 at: Instant::ZERO + Duration::from_secs(second),
             };
             seen.push(format!("{:?}", coordinator.join(&mut world, &at, &join_request(""))));
@@ -948,6 +988,7 @@ fn a_forgotten_call_gets_no_answer_and_its_member_stays() -> anyhow::Result<()> 
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
         client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: None,
         at: Instant::ZERO,
     };
     coordinator.join(&mut world, &join_at, &join_request(""));

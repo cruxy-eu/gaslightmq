@@ -1,6 +1,7 @@
 //! Consumer groups: their coordinator, their members and their committed offsets.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -38,6 +39,30 @@ pub enum ClassicGroupState {
     CompletingRebalance,
 }
 
+/// What a group committed on a partition: the offset from which it goes on consuming,
+/// with the leader epoch and the metadata that the commit carried.
+///
+/// A consumer of Kafka validates its position with the leader epoch, and tools read the metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedOffset {
+    pub offset: Offset,
+    /// The leader epoch of the record before the offset, when the client knew it.
+    pub leader_epoch: Option<LeaderEpoch>,
+    /// What the client wrote with the commit. Kafka keeps no metadata as an empty string.
+    pub metadata: String,
+}
+
+impl CommittedOffset {
+    /// The offset without a leader epoch and without metadata, as a reset of the offsets commits it.
+    pub fn new(offset: Offset) -> Self {
+        Self {
+            offset,
+            leader_epoch: None,
+            metadata: String::new(),
+        }
+    }
+}
+
 /// A protocol that a member of the classic protocol speaks, with what it says in it.
 ///
 /// For a consumer, the name is an assignor, such as `range`, and the metadata is its subscription.
@@ -54,6 +79,8 @@ pub struct ClassicMember {
     pub instance: Option<GroupInstanceId>,
     /// The client ID of the client that joined.
     pub client: Option<ClientId>,
+    /// The address of the host that the client joined from, when the broker knows it.
+    pub host: Option<IpAddr>,
     /// How long the member stays after its last heartbeat.
     pub session_timeout: Duration,
     /// How long the member may take to join again once a rebalance starts.
@@ -243,7 +270,7 @@ impl GroupMembers {
 pub struct Group {
     coordinator: BrokerId,
     members: Option<GroupMembers>,
-    committed: BTreeMap<TopicPartition, Offset>,
+    committed: BTreeMap<TopicPartition, CommittedOffset>,
 }
 
 impl Group {
@@ -313,17 +340,12 @@ impl Group {
     }
 
     /// The offsets that the group committed, by partition.
-    pub fn committed(&self) -> &BTreeMap<TopicPartition, Offset> {
+    pub fn committed(&self) -> &BTreeMap<TopicPartition, CommittedOffset> {
         &self.committed
     }
 
-    /// The offsets that the group committed, to change.
-    pub fn committed_mut(&mut self) -> &mut BTreeMap<TopicPartition, Offset> {
-        &mut self.committed
-    }
-
     /// Commit `offset` on `partition`: the offset from which the group goes on consuming it.
-    pub fn commit(&mut self, partition: TopicPartition, offset: Offset) {
+    pub fn commit(&mut self, partition: TopicPartition, offset: CommittedOffset) {
         self.committed.insert(partition, offset);
     }
 

@@ -1,6 +1,7 @@
 //! `JoinGroup`: a member joins a group of the classic protocol, and waits for the next generation.
 
 use gaslightmq_clock::Duration;
+use gaslightmq_field::ClientHost;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{JoinGroupRequest, JoinGroupResponse};
 use gaslightmq_world::{ClassicGroupState, ClassicMember, ClassicProtocol, World};
@@ -17,6 +18,7 @@ use crate::response::{join_answer, join_error};
 struct Joining {
     version: i16,
     client: Option<ClientId>,
+    host: Option<ClientHost>,
     instance: Option<GroupInstanceId>,
     session_timeout: Duration,
     rebalance_timeout: Duration,
@@ -29,6 +31,7 @@ impl Joining {
         ClassicMember {
             instance: self.instance.clone(),
             client: self.client.clone(),
+            host: self.host.map(ClientHost::ip),
             session_timeout: self.session_timeout,
             rebalance_timeout: self.rebalance_timeout,
             protocols: self.protocols.clone(),
@@ -60,6 +63,7 @@ impl GroupCoordinator {
             node,
             version,
             ref client,
+            host,
             at,
         } = *arrived;
         let refuse = |error| Handled {
@@ -99,6 +103,7 @@ impl GroupCoordinator {
         let joining = Joining {
             version,
             client: client.clone(),
+            host,
             instance,
             session_timeout,
             rebalance_timeout,

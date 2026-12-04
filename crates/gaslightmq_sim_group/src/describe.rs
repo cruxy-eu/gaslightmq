@@ -155,7 +155,8 @@ fn describe(version: i16, described: DescribedGroup, group: &ClassicGroup) -> De
                         .filter(|_| version >= 4)
                         .map(|instance| text(instance.as_str())),
                 )
-                .with_client_id(text(member.client.as_ref().map_or("", ClientId::as_str)));
+                .with_client_id(text(member.client.as_ref().map_or("", ClientId::as_str)))
+                .with_client_host(text(&member.host.map_or_else(String::new, |host| format!("/{host}"))));
             match protocol {
                 Some(protocol) => described
                     .with_member_metadata(member.metadata(protocol).cloned().unwrap_or_default())

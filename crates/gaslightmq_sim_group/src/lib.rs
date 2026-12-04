@@ -46,7 +46,7 @@
 //!             .with_name(StrBytes::from_static_str("range"))
 //!             .with_metadata(Bytes::from_static(b"orders")),
 //!     ]);
-//! let arrived = Arrived { node: BrokerId::from(1), version: 9, client: None, at: Instant::ZERO };
+//! let arrived = Arrived { node: BrokerId::from(1), version: 9, client: None, host: None, at: Instant::ZERO };
 //!
 //! // From version 4, a member learns its member ID first.
 //! let handled = coordinator.join(&mut world, &arrived, &join);
@@ -66,6 +66,23 @@
 //! assert_eq!(joined, &member);
 //! assert_eq!(response.generation_id, 1);
 //! ```
+//!
+//! # The duties of the broker
+//!
+//! Whoever drives the coordinator, the broker, does four things that the coordinator cannot see for itself.
+//!
+//! - **It calls [`incident_applied`](GroupCoordinator::incident_applied) after every incident** that it applies to
+//!   the World, with the instant of the incident. That is how a waiting call learns that its coordinator moved
+//!   (`NOT_COORDINATOR`), how the sessions of a group stop while its coordinator is down and start again when it is
+//!   back, and how a "rebalance" incident starts the wait for the members to join again.
+//! - **It advances the coordinator before it hands over a request of a later instant**, with
+//!   [`advance_to`](GroupCoordinator::advance_to), and asks [`waits_until`](GroupCoordinator::waits_until) when to
+//!   advance next.
+//! - **It keeps the calls.** An [`Answer`] names a group and a member, and the broker knows which call of that member
+//!   waits. A member waits with one `JoinGroup` and one `SyncGroup` at most, so a later one takes the place of an
+//!   earlier one.
+//! - **It says when a call is gone**, with [`forget`](GroupCoordinator::forget), when the engine drops it or its
+//!   connection closes. The member stays in its group until it leaves or its session ends.
 //!
 //! # No IO
 //!

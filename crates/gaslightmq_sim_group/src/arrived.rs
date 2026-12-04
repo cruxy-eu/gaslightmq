@@ -1,6 +1,7 @@
 //! Where and when a request of a group arrived.
 
 use gaslightmq_clock::Instant;
+use gaslightmq_field::ClientHost;
 use gaslightmq_kernel::prelude::*;
 
 /// Where and when a request arrived.
@@ -12,6 +13,8 @@ pub struct Arrived {
     pub version: i16,
     /// The client ID of the header of the request, which starts the member ID that a new member gets.
     pub client: Option<ClientId>,
+    /// The host of the client, which `DescribeGroups` tells of each member. `None` while the broker does not know it.
+    pub host: Option<ClientHost>,
     /// The instant at which the request arrived, on the clock of the World.
     pub at: Instant,
 }

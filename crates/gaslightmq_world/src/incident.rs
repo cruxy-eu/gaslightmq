@@ -10,6 +10,7 @@ use gaslightmq_incident::{Consequence, Coordinator, ExpandedIncident, Incident, 
 use gaslightmq_kernel::prelude::*;
 
 use crate::cluster::NodeState;
+use crate::group::CommittedOffset;
 use crate::log::Log;
 use crate::topic::RecordSource;
 use crate::world::World;
@@ -196,7 +197,7 @@ impl World {
                 offset,
             } => {
                 if let Some(group) = self.group_mut(&group) {
-                    group.committed_mut().insert(partition, offset);
+                    group.commit(partition, CommittedOffset::new(offset));
                 }
             }
         }
