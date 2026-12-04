@@ -1,0 +1,281 @@
+//! What the broker routes to the log: a Produce, a Fetch at once, and a Fetch that waits for records or for the end
+//! of its wait, on the virtual clock.
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use bytes::Bytes;
+use gaslightmq_backend::prelude::*;
+use gaslightmq_broker::prelude::*;
+use gaslightmq_call::CallId;
+use gaslightmq_clock::{Clock, Instant};
+use gaslightmq_field::prelude::*;
+use gaslightmq_incident::prelude::*;
+use gaslightmq_kernel::prelude::*;
+use gaslightmq_wire::messages::fetch_request::{FetchPartition, FetchTopic};
+use gaslightmq_wire::messages::produce_request::{PartitionProduceData, TopicProduceData};
+use gaslightmq_wire::messages::{self, FetchRequest, FetchResponse, ProduceRequest, ProduceResponse};
+use gaslightmq_wire::protocol::StrBytes;
+use gaslightmq_wire::{Record, RecordBatch, Request, Response};
+use gaslightmq_world::{TopicStart, World, WorldStart};
+
+const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
+const PRODUCER: ConnectionNumber = ConnectionNumber::new(1);
+const CONSUMER: ConnectionNumber = ConnectionNumber::new(2);
+
+/// The response that `call` got in `outputs`.
+fn response_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
+    for output in outputs {
+        if let Output::Answer { call: answered, answer } = output
+            && *answered == call
+        {
+            let BackendAnswer::Truth(truth) = answer else {
+                anyhow::bail!("call {call} got no response: {answer:?}");
+            };
+            return Ok(truth.response().clone());
+        }
+    }
+    anyhow::bail!("call {call} got no answer: {outputs:?}")
+}
+
+/// A Fetch of orders/0 from `offset`, waiting up to half a second for one byte.
+fn fetch_orders(offset: i64) -> FetchRequest {
+    FetchRequest::default()
+        .with_max_wait_ms(500)
+        .with_min_bytes(1)
+        .with_max_bytes(1 << 20)
+        .with_topics(vec![
+            FetchTopic::default()
+                .with_topic(messages::TopicName(StrBytes::from_static_str("orders")))
+                .with_partitions(vec![
+                    FetchPartition::default()
+                        .with_partition(0)
+                        .with_fetch_offset(offset)
+                        .with_partition_max_bytes(1 << 20),
+                ]),
+        ])
+}
+
+/// A Produce of one record to orders/0, for every in-sync replica.
+fn produce_order(value: &'static str) -> anyhow::Result<ProduceRequest> {
+    let records = RecordBatch::new(vec![Record::new(value)]).encode()?;
+    Ok(ProduceRequest::default().with_acks(-1).with_topic_data(vec![
+        TopicProduceData::default()
+            .with_name(messages::TopicName(StrBytes::from_static_str("orders")))
+            .with_partition_data(vec![
+                PartitionProduceData::default()
+                    .with_index(0)
+                    .with_records(Some(records)),
+            ]),
+    ]))
+}
+
+/// The values of the records of the first partition of a Fetch response.
+fn values(fetched: &FetchResponse) -> anyhow::Result<Vec<Option<Bytes>>> {
+    let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();
+    Ok(RecordBatch::decode_all(&records)?
+        .into_iter()
+        .flat_map(|batch| batch.records)
+        .map(|record| record.value)
+        .collect())
+}
+
+/// A broker of three nodes with the topic orders, of one partition on every node, and the endpoint of the node that
+/// leads it.
+fn orders_on_three_nodes() -> anyhow::Result<(Broker, Endpoint)> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER)
+        .with_nodes([1, 2, 3].map(BrokerId::from))
+        .with_topic(
+            TopicStart::new(orders.clone(), TopicId::new([1; 16])?)
+                .with_replication(NonZeroU32::new(3).unwrap_or(NonZeroU32::MIN)),
+        );
+    let mut broker = Broker::start(World::new(start)?, BrokerConfiguration::default());
+    for (node, port) in [(1, 9093), (2, 9094), (3, 9095)] {
+        broker.listens(
+            Endpoint::Broker(BrokerId::from(node)),
+            BrokerAddress::new("proxy.local", port)?,
+        )?;
+    }
+    let leader = broker
+        .world()
+        .partition(&orders.partition(PartitionNumber::from(0)))
+        .and_then(gaslightmq_world::Partition::leader)
+        .ok_or_else(|| anyhow::anyhow!("orders/0 has a leader"))?;
+    Ok((broker, Endpoint::Broker(leader)))
+}
+
+#[test]
+fn a_consumer_fetches_what_a_producer_appended() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+
+    let produce = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        produce,
+        PRODUCER,
+        leader,
+        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+    )));
+    let produced: ProduceResponse = response_of(&outputs, produce)?.body()?;
+    assert_eq!(produced.responses[0].partition_responses[0].error_code, 0);
+    assert_eq!(produced.responses[0].partition_responses[0].base_offset, 0);
+    assert_eq!(
+        outputs.len(),
+        1,
+        "an append is no change that others must hear: {outputs:?}"
+    );
+
+    let fetch = produce.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        leader,
+        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+    )));
+    let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
+    assert_eq!(values(&fetched)?, [Some(Bytes::from("order 1"))]);
+    assert_eq!(fetched.responses[0].partitions[0].high_watermark, 1);
+    Ok(())
+}
+
+#[test]
+fn a_fetch_that_waits_is_answered_by_a_later_produce() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+
+    // The consumer is at the end of orders/0, and waits.
+    let fetch = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        leader,
+        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+    )));
+    assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
+    assert_eq!(broker.waits_until(), Some(Instant::ZERO + Duration::from_millis(500)));
+
+    // A tenth of a second later, a producer appends, and the Fetch gets the record in the same step.
+    assert!(broker.step(Duration::from_millis(100)).is_empty());
+    let produce = fetch.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        produce,
+        PRODUCER,
+        leader,
+        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+    )));
+    let [Output::Answer { call: first, .. }, Output::Answer { call: second, .. }] = outputs.as_slice() else {
+        anyhow::bail!("the answers of the Produce and of the Fetch: {outputs:?}");
+    };
+    assert_eq!(
+        (*first, *second),
+        (produce, fetch),
+        "the Produce first, then the Fetch it woke"
+    );
+    let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
+    assert_eq!(values(&fetched)?, [Some(Bytes::from("order 1"))]);
+    assert_eq!(broker.waits_until(), None, "nothing waits any more");
+    Ok(())
+}
+
+#[test]
+fn a_fetch_that_finds_nothing_is_answered_when_its_wait_ends() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+
+    let fetch = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        leader,
+        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+    )));
+    assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
+
+    // Just before its wait ends, nothing comes. At its end, the Fetch gets an empty answer, with no real wait.
+    assert!(broker.step(Duration::from_millis(499)).is_empty());
+    let outputs = broker.step(Duration::from_secs(10));
+    let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
+    assert_eq!(values(&fetched)?, []);
+    assert_eq!(fetched.responses[0].partitions[0].high_watermark, 0);
+    assert_eq!(broker.clock().now(), Instant::ZERO + Duration::from_millis(10_499));
+    Ok(())
+}
+
+#[test]
+fn a_dropped_fetch_waits_for_nothing() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+
+    let fetch = CallId::FIRST;
+    broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        leader,
+        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+    )));
+    assert!(broker.handle(Input::CallDropped { call: fetch }).is_empty());
+    assert_eq!(broker.waits_until(), None);
+
+    // A record appended later answers only the Produce.
+    let produce = fetch.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        produce,
+        PRODUCER,
+        leader,
+        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+    )));
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    response_of(&outputs, produce)?;
+    Ok(())
+}
+
+#[test]
+fn a_fetch_that_waits_on_a_node_that_goes_down_names_the_new_leader_at_its_listener() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+    let Endpoint::Broker(down) = leader else {
+        anyhow::bail!("the leader is a node");
+    };
+
+    // A consumer of Fetch v16 names the topic by its ID, and learns a new leader with its endpoint.
+    let mut by_id = fetch_orders(0);
+    by_id.topics[0].topic_id = [1; 16].to_vec().try_into()?;
+    let fetch = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        leader,
+        Request::new(16, 1, Some("consumer"), &by_id)?,
+    )));
+    assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
+
+    let (_, outputs) = broker.apply(Incident::BrokerGoesDown {
+        broker: down,
+        failover: true,
+    })?;
+    let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
+    let partition = &fetched.responses[0].partitions[0];
+    assert_eq!(partition.error_code, ErrorCode::NOT_LEADER_OR_FOLLOWER.value());
+    let new_leader = broker
+        .world()
+        .partition(&TopicName::new("orders")?.partition(PartitionNumber::from(0)))
+        .and_then(gaslightmq_world::Partition::leader)
+        .ok_or_else(|| anyhow::anyhow!("orders/0 has a new leader"))?;
+    assert_ne!(new_leader, down);
+    assert_eq!(
+        partition.current_leader.leader_id.0,
+        BrokerId::to_wire(Some(new_leader))
+    );
+    let address = broker
+        .address(Endpoint::Broker(new_leader))
+        .ok_or_else(|| anyhow::anyhow!("the new leader listens"))?;
+    let [endpoint] = fetched.node_endpoints.as_slice() else {
+        anyhow::bail!("the endpoint of the new leader: {fetched:?}");
+    };
+    assert_eq!(
+        (endpoint.node_id.0, endpoint.host.as_str(), endpoint.port),
+        (
+            BrokerId::to_wire(Some(new_leader)),
+            address.host(),
+            i32::from(address.port())
+        )
+    );
+    assert_eq!(broker.waits_until(), None);
+    Ok(())
+}

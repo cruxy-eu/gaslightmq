@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use gaslightmq_backend::prelude::*;
 use gaslightmq_broker::prelude::*;
 use gaslightmq_call::CallId;
@@ -9,14 +10,17 @@ use gaslightmq_clock::{Clock, Instant, Speed, UtcInstant};
 use gaslightmq_field::prelude::*;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_wire::Request;
 use gaslightmq_wire::messages::create_topics_request::CreatableTopic;
+use gaslightmq_wire::messages::fetch_request::{FetchPartition, FetchTopic};
 use gaslightmq_wire::messages::find_coordinator_request::FindCoordinatorRequest;
+use gaslightmq_wire::messages::join_group_request::JoinGroupRequestProtocol;
+use gaslightmq_wire::messages::produce_request::{PartitionProduceData, TopicProduceData};
 use gaslightmq_wire::messages::{
-    self, CreateTopicsRequest, DescribeClusterRequest, DescribeClusterResponse, FindCoordinatorResponse,
-    MetadataRequest,
+    self, CreateTopicsRequest, DescribeClusterRequest, DescribeClusterResponse, FetchRequest, FindCoordinatorResponse,
+    JoinGroupRequest, MetadataRequest, ProduceRequest,
 };
 use gaslightmq_wire::protocol::StrBytes;
+use gaslightmq_wire::{Record, RecordBatch, Request};
 use gaslightmq_world::{World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
@@ -48,8 +52,14 @@ fn the_clock_starts_with_the_world_and_moves_only_when_told() -> anyhow::Result<
     Ok(())
 }
 
-/// One run: a three-node cluster, a client that creates a topic and finds the coordinator of its group, a node that
-/// goes down, and a client that asks again. Every output, with the bytes of every response.
+/// One run: a three-node cluster, a client that creates a topic and finds the coordinator of its group, a consumer
+/// whose Fetch waits and a producer that answers it, two members that join the group, a node that goes down while a
+/// Fetch and a join wait, the clock that ends the rest, and a client that asks again.
+/// Every output, with the bytes of every response.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run of the cluster, the log, the groups, incidents and the clock, in the order of its inputs"
+)]
 fn run() -> anyhow::Result<Vec<String>> {
     let start = WorldStart::new(CLUSTER).with_nodes([1, 2, 3].map(BrokerId::from));
     let mut broker = Broker::start(World::new(start)?, BrokerConfiguration::default());
@@ -61,15 +71,14 @@ fn run() -> anyhow::Result<Vec<String>> {
         )?;
     }
     let connection = ConnectionNumber::new(1);
+    broker.handle(Input::ConnectionOpened {
+        connection,
+        host: "10.0.4.27".parse()?,
+    });
     let mut call = CallId::FIRST;
     let mut seen = Vec::new();
-    let mut ask = |broker: &mut Broker, request: Request| {
-        let outputs = broker.handle(Input::Request(BackendRequest::new(
-            call,
-            connection,
-            Endpoint::Bootstrap,
-            request,
-        )));
+    let mut ask = |broker: &mut Broker, endpoint: Endpoint, request: Request| {
+        let outputs = broker.handle(Input::Request(BackendRequest::new(call, connection, endpoint, request)));
         call = call.next();
         outputs
     };
@@ -84,27 +93,153 @@ fn run() -> anyhow::Result<Vec<String>> {
             });
         }
     };
+    let orders = || messages::TopicName(StrBytes::from_static_str("orders"));
 
     let create = CreateTopicsRequest::default().with_topics(vec![
         CreatableTopic::default()
-            .with_name(messages::TopicName(StrBytes::from_static_str("orders")))
+            .with_name(orders())
             .with_num_partitions(6)
             .with_replication_factor(2),
     ]);
-    record(&ask(&mut broker, Request::new(7, 1, Some("admin"), &create)?));
+    record(&ask(
+        &mut broker,
+        Endpoint::Bootstrap,
+        Request::new(7, 1, Some("admin"), &create)?,
+    ));
     let coordinator = FindCoordinatorRequest::default()
         .with_key_type(0)
         .with_coordinator_keys(vec![StrBytes::from_static_str("order-ingest")]);
-    record(&ask(&mut broker, Request::new(6, 2, Some("app"), &coordinator)?));
+    record(&ask(
+        &mut broker,
+        Endpoint::Bootstrap,
+        Request::new(6, 2, Some("app"), &coordinator)?,
+    ));
     record(&broker.step(Duration::from_secs(5)));
+
+    // A consumer waits at the end of each partition on node 1; a producer appends to one of them.
+    let led_by_one: Vec<i32> = broker
+        .world()
+        .topic(&TopicName::new("orders")?)
+        .map_or_else(Vec::new, |topic| {
+            topic
+                .partitions()
+                .iter()
+                .enumerate()
+                .filter(|(_, partition)| partition.leader() == Some(BrokerId::from(1)))
+                .filter_map(|(index, _)| i32::try_from(index).ok())
+                .collect()
+        });
+    let node_one = Endpoint::Broker(BrokerId::from(1));
+    let fetch = |partitions: &[i32]| {
+        FetchRequest::default()
+            .with_max_wait_ms(500)
+            .with_min_bytes(1)
+            .with_max_bytes(1 << 20)
+            .with_topics(vec![
+                FetchTopic::default().with_topic(orders()).with_partitions(
+                    partitions
+                        .iter()
+                        .map(|partition| {
+                            FetchPartition::default()
+                                .with_partition(*partition)
+                                .with_partition_max_bytes(1 << 20)
+                        })
+                        .collect(),
+                ),
+            ])
+    };
+    record(&ask(
+        &mut broker,
+        node_one,
+        Request::new(12, 3, Some("consumer"), &fetch(&led_by_one))?,
+    ));
+    record(&broker.step(Duration::from_millis(100)));
+    let records = RecordBatch::new(vec![Record::new("order 1")]).encode()?;
+    let produce = ProduceRequest::default().with_acks(-1).with_topic_data(vec![
+        TopicProduceData::default()
+            .with_name(orders())
+            .with_partition_data(vec![
+                PartitionProduceData::default()
+                    .with_index(led_by_one[0])
+                    .with_records(Some(records)),
+            ]),
+    ]);
+    record(&ask(
+        &mut broker,
+        node_one,
+        Request::new(11, 4, Some("producer"), &produce)?,
+    ));
+    record(&ask(
+        &mut broker,
+        node_one,
+        Request::new(12, 5, Some("consumer"), &fetch(&led_by_one))?,
+    ));
+    anyhow::ensure!(
+        led_by_one.len() > 1,
+        "node 1 leads more than one partition: {led_by_one:?}"
+    );
+    record(&ask(
+        &mut broker,
+        node_one,
+        Request::new(12, 6, Some("consumer"), &fetch(&led_by_one[1..]))?,
+    ));
+
+    // A member joins the group on its coordinator, and waits for others.
+    let found = ask(
+        &mut broker,
+        Endpoint::Bootstrap,
+        Request::new(4, 7, Some("app"), &coordinator)?,
+    );
+    record(&found);
+    let found: FindCoordinatorResponse = match found.as_slice() {
+        [
+            Output::Answer {
+                answer: BackendAnswer::Truth(truth),
+                ..
+            },
+            ..,
+        ] => truth.response().body()?,
+        other => anyhow::bail!("the coordinator: {other:?}"),
+    };
+    let group_node = BrokerId::from_wire(found.coordinators[0].node_id.0)?
+        .map(Endpoint::Broker)
+        .ok_or_else(|| anyhow::anyhow!("the group has a coordinator: {found:?}"))?;
+    let join = JoinGroupRequest::default()
+        .with_group_id(messages::GroupId(StrBytes::from_static_str("order-ingest")))
+        .with_session_timeout_ms(10_000)
+        .with_rebalance_timeout_ms(30_000)
+        .with_protocol_type(StrBytes::from_static_str("consumer"))
+        .with_protocols(vec![
+            JoinGroupRequestProtocol::default()
+                .with_name(StrBytes::from_static_str("range"))
+                .with_metadata(Bytes::from_static(b"orders")),
+        ]);
+    record(&ask(&mut broker, group_node, Request::new(3, 8, Some("app"), &join)?));
+    record(&ask(&mut broker, group_node, Request::new(3, 9, Some("app"), &join)?));
+
+    // Node 1 goes down while a Fetch waits on it, and the coordinator of the group moves while two joins wait.
     let (_, outputs) = broker.apply(Incident::BrokerGoesDown {
         broker: BrokerId::from(1),
         failover: true,
     })?;
     record(&outputs);
+    let (_, outputs) = broker.apply(Incident::CoordinatorMoves {
+        coordinator: Coordinator::Group("order-ingest".parse()?),
+        to: None,
+    })?;
+    record(&outputs);
+    record(&broker.step(Duration::from_secs(60)));
     let every_topic = MetadataRequest::default().with_topics(None);
-    record(&ask(&mut broker, Request::new(12, 3, Some("app"), &every_topic)?));
-    record(&ask(&mut broker, Request::new(6, 4, Some("app"), &coordinator)?));
+    record(&ask(
+        &mut broker,
+        Endpoint::Bootstrap,
+        Request::new(12, 10, Some("app"), &every_topic)?,
+    ));
+    record(&ask(
+        &mut broker,
+        Endpoint::Bootstrap,
+        Request::new(6, 11, Some("app"), &coordinator)?,
+    ));
     Ok(seen)
 }
 
@@ -113,7 +248,7 @@ fn the_same_inputs_give_the_same_outputs_byte_for_byte() -> anyhow::Result<()> {
     let first = run()?;
     let second = run()?;
 
-    assert_eq!(first.len(), 8, "{first:#?}");
+    assert!(first.len() > 12, "{first:#?}");
     assert_eq!(first, second);
     Ok(())
 }

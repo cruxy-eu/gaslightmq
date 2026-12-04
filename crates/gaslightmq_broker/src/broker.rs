@@ -6,22 +6,32 @@ use std::time::Duration;
 use gaslightmq_backend::{BackendAnswer, BackendFailure, BackendRequest, Endpoints, IncidentRejection, Truth};
 use gaslightmq_call::CallId;
 use gaslightmq_clock::{Clock, Instant, Speed, UtcInstant, VirtualClock};
-use gaslightmq_field::{ConnectionNumber, Endpoint};
+use gaslightmq_field::{ClientHost, ConnectionNumber, Endpoint};
 use gaslightmq_incident::{ExpandedIncident, Incident, IncidentKind, IncidentSupport};
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_sim_group::GroupCoordinator;
+use gaslightmq_sim_log::ClusterLog;
 use gaslightmq_wire::messages::ApiKey;
 use gaslightmq_wire::{Request, Response};
 use gaslightmq_world::{EndpointState, NodeState, World};
 
 use crate::address::{AddressRejection, BrokerAddress};
-use crate::answer::Unanswered;
+use crate::answer::{Reply, Unanswered};
 use crate::apis::{self, Part};
 use crate::configuration::BrokerConfiguration;
-use crate::timers::Timers;
+use crate::groups::GroupCalls;
+use crate::log::WaitingFetch;
+use crate::timers::{Holder, Timers};
 
 /// What happened. The task that drives the broker reports it.
 #[derive(Debug, Clone)]
 pub enum Input {
+    /// A client connected from `host`: the broker tells the host of a member of a group that the connection
+    /// carries. A request of a connection that the broker did not hear open names no host.
+    ConnectionOpened {
+        connection: ConnectionNumber,
+        host: ClientHost,
+    },
     /// A client asked, through the proxy in front of the broker.
     Request(BackendRequest),
     /// Nobody waits for the call any more: the broker owes it no answer, and forgets what it waited for.
@@ -96,15 +106,15 @@ impl<'a> IntoIterator for &'a Outputs {
     }
 }
 
-/// What a call waits for until its answer comes.
-///
-/// The log and the groups make their calls wait, and they arrive with the routing of their requests.
+/// What the broker waits for until an instant.
 #[derive(Debug)]
-#[expect(
-    clippy::empty_enums,
-    reason = "the waits of the log and the groups arrive with their routing"
-)]
-pub(crate) enum Wait {}
+pub(crate) enum Wait {
+    /// A Fetch waits for records, until its maximum wait ends.
+    Fetch(Box<WaitingFetch>),
+    /// The coordinators of the groups wait for their next deadline: a `JoinGroup` or a `SyncGroup` that waits
+    /// ends, or the session of a member. One such wait stands for all of them.
+    Groups,
+}
 
 /// Who answers a request that arrived on an endpoint.
 enum Answering {
@@ -125,12 +135,22 @@ enum Answering {
 /// outputs, byte for byte.
 #[derive(Debug)]
 pub struct Broker {
-    world: World,
+    /// The World. A change through [`world_mut`](Self::world_mut) is one that others must hear; the log and the
+    /// groups change it directly, and say so themselves.
+    pub(crate) world: World,
     configuration: BrokerConfiguration,
     clock: VirtualClock,
     endpoints: Endpoints,
     addresses: BTreeMap<Endpoint, BrokerAddress>,
-    timers: Timers<Wait>,
+    pub(crate) timers: Timers<Wait>,
+    pub(crate) log: ClusterLog,
+    pub(crate) groups: GroupCoordinator,
+    /// The calls of the members of groups that wait for their answers.
+    pub(crate) group_calls: GroupCalls,
+    /// The host of the client of each open connection.
+    hosts: BTreeMap<ConnectionNumber, ClientHost>,
+    /// The answers to calls that waited, which the step that runs settled, in the order in which they ended.
+    settled: Vec<Output>,
     /// Whether the step that runs changed the World beyond what a client reads or appends.
     changed: bool,
 }
@@ -148,6 +168,11 @@ impl Broker {
             endpoints: Endpoints::none(),
             addresses: BTreeMap::new(),
             timers: Timers::new(),
+            log: ClusterLog::new(),
+            groups: GroupCoordinator::new(),
+            group_calls: GroupCalls::default(),
+            hosts: BTreeMap::new(),
+            settled: Vec::new(),
             changed: false,
         };
         broker.follow_the_nodes();
@@ -157,13 +182,22 @@ impl Broker {
     /// Take what happened, and say what should happen.
     pub fn handle(&mut self, input: Input) -> Outputs {
         match input {
+            Input::ConnectionOpened { connection, host } => {
+                self.hosts.insert(connection, host);
+                Outputs::none()
+            }
             Input::Request(request) => self.take(&request),
             Input::CallDropped { call } => {
                 self.timers.forget_call(call);
+                self.forget_group_calls(|holder| holder.call == call);
+                self.schedule_groups();
                 Outputs::none()
             }
             Input::ConnectionClosed { connection } => {
                 self.timers.forget_connection(connection);
+                self.forget_group_calls(|holder| holder.connection == connection);
+                self.schedule_groups();
+                self.hosts.remove(&connection);
                 Outputs::none()
             }
         }
@@ -211,24 +245,36 @@ impl Broker {
     ///
     /// The broker expands the incident with the topology of its World, and applies it and its consequences in one
     /// step. It returns the incident with its consequences, and what follows from it: the endpoints, when a node went
-    /// down or came back, and that the World changed.
+    /// down or came back, the answers of the calls whose wait it ended, and that the World changed.
+    /// A Fetch that waits asks for its records again, and a `JoinGroup` or a `SyncGroup` whose coordinator moved
+    /// hears `NOT_COORDINATOR`.
     ///
     /// # Errors
     ///
     /// [`IncidentRejection::Impossible`] when the incident cannot happen in the World as it is.
     /// A rejected incident changed nothing.
     pub fn apply(&mut self, incident: Incident) -> Result<(ExpandedIncident, Outputs), IncidentRejection> {
-        let expanded =
-            self.world
-                .apply(incident, self.clock.now())
-                .map_err(|impossible| IncidentRejection::Impossible {
-                    incident: impossible.incident,
-                    reason: impossible.reason,
-                })?;
+        let now = self.clock.now();
+        let expanded = self
+            .world
+            .apply(incident, now)
+            .map_err(|impossible| IncidentRejection::Impossible {
+                incident: impossible.incident,
+                reason: impossible.reason,
+            })?;
         let mut outputs = Outputs::none();
         if let Some(changed) = self.follow_the_nodes() {
             outputs.push(changed);
         }
+        let settled = self.groups.incident_applied(&mut self.world, now);
+        self.settle_groups(settled);
+        self.schedule_groups();
+        // An incident can end the wait of any Fetch: a leader moved, a log was truncated, records arrived.
+        self.wake_fetches(|_| true);
+        for answer in std::mem::take(&mut self.settled) {
+            outputs.push(answer);
+        }
+        self.changed = false;
         outputs.push(Output::WorldChanged);
         Ok((expanded, outputs))
     }
@@ -237,19 +283,21 @@ impl Broker {
     /// what follows: the answers of the calls whose wait ended.
     ///
     /// The clock never goes back: an instant that it passed already moves nothing.
-    #[expect(
-        unreachable_code,
-        clippy::never_loop,
-        reason = "no call waits until the log and the groups make calls wait"
-    )]
     pub fn advance_to(&mut self, at: Instant) -> Outputs {
         while let Some((when, timer)) = self.timers.next_until(at) {
             self.clock.advance_to(when);
-            // What follows when a wait ends arrives with the waits.
-            match timer.into_wait() {}
+            let holder = timer.holder();
+            match timer.into_wait() {
+                Wait::Fetch(waiting) => self.end_fetch_wait(holder, *waiting),
+                Wait::Groups => {
+                    let settled = self.groups.advance_to(&mut self.world, when);
+                    self.settle_groups(settled);
+                    self.schedule_groups();
+                }
+            }
         }
         self.clock.advance_to(at);
-        Outputs::none()
+        self.outputs_of_the_step()
     }
 
     /// Step the clock forward by `by`, at once, whether it runs or stands still. A step skips nothing:
@@ -301,6 +349,48 @@ impl Broker {
     pub(crate) fn world_mut(&mut self) -> &mut World {
         self.changed = true;
         &mut self.world
+    }
+
+    /// The instant of the clock.
+    pub(crate) fn clock_now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    /// The host of the client of a connection, when the broker heard it open.
+    pub(crate) fn host_of(&self, connection: ConnectionNumber) -> Option<ClientHost> {
+        self.hosts.get(&connection).copied()
+    }
+
+    /// The World changed in a way that others must hear.
+    pub(crate) fn world_changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// The step that runs answers a call that waited.
+    pub(crate) fn settle(&mut self, answer: Output) {
+        self.settled.push(answer);
+    }
+
+    /// The answer of a call, with the truth of `response`.
+    pub(crate) fn truth(response: Response) -> BackendAnswer {
+        BackendAnswer::Truth(Truth::new(response))
+    }
+
+    /// The answer of a call that ends without a response.
+    pub(crate) fn failure(unanswered: Unanswered) -> BackendAnswer {
+        BackendAnswer::Failed(unanswered.into_failure())
+    }
+
+    /// The answers that the step settled, and whether the World changed, as outputs.
+    fn outputs_of_the_step(&mut self) -> Outputs {
+        let mut outputs = Outputs::none();
+        for answer in std::mem::take(&mut self.settled) {
+            outputs.push(answer);
+        }
+        if self.take_changed() {
+            outputs.push(Output::WorldChanged);
+        }
+        outputs
     }
 
     pub(crate) fn configuration(&self) -> &BrokerConfiguration {
@@ -364,35 +454,47 @@ impl Broker {
     }
 
     /// Take a request, and answer it now, later or never.
+    ///
+    /// The answer of the request comes first, then the answers of the calls that it ended the wait of.
     fn take(&mut self, request: &BackendRequest) -> Outputs {
         let call = request.call();
         let answer = match self.answering(request.endpoint()) {
-            Err(failure) => BackendAnswer::Failed(failure),
+            Err(failure) => Some(BackendAnswer::Failed(failure)),
             Ok(Answering::Nobody) => return Outputs::none(),
-            Ok(Answering::Node(node)) => match self.answer(node, request.request()) {
-                Ok(response) => BackendAnswer::Truth(Truth::new(response)),
-                Err(unanswered) => BackendAnswer::Failed(unanswered.into_failure()),
-            },
+            Ok(Answering::Node(node)) => {
+                let holder = Holder {
+                    call,
+                    connection: request.connection(),
+                };
+                match self.answer(node, holder, request.request()) {
+                    Ok(Reply::Now(response)) => Some(Self::truth(response)),
+                    Ok(Reply::NoResponse) => Some(BackendAnswer::NoResponse),
+                    Ok(Reply::Later) => None,
+                    Err(unanswered) => Some(Self::failure(unanswered)),
+                }
+            }
         };
         let mut outputs = Outputs::none();
-        outputs.push(Output::Answer { call, answer });
-        if self.take_changed() {
-            outputs.push(Output::WorldChanged);
+        if let Some(answer) = answer {
+            outputs.push(Output::Answer { call, answer });
+        }
+        for output in self.outputs_of_the_step() {
+            outputs.push(output);
         }
         outputs
     }
 
-    /// The response of `node` to a request.
-    fn answer(&mut self, node: BrokerId, request: &Request) -> Result<Response, Unanswered> {
+    /// The reply of `node` to a request.
+    fn answer(&mut self, node: BrokerId, holder: Holder, request: &Request) -> Result<Reply, Unanswered> {
         let api = request.api();
         if api.known() == Some(ApiKey::ApiVersions) {
-            return apis::api_versions(request);
+            return apis::api_versions(request).map(Reply::Now);
         }
         match apis::part_of(api) {
-            Some(Part::Cluster) => self.answer_about_the_cluster(node, request),
-            Some(Part::Log | Part::Groups) | None => {
-                Err(Unanswered::closed(format_args!("the broker does not speak {api}")))
-            }
+            Some(Part::Cluster) => self.answer_about_the_cluster(node, request).map(Reply::Now),
+            Some(Part::Log) => self.answer_about_the_log(node, holder, request),
+            Some(Part::Groups) => self.answer_about_the_groups(node, holder, request),
+            None => Err(Unanswered::closed(format_args!("the broker does not speak {api}"))),
         }
     }
 

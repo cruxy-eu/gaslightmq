@@ -382,7 +382,7 @@ Every other crate speaks in them.
 | `sim_log` | The log of a simulated cluster, against the World: Produce, Fetch, `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords` and `InitProducerId`, with the sequence numbers of idempotent producers. A Fetch that has to wait says what it waits for and until when, and the broker asks again then. It holds the virtual topics of its World, and reads their records where the World places them. | `world`, `virtual_log`, `wire`, `clock`, `kernel` |
 | `sim_group` | Group coordination against the World, for the classic and the consumer protocol: members, generations and epochs, assignments, committed offsets, and the timeouts of a session and of a rebalance. A call that has to wait says what it waits for and until when. | `world`, `wire`, `field`, `clock`, `kernel` |
 | `overlay` | The Upstream [overlay](backends.md#overlay): address translation and sessionless Fetch. It rewrites requests and responses, and it opens no connection. | `backend`, `wire`, `wire_edit`, `incident`, `field`, `kernel` |
-| `broker` | The broker as a [state machine](#the-broker-is-a-state-machine-too): it answers what a client asks about the cluster and its topics itself, routes every other request to a `sim_*` crate, keeps the calls that wait, applies incidents with their consequences to the World, tells the endpoints of its nodes, and owns the virtual clock. It speaks the messages of the backend contract, so a proxy reaches it without a socket. See [what the broker speaks](backends.md#what-the-broker-speaks). It answers about the cluster and its topics now; `sim_log` and `sim_group` join its dependencies when it routes their requests. | `backend`, `world`, `incident`, `call`, `wire`, `field`, `kernel`, `clock` |
+| `broker` | The broker as a [state machine](#the-broker-is-a-state-machine-too): it answers what a client asks about the cluster and its topics itself, routes every other request to a `sim_*` crate, keeps the calls that wait, applies incidents with their consequences to the World, tells the endpoints of its nodes, and owns the virtual clock. It speaks the messages of the backend contract, so a proxy reaches it without a socket. See [what the broker speaks](backends.md#what-the-broker-speaks). | `backend`, `world`, `sim_log`, `sim_group`, `incident`, `call`, `wire`, `field`, `kernel`, `clock` |
 | `backend_upstream` | The Upstream backend: the discovery of the brokers, and one connection to the real cluster for each connection of a client, with the overlay around them. This crate does IO. | `backend`, `overlay`, `environment`, `wire`, `field`, `kernel`, `incident`, `clock` |
 
 Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
@@ -548,6 +548,7 @@ The [task that drives it](#the-backend-seam) reports the one and performs the ot
 ```rust
 /// What happened. The task that drives the broker reports it.
 pub enum Input {
+    ConnectionOpened { connection: ConnectionNumber, host: ClientHost },
     Request(BackendRequest),
     CallDropped { call: CallId },
     ConnectionClosed { connection: ConnectionNumber },
@@ -593,6 +594,9 @@ impl Broker {
   `CallDropped` says that the engine [no longer waits](backends.md#answers) for a call, and the broker forgets what that call waited for.
   `ConnectionClosed` ends the calls of a connection the same way.
   It ends no membership of a group: a member leaves when it says so or when its session times out, as in Kafka.
+- **A connection says where its client is.**
+  `ConnectionOpened` gives the host of the client of a connection, which a group tells of each of its members.
+  A request of a connection that the broker did not hear open names no host.
 - **A node is named at the listener of its endpoint.**
   `listens` takes the address under which clients reach an endpoint, and the answers of the broker name the node there from then on.
   The task hands over the address as clients see it: the host of the environment, or the advertised listener of the port.

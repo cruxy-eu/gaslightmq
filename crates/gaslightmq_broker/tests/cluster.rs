@@ -32,7 +32,7 @@ fn truth_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
 }
 
 #[test]
-fn the_empty_world_advertises_the_cluster_apis_and_names_its_one_node() -> anyhow::Result<()> {
+fn the_empty_world_advertises_what_it_speaks_and_names_its_one_node() -> anyhow::Result<()> {
     let mut broker = Broker::start(World::empty(CLUSTER), BrokerConfiguration::default());
     let b1 = BrokerId::from(1);
     broker.listens(Endpoint::Broker(b1), BrokerAddress::new("localhost", 19092)?)?;
@@ -65,17 +65,31 @@ fn the_empty_world_advertises_the_cluster_apis_and_names_its_one_node() -> anyho
     assert_eq!(
         advertised,
         [
+            (ApiKey::Produce as i16, 3, 13),
+            (ApiKey::Fetch as i16, 4, 18),
+            (ApiKey::ListOffsets as i16, 1, 10),
             (ApiKey::Metadata as i16, 0, 13),
+            (ApiKey::OffsetCommit as i16, 2, 9),
+            (ApiKey::OffsetFetch as i16, 1, 9),
             (ApiKey::FindCoordinator as i16, 0, 6),
+            (ApiKey::JoinGroup as i16, 0, 9),
+            (ApiKey::Heartbeat as i16, 0, 4),
+            (ApiKey::LeaveGroup as i16, 0, 5),
+            (ApiKey::SyncGroup as i16, 0, 5),
+            (ApiKey::DescribeGroups as i16, 0, 6),
+            (ApiKey::ListGroups as i16, 0, 5),
             (ApiKey::ApiVersions as i16, 0, 4),
             (ApiKey::CreateTopics as i16, 2, 7),
             (ApiKey::DeleteTopics as i16, 1, 6),
+            (ApiKey::DeleteRecords as i16, 0, 2),
+            (ApiKey::InitProducerId as i16, 0, 5),
+            (ApiKey::OffsetForLeaderEpoch as i16, 2, 4),
             (ApiKey::DescribeConfigs as i16, 1, 4),
             (ApiKey::CreatePartitions as i16, 0, 3),
             (ApiKey::DescribeCluster as i16, 0, 2),
             (ApiKey::DescribeTopicPartitions as i16, 0, 0),
         ],
-        "the APIs of the cluster and its topics, in the order of their keys"
+        "the APIs of the cluster, the log and the classic groups, in the order of their keys"
     );
 
     // Then it asks for the metadata of every topic.
@@ -413,19 +427,19 @@ fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<(
     assert_eq!(versions.error_code, ResponseError::UnsupportedVersion.code());
     assert_ne!(versions.api_keys.len(), 0);
 
-    // A Fetch is not advertised until the broker routes the log.
-    let fetch = Request::new(
-        12,
+    // The consumer protocol is not advertised until the broker coordinates its groups.
+    let heartbeat = Request::new(
+        1,
         2,
         Some("orders"),
-        &gaslightmq_wire::messages::FetchRequest::default(),
+        &gaslightmq_wire::messages::ConsumerGroupHeartbeatRequest::default(),
     )?;
     let call = CallId::FIRST.next();
     let outputs = broker.handle(Input::Request(BackendRequest::new(
         call,
         CONNECTION,
         Endpoint::Bootstrap,
-        fetch,
+        heartbeat,
     )));
     let [
         Output::Answer {
@@ -439,7 +453,7 @@ fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<(
     assert_eq!(
         failure.to_string(),
         "the connection to the cluster ended before the answer arrived: \
-         the broker closed the connection: the broker does not speak Fetch v12"
+         the broker closed the connection: the broker does not speak ConsumerGroupHeartbeat v1"
     );
     Ok(())
 }
