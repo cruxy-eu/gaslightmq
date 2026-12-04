@@ -123,6 +123,11 @@ pub enum StreamMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<RecordingStopCause>,
     },
+    /// Something changed in the cluster of the environment that is no offset: an incident, a topic, the partitions of
+    /// a topic, a leader, the state of a broker, the members of a group, or the clock. It holds no state: a client
+    /// that shows the World asks for it with [`GetWorld`](crate::GetWorld), and for the brokers with
+    /// [`GetBackend`](crate::GetBackend). Several changes in a row can come as one message.
+    WorldChanged { environment: EnvironmentName },
     /// An environment came up, with what is live in it.
     EnvironmentStarted { environment: RunningEnvironment },
     /// An environment went down, and everything live in it with it.

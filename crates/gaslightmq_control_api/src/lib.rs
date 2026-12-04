@@ -27,11 +27,16 @@
 //! | [`SendIntent`], [`IntentEffect`] | What someone did at a pad, and what that did to the rule of the pad. |
 //! | [`ListSessions`], [`CloseSession`], [`SessionStatus`], [`SessionIdentity`], [`SessionCloser`] | The sessions of an environment. |
 //! | [`ListClients`], [`ClientStatus`] | The clients that an environment has seen: each with its connections, what its sessions learned, and what it called. |
-//! | [`GetBackend`], [`BackendStatus`], [`BackendKind`] | The backend of an environment: its kind, its endpoints and the incidents it can do. |
+//! | [`GetBackend`], [`BackendStatus`], [`BackendKind`], [`BrokerStatus`], [`BrokerState`] | The backend of an environment: its kind, its endpoints, its brokers with their state, and the incidents it can do. |
 //! | [`ParseSentence`], [`ParsedSentence`], [`WordCompletion`], [`WordKind`], [`UnreadWord`] | A ⌘K sentence that is still being typed, and the rule it gives. |
 //! | [`ActivateScenario`], [`DeactivateScenario`], [`StepScenario`], [`ScenarioStatus`] | The scenario of an environment: activating, deactivating and advancing it, and where it stands. |
 //! | [`StartCapture`], [`StopCapture`], [`SaveCapture`], [`CapturedSteps`] | The capture of an environment: starting and stopping it, what it captured, and saving that as a scenario. |
 //! | [`QueryJournal`] | The journal of an environment: what changed there, and where each change came from. |
+//! | [`GetWorld`], [`WorldState`], [`ClockState`], [`TopicState`], [`TopicRecords`], [`RecordFormat`], [`ArrivalRate`], [`RatePeriod`], [`PartitionState`], [`GroupState`], [`GroupProtocol`], [`CommittedOffset`] | The World of an environment with a broker, as the control plane's own view of it: its clock, its topics with their partitions, and its groups. |
+//! | [`ApplyIncident`] | An incident by hand: one incident for the broker of an environment, without a rule. |
+//! | [`SetClock`], [`ClockChange`] | The clock of an environment with a broker: its speed, and a step. |
+//! | [`PreviewRecords`], [`PreviewedRecords`], [`PreviewedRecord`], [`RecordData`], [`RecordHeader`] | The records of a partition of the World from an offset on, decoded. |
+//! | [`ListWorlds`], [`SaveWorld`], [`SeedWorld`], [`WorldSummary`], [`SeededWorld`] | The worlds of the workspace by their names: listing them, saving a World as one, and seeding one from a recording. |
 //! | [`StartRecording`], [`StopRecording`], [`ListRecordings`], [`OpenRecording`] | The recordings of the environments: starting and stopping one, listing them, and opening one. |
 //! | [`RecordingStatus`], [`RecordingDescription`], [`RecordedScenario`], [`RecordingEnd`], [`RecordingEnding`] | A recording as the process keeps it: what it is, how far it goes, and how it ended. |
 //! | [`QueryRecording`], [`RecordedCalls`] | The calls of a recording that a selector matches, saved or a draft, and their count over the whole recording. |
@@ -142,13 +147,18 @@
 //!
 //! | Operation | Error | What is wrong |
 //! |---|---|---|
-//! | [`ListDefinitions`], [`ListEnvironments`] | [`ListDefinitionsError`] | A store could not read. |
+//! | [`ListDefinitions`], [`ListEnvironments`], [`ListWorlds`] | [`ListDefinitionsError`] | A store could not read. |
 //! | [`GetDefinition`], [`GetEnvironment`] | [`GetDefinitionError`] | No definition has the name, or a store could not read. |
 //! | [`CreateDefinition`] | [`CreateDefinitionError`] | The name is taken, the definition does not fit the workspace, someone changed its file since the process read it, or a store failed. |
 //! | [`UpdateDefinition`] | [`UpdateDefinitionError`] | No definition has the name, it changed since, the definition does not fit the workspace, an armed live rule would not fit it, someone changed its file since the process read it, or a store failed. |
 //! | [`DeleteDefinition`] | [`DeleteDefinitionError`] | No definition has the name, it changed since, other definitions or an armed live rule use it, someone changed its file since the process read it, or a store failed. |
 //! | [`StartEnvironment`] | [`StartEnvironmentError`] | No environment has the name, it runs already, or it did not come up. |
 //! | [`StopEnvironment`], [`ListSessions`], [`ListClients`], [`GetBackend`], [`QueryJournal`] | [`EnvironmentNotRunning`] | The environment does not run. |
+//! | [`GetWorld`], [`SetClock`] | [`WorldError`] | The environment does not run, or it has no broker. |
+//! | [`ApplyIncident`] | [`ApplyIncidentError`] | The environment does not run, the incident leaves out what it is about, the broker rejected it, or the backend cannot apply it. |
+//! | [`PreviewRecords`] | [`PreviewRecordsError`] | The environment does not run, it has no broker, or its World has no such partition. |
+//! | [`SaveWorld`] | [`SaveWorldError`] | The environment does not run, it has no broker, a world has the name, the workspace is read-only, a file is where the world would go, or the store failed. |
+//! | [`SeedWorld`] | [`SeedWorldError`] | No recording has the ID, a world has the name, the workspace is read-only, a file is where the world would go, or the recording or the store failed. |
 //! | [`ListEnvironmentRules`], [`ParseSentence`] | [`EnvironmentReadError`] | The environment does not run, or a store could not read. |
 //! | [`CreateLiveRule`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not fit the workspace, or a store could not read. |
 //! | [`UpdateLiveRule`] | [`UpdateLiveRuleError`] | The environment does not run, no live rule has the name, it changed since, the rule does not fit the workspace, or a store could not read. |
@@ -206,16 +216,26 @@
 //! | [`DefinitionChange`] | A map with one entry: `created`, `updated` or `deleted`, and the [`DefinitionRef`]. |
 //! | [`StreamMessage`] | The map of its fields, with a `message` key that names it: `rule-changed`. |
 //! | [`Subscription`] | The map of its fields, with a `follow` key: `calls` or `nothing`. |
-//! | [`BackendKind`], [`SessionCloser`], [`WordKind`], [`RequestSurface`], [`RequestCause`], [`WriteBack`], [`RecordingEnding`] | The name in kebab case. |
+//! | [`BackendKind`], [`BrokerState`], [`RecordFormat`], [`GroupProtocol`], [`SessionCloser`], [`WordKind`], [`RequestSurface`], [`RequestCause`], [`WriteBack`], [`RecordingEnding`] | The name in kebab case. |
+//! | [`SetClock`] | A map of its environment with a `speed` or a `step`, and never both: `{ "environment": "orders-sim", "step": "30s" }`. |
+//! | [`TopicRecords`] | The map of its fields, with a `source` key: `virtual`, `file`, `recording` or `produced`. |
+//! | [`ArrivalRate`] | Its text: `50/s`. |
+//! | [`RecordData`] | JSON as itself, and bytes as `{ "bytes": "…" }` in Base64. |
 //! | A [`RecordingId`](journal::RecordingId) | Its text, which names the environment and the instant: `orders-sim.2026-11-21T14-02-11.527Z`. |
 //! | Every other type | A map of its fields. A field that is `None` or empty is left out. |
 //!
+//! # The World
+//!
+//! An environment with a broker has a World, and the control plane holds its own view of it: [`WorldState`] and the
+//! types it is made of. The view shares no type with the crate of the World, which compiles to no WebAssembly.
+//! A world definition travels by its name alone: no operation creates, updates, reads or deletes one, and a
+//! [`WorldSummary`] holds its name, its title and its revision.
+//!
 //! # What the control plane does not hold yet
 //!
-//! Scenarios travel as definitions: the state of a process holds them, and a change of one is a message of the
-//! live stream. No operation creates, changes, activates or steps a scenario yet.
-//! Capture arrives with the crate of its domain, and the World with the broker.
-//! Their operations and messages arrive with them, and so do the entries of the journal for steps.
+//! The operations of the World have their types, and no process serves them yet: the host offers the World with the
+//! broker. Until then a server answers each of them as [not served](RequestError::NotServed), and no backend has
+//! [brokers](BackendStatus::brokers). The entries of the journal for a change of the clock arrive with the host.
 //!
 //! # No IO
 //!
@@ -241,9 +261,11 @@ mod capture;
 mod clients;
 mod definitions;
 mod environments;
+mod incident_by_hand;
 mod journal_query;
 mod operation;
 mod pads;
+mod preview;
 mod recordings;
 mod request;
 mod revision;
@@ -254,8 +276,11 @@ mod sessions;
 mod stats;
 mod stream;
 mod workspace;
+mod world;
+mod world_clock;
+mod worlds;
 
-pub use backend::{BackendKind, BackendStatus, GetBackend};
+pub use backend::{BackendKind, BackendStatus, BrokerState, BrokerStatus, GetBackend};
 pub use capture::{
     CapturedSteps, SaveCapture, SaveCaptureError, StartCapture, StartCaptureError, StopCapture, StopCaptureError,
 };
@@ -269,9 +294,11 @@ pub use environments::{
     CheckHealth, EnvironmentHealth, EnvironmentNotRunning, EnvironmentReadError, EnvironmentStatus, GetEnvironment,
     Health, ListEnvironments, StartEnvironment, StartEnvironmentError, StopEnvironment, Unhealthy,
 };
+pub use incident_by_hand::{ApplyIncident, ApplyIncidentError};
 pub use journal_query::QueryJournal;
 pub use operation::{AnyOperation, Operation, RequestError};
 pub use pads::{IntentEffect, IntentError, SendIntent};
+pub use preview::{PreviewRecords, PreviewRecordsError, PreviewedRecord, PreviewedRecords, RecordData, RecordHeader};
 pub use recordings::{
     GetRecordingIndex, IndexFacet, IndexPattern, IndexValue, ListRecordings, ListRecordingsError, OpenRecording,
     OpenRecordingError, QueryRecording, QueryRecordingError, RecordedCalls, RecordedScenario, RecordingDescription,
@@ -297,6 +324,12 @@ pub use workspace::{
     DefinitionChange, ReloadWorkspace, ReloadWorkspaceError, Reloaded, SaveWorkspace, SaveWorkspaceError, Saved,
     WorkspaceStatus, WriteBack,
 };
+pub use world::{
+    ArrivalRate, ArrivalRateError, ClockState, CommittedOffset, GetWorld, GroupProtocol, GroupState, PartitionState,
+    RatePeriod, RecordFormat, TopicRecords, TopicState, WorldError, WorldState,
+};
+pub use world_clock::{ClockChange, ClockChangeError, SetClock};
+pub use worlds::{ListWorlds, SaveWorld, SaveWorldError, SeedWorld, SeedWorldError, SeededWorld, WorldSummary};
 
 /// Every type of this crate, with its error.
 ///
@@ -314,25 +347,29 @@ pub use workspace::{
 pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
-        ActivateScenario, ActivateScenarioError, AnyDefinition, AnyOperation, ArmRule, BackendKind, BackendStatus,
-        CapturedSteps, CheckHealth, ClientStatus, CloseSession, CloseSessionError, CreateDefinition,
-        CreateDefinitionError, CreateLiveRule, CreateLiveRuleError, DeactivateScenario, DeactivateScenarioError,
-        DefinitionChange, DefinitionRef, DefinitionStatus, Definitions, DeleteDefinition, DeleteDefinitionError,
-        DeleteLiveRule, DeleteLiveRuleError, DisarmRule, EditableDefinition, EnvironmentHealth, EnvironmentNotRunning,
-        EnvironmentReadError, EnvironmentStatus, Expects, FireRule, FireRuleError, GetBackend, GetDefinition,
-        GetDefinitionError, GetEnvironment, GetRecordingIndex, Health, IndexFacet, IndexPattern, IndexValue,
-        IntentEffect, IntentError, KeepRule, KeepRuleError, ListClients, ListDefinitions, ListDefinitionsError,
-        ListEnvironmentRules, ListEnvironments, ListRecordings, ListRecordingsError, ListSessions, OpenRecording,
-        OpenRecordingError, Operation, OperationRequest, ParseSentence, ParsedSentence, ProcessState, QueryJournal,
-        QueryRecording, QueryRecordingError, RecordedCalls, RecordedScenario, RecordingDescription, RecordingEnd,
+        ActivateScenario, ActivateScenarioError, AnyDefinition, AnyOperation, ApplyIncident, ApplyIncidentError,
+        ArmRule, ArrivalRate, ArrivalRateError, BackendKind, BackendStatus, BrokerState, BrokerStatus, CapturedSteps,
+        CheckHealth, ClientStatus, ClockChange, ClockChangeError, ClockState, CloseSession, CloseSessionError,
+        CommittedOffset, CreateDefinition, CreateDefinitionError, CreateLiveRule, CreateLiveRuleError,
+        DeactivateScenario, DeactivateScenarioError, DefinitionChange, DefinitionRef, DefinitionStatus, Definitions,
+        DeleteDefinition, DeleteDefinitionError, DeleteLiveRule, DeleteLiveRuleError, DisarmRule, EditableDefinition,
+        EnvironmentHealth, EnvironmentNotRunning, EnvironmentReadError, EnvironmentStatus, Expects, FireRule,
+        FireRuleError, GetBackend, GetDefinition, GetDefinitionError, GetEnvironment, GetRecordingIndex, GetWorld,
+        GroupProtocol, GroupState, Health, IndexFacet, IndexPattern, IndexValue, IntentEffect, IntentError, KeepRule,
+        KeepRuleError, ListClients, ListDefinitions, ListDefinitionsError, ListEnvironmentRules, ListEnvironments,
+        ListRecordings, ListRecordingsError, ListSessions, ListWorlds, OpenRecording, OpenRecordingError, Operation,
+        OperationRequest, ParseSentence, ParsedSentence, PartitionState, PreviewRecords, PreviewRecordsError,
+        PreviewedRecord, PreviewedRecords, ProcessState, QueryJournal, QueryRecording, QueryRecordingError, RatePeriod,
+        RecordData, RecordFormat, RecordHeader, RecordedCalls, RecordedScenario, RecordingDescription, RecordingEnd,
         RecordingEnding, RecordingIndex, RecordingStatus, ReloadWorkspace, ReloadWorkspaceError, Reloaded,
         RequestCause, RequestError, RequestSource, RequestSurface, Revised, Revision, RuleCommandError, RuleHolder,
         RuleStats, RuleStatus, RunId, RunIdError, RunningEnvironment, SaveCapture, SaveCaptureError, SaveWorkspace,
-        SaveWorkspaceError, Saved, ScenarioStatus, SendIntent, SessionCloser, SessionIdentity, SessionStatus,
-        StartCapture, StartCaptureError, StartEnvironment, StartEnvironmentError, StartRecording, StartRecordingError,
-        Stats, StepScenario, StepScenarioError, StopCapture, StopCaptureError, StopEnvironment, StopRecording,
-        StopRecordingError, StreamMessage, Subscription, Unhealthy, UnreadWord, UpdateDefinition,
+        SaveWorkspaceError, SaveWorld, SaveWorldError, Saved, ScenarioStatus, SeedWorld, SeedWorldError, SeededWorld,
+        SendIntent, SessionCloser, SessionIdentity, SessionStatus, SetClock, StartCapture, StartCaptureError,
+        StartEnvironment, StartEnvironmentError, StartRecording, StartRecordingError, Stats, StepScenario,
+        StepScenarioError, StopCapture, StopCaptureError, StopEnvironment, StopRecording, StopRecordingError,
+        StreamMessage, Subscription, TopicRecords, TopicState, Unhealthy, UnreadWord, UpdateDefinition,
         UpdateDefinitionError, UpdateLiveRule, UpdateLiveRuleError, WordCompletion, WordKind, WorkspaceStatus,
-        WriteBack,
+        WorldError, WorldState, WorldSummary, WriteBack,
     };
 }

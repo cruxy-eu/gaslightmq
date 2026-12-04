@@ -251,7 +251,7 @@ pub enum StepScenarioError {
 }
 
 /// The kinds as a message lists them: `leader-moves, coordinator-moves`.
-fn listed(incidents: &[IncidentKind]) -> String {
+pub(crate) fn listed(incidents: &[IncidentKind]) -> String {
     let kinds: Vec<String> = incidents.iter().map(ToString::to_string).collect();
     kinds.join(", ")
 }

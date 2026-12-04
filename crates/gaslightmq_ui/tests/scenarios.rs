@@ -150,6 +150,7 @@ fn an_activation_expects_the_scenario_of_the_environment_as_the_tab_shows_it() {
         environments: vec![RunningEnvironment {
             environment: environment.clone(),
             backend: BackendStatus {
+                brokers: Vec::new(),
                 kind: BackendKind::Upstream,
                 endpoints: BTreeMap::from([(Endpoint::Bootstrap, Some("127.0.0.1:9092".parse().unwrap()))]),
                 incidents: IncidentSupport::none(),

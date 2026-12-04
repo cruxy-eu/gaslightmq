@@ -12,18 +12,22 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use gaslightmq_control_api::call::{Call, CallId, CallTiming, Delivered, Explanation, RuleExplanation};
-use gaslightmq_control_api::clock::{Duration, Instant, TimeSpan};
+use gaslightmq_control_api::clock::{Duration, Instant, Speed, TimeSpan};
 use gaslightmq_control_api::environment::RecordingMode;
 use gaslightmq_control_api::environment::{
     BrokerDefinition, BrokerListeners, Environment, EnvironmentName, Instances, Listeners, ProxyDefinition, Upstream,
 };
 use gaslightmq_control_api::field::{ClientSoftware, ConnectionNumber, Endpoint, Field, Fields};
-use gaslightmq_control_api::incident::{IncidentKind, IncidentSupport};
+use gaslightmq_control_api::incident::{
+    Consequence, ExpandedIncident, Incident, IncidentDefinition, IncidentKind, IncidentSupport,
+};
 use gaslightmq_control_api::journal::{
     Change, ChangeCause, ChangeSource, ChangeSurface, JournalEntry, JournalEntryId, Parameter, RecordingId,
     RecordingStopCause,
 };
-use gaslightmq_control_api::kernel::{ApiKey, BrokerId, ClientId, GroupId, MemberId, TopicName};
+use gaslightmq_control_api::kernel::{
+    ApiKey, BrokerId, ClientId, GroupId, LeaderEpoch, MemberId, Offset, PartitionNumber, TopicName,
+};
 use gaslightmq_control_api::lie::LieDefinition;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{PresetName, Rule, RuleName, RuleState};
@@ -957,27 +961,43 @@ fn a_client_without_a_client_id_and_without_a_session_leaves_those_keys_out() {
 }
 
 #[test]
-fn a_backend_names_each_endpoint_with_the_address_of_its_listener() {
+fn a_backend_names_each_endpoint_with_the_address_of_its_listener() -> anyhow::Result<()> {
     let incidents = IncidentSupport::none().emulates([IncidentKind::BrokerGoesDown]);
     let backend = BackendStatus {
         kind: BackendKind::Upstream,
         endpoints: BTreeMap::from([
-            (Endpoint::Bootstrap, Some("0.0.0.0:9092".parse().unwrap())),
-            (
-                Endpoint::Broker(BrokerId::from(1)),
-                Some("0.0.0.0:19092".parse().unwrap()),
-            ),
+            (Endpoint::Bootstrap, Some("0.0.0.0:9092".parse()?)),
+            (Endpoint::Broker(BrokerId::from(1)), Some("0.0.0.0:19092".parse()?)),
             // The port of broker 2 was taken, and the engine tries again.
             (Endpoint::Broker(BrokerId::from(2)), None),
         ]),
+        brokers: vec![
+            BrokerStatus {
+                broker: BrokerId::from(1),
+                state: BrokerState::Live,
+                listener: Some("0.0.0.0:19092".parse()?),
+                address: Some("kafka-1.staging:9092".parse()?),
+            },
+            BrokerStatus {
+                broker: BrokerId::from(2),
+                state: BrokerState::Live,
+                listener: None,
+                address: Some("kafka-2.staging:9092".parse()?),
+            },
+        ],
         incidents: incidents.clone(),
     };
 
     Form(backend).writes(json!({
         "kind": "upstream",
         "endpoints": { "bootstrap": "0.0.0.0:9092", "broker 1": "0.0.0.0:19092", "broker 2": null },
+        "brokers": [
+            { "broker": 1, "state": "live", "listener": "0.0.0.0:19092", "address": "kafka-1.staging:9092" },
+            { "broker": 2, "state": "live", "address": "kafka-2.staging:9092" },
+        ],
         "incidents": Form(&incidents).json(),
     }));
+    Ok(())
 }
 
 #[test]
@@ -1498,6 +1518,7 @@ fn a_client_that_connects_gets_the_state_of_the_process() {
         environments: vec![RunningEnvironment {
             environment: "orders-sim".parse().unwrap(),
             backend: BackendStatus {
+                brokers: Vec::new(),
                 kind: BackendKind::Simulated,
                 endpoints: BTreeMap::from([(Endpoint::Bootstrap, Some("0.0.0.0:29092".parse().unwrap()))]),
                 incidents: IncidentSupport::none().applies(IncidentKind::ALL),
@@ -1549,6 +1570,10 @@ fn a_client_that_connects_gets_the_state_of_the_process() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one environment that runs, and its JSON, key by key"
+)]
 fn an_environment_with_brokers_travels_inside_a_message() {
     // A proxy in front of a real cluster, with a port pinned for each broker.
     let brokers = BrokerListeners::pinned([
@@ -1567,6 +1592,7 @@ fn an_environment_with_brokers_travels_inside_a_message() {
     let running = RunningEnvironment {
         environment: staging.name().clone(),
         backend: BackendStatus {
+            brokers: Vec::new(),
             kind: BackendKind::Upstream,
             endpoints: BTreeMap::from([
                 (Endpoint::Bootstrap, Some("127.0.0.1:9092".parse().unwrap())),
@@ -2347,4 +2373,535 @@ fn an_error_of_a_capture_names_its_variant() {
         holder: None,
     })
     .writes(json!({ "error": "name-taken", "name": { "scenario": "slow-then-refused" } }));
+}
+
+#[test]
+fn the_state_of_a_world_holds_its_clock_its_topics_and_its_groups() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        GetWorld {
+            environment: "orders-sim".parse()?,
+        },
+    ))
+    .writes(json!({ "from": { "surface": "ui" }, "operation": "get-world", "environment": "orders-sim" }));
+
+    let brokers = || vec![BrokerId::from(1), BrokerId::from(2), BrokerId::from(3)];
+    let world = WorldState {
+        world: Some("orders-world".parse()?),
+        cluster: "BdoTmaWXRK-i_lgFwYKMMg".parse()?,
+        clock: ClockState {
+            now: "2026-01-01T00:03:20.000Z".parse()?,
+            at: Instant::from_nanos(200_000_000_000),
+            speed: Speed::REAL_TIME,
+        },
+        topics: vec![TopicState {
+            topic: TopicName::new("orders.eu")?,
+            id: "IIRwvEHWSnmOoTQDJ1KZNw".parse()?,
+            records: TopicRecords::Virtual {
+                existing: 100_000_000,
+                arriving: Some(ArrivalRate::new(50, RatePeriod::Second)),
+                format: RecordFormat::Avro,
+            },
+            partitions: vec![PartitionState {
+                partition: PartitionNumber::from(0),
+                leader: Some(BrokerId::from(1)),
+                epoch: LeaderEpoch::from(0),
+                replicas: brokers(),
+                in_sync: brokers(),
+                log_start: Offset::from(0),
+                end: Offset::from(16_666_700),
+            }],
+        }],
+        groups: vec![GroupState {
+            group: GroupId::new("analytics-etl")?,
+            protocol: Some(GroupProtocol::Classic),
+            epoch: 4,
+            members: 2,
+            coordinator: BrokerId::from(2),
+            committed: vec![CommittedOffset {
+                partition: "orders.eu/0".parse()?,
+                offset: Offset::from(16_666_000),
+            }],
+        }],
+    };
+
+    Form(world).writes(json!({
+        "world": "orders-world",
+        "cluster": "BdoTmaWXRK-i_lgFwYKMMg",
+        "clock": { "now": "2026-01-01T00:03:20.000Z", "at": 200_000_000_000_u64, "speed": 1 },
+        "topics": [{
+            "topic": "orders.eu",
+            "id": "IIRwvEHWSnmOoTQDJ1KZNw",
+            "records": { "source": "virtual", "existing": 100_000_000, "arriving": "50/s", "format": "avro" },
+            "partitions": [{
+                "partition": 0, "leader": 1, "epoch": 0, "replicas": [1, 2, 3], "in_sync": [1, 2, 3],
+                "log_start": 0, "end": 16_666_700,
+            }],
+        }],
+        "groups": [{
+            "group": "analytics-etl", "protocol": "classic", "epoch": 4, "members": 2, "coordinator": 2,
+            "committed": [{ "partition": "orders.eu/0", "offset": 16_666_000 }],
+        }],
+    }));
+    Ok(())
+}
+
+#[test]
+fn an_incident_by_hand_answers_with_what_the_broker_applied() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        ApplyIncident {
+            environment: "orders-sim".parse()?,
+            incident: IncidentDefinition::BrokerGoesDown {
+                broker: Some(BrokerId::from(2)),
+                failover: true,
+            },
+        },
+    ))
+    .writes(json!({
+        "from": { "surface": "ui" }, "operation": "apply-incident", "environment": "orders-sim",
+        "incident": { "incident": "broker-goes-down", "broker": 2, "failover": true },
+    }));
+
+    let applied = ExpandedIncident::from_parts(
+        Incident::BrokerGoesDown {
+            broker: BrokerId::from(2),
+            failover: true,
+        },
+        vec![Consequence::Incident(Incident::LeaderMoves {
+            partition: "orders.eu/3".parse()?,
+            to: Some(BrokerId::from(3)),
+        })],
+    );
+    let answer: <ApplyIncident as Operation>::Answer = applied;
+    Form(answer).writes(json!({
+        "incident": "broker-goes-down", "broker": 2, "failover": true,
+        "consequences": [{ "incident": "leader-moves", "partition": "orders.eu/3", "to": 3 }],
+    }));
+    Ok(())
+}
+
+#[test]
+fn an_incident_by_hand_that_the_broker_refuses_names_why() -> anyhow::Result<()> {
+    Form(ApplyIncidentError::Incomplete {
+        environment: "orders-sim".parse()?,
+        reason: "broker-goes-down needs a broker, and none is named".to_owned(),
+    })
+    .writes(json!({
+        "error": "incomplete", "environment": "orders-sim",
+        "reason": "broker-goes-down needs a broker, and none is named",
+    }));
+    Form(ApplyIncidentError::Impossible {
+        environment: "orders-sim".parse()?,
+        reason: "the cluster has no broker 9".to_owned(),
+    })
+    .writes(json!({ "error": "impossible", "environment": "orders-sim", "reason": "the cluster has no broker 9" }));
+    // In front of a real cluster, the backend applies no incident by hand.
+    let unsupported = ApplyIncidentError::Unsupported {
+        environment: "staging-proxy".parse()?,
+        incidents: vec![IncidentKind::LeaderMoves, IncidentKind::BrokerGoesDown],
+    };
+    assert_eq!(
+        unsupported.to_string(),
+        "the backend of environment \"staging-proxy\" cannot apply leader-moves, broker-goes-down"
+    );
+    Form(unsupported).writes(json!({
+        "error": "unsupported", "environment": "staging-proxy", "incidents": ["leader-moves", "broker-goes-down"],
+    }));
+    Form(ApplyIncidentError::NotRunning {
+        environment: "orders-sim".parse()?,
+    })
+    .writes(json!({ "error": "not-running", "environment": "orders-sim" }));
+    Ok(())
+}
+
+#[test]
+fn a_world_that_started_empty_names_no_world_and_a_group_without_members_no_protocol() -> anyhow::Result<()> {
+    let empty = WorldState {
+        world: None,
+        cluster: "y1-Wy4ZQ5yDeM2ZJmOTz2w".parse()?,
+        clock: ClockState {
+            now: "2026-01-01T00:00:00.000Z".parse()?,
+            at: Instant::ZERO,
+            speed: Speed::PAUSED,
+        },
+        topics: vec![TopicState {
+            topic: TopicName::new("orders.eu")?,
+            id: "IIRwvEHWSnmOoTQDJ1KZNw".parse()?,
+            records: TopicRecords::Produced,
+            // Broker 1 is down, and the partition has no leader.
+            partitions: vec![PartitionState {
+                partition: PartitionNumber::from(0),
+                leader: None,
+                epoch: LeaderEpoch::from(1),
+                replicas: vec![BrokerId::from(1)],
+                in_sync: Vec::new(),
+                log_start: Offset::from(0),
+                end: Offset::from(0),
+            }],
+        }],
+        groups: vec![GroupState {
+            group: GroupId::new("analytics-etl")?,
+            protocol: None,
+            epoch: 0,
+            members: 0,
+            coordinator: BrokerId::from(1),
+            committed: Vec::new(),
+        }],
+    };
+
+    Form(empty).writes(json!({
+        "cluster": "y1-Wy4ZQ5yDeM2ZJmOTz2w",
+        "clock": { "now": "2026-01-01T00:00:00.000Z", "at": 0, "speed": 0 },
+        "topics": [{
+            "topic": "orders.eu",
+            "id": "IIRwvEHWSnmOoTQDJ1KZNw",
+            "records": { "source": "produced" },
+            "partitions": [{ "partition": 0, "epoch": 1, "replicas": [1], "in_sync": [], "log_start": 0, "end": 0 }],
+        }],
+        "groups": [{ "group": "analytics-etl", "epoch": 0, "members": 0, "coordinator": 1, "committed": [] }],
+    }));
+    Ok(())
+}
+
+#[test]
+fn a_topic_says_where_its_records_come_from() -> anyhow::Result<()> {
+    Form(TopicRecords::Virtual {
+        existing: 0,
+        arriving: Some(ArrivalRate::new(1000, RatePeriod::Hour)),
+        format: RecordFormat::Json,
+    })
+    .writes(json!({ "source": "virtual", "existing": 0, "arriving": "1000/h", "format": "json" }));
+    Form(TopicRecords::Virtual {
+        existing: 100_000_000,
+        arriving: None,
+        format: RecordFormat::Protobuf,
+    })
+    .writes(json!({ "source": "virtual", "existing": 100_000_000, "format": "protobuf" }));
+    Form(TopicRecords::File {
+        file: "data/payments.jsonl".to_owned(),
+        format: RecordFormat::Json,
+    })
+    .writes(json!({ "source": "file", "file": "data/payments.jsonl", "format": "json" }));
+    Form(TopicRecords::Recording {
+        recording: "staging-proxy.2026-11-21T14-02-11.527Z".parse()?,
+    })
+    .writes(json!({ "source": "recording", "recording": "staging-proxy.2026-11-21T14-02-11.527Z" }));
+    Form(TopicRecords::Produced).writes(json!({ "source": "produced" }));
+
+    Form::<TopicRecords>::rejects(
+        json!({ "source": "virtual", "arriving": "50/d", "format": "json" }),
+        "50/d",
+    );
+    Form::<TopicRecords>::rejects(json!({ "source": "remote" }), "remote");
+    Ok(())
+}
+
+#[test]
+fn a_rate_is_a_whole_number_for_each_second_minute_or_hour() {
+    for (text, rate) in [
+        ("50/s", ArrivalRate::new(50, RatePeriod::Second)),
+        ("90/m", ArrivalRate::new(90, RatePeriod::Minute)),
+        ("1000/h", ArrivalRate::new(1000, RatePeriod::Hour)),
+    ] {
+        assert_eq!(text.parse::<ArrivalRate>(), Ok(rate));
+        assert_eq!(rate.to_string(), text);
+        Form(rate).writes(json!(text));
+    }
+    for text in ["50", "/s", "50/", "50/d", "-5/s", "+5/s", "5.5/s", "50 /s", "50/S"] {
+        assert_eq!(
+            text.parse::<ArrivalRate>(),
+            Err(ArrivalRateError::Malformed { input: text.to_owned() }),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn the_clock_runs_at_a_speed_or_steps() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        SetClock {
+            environment: "orders-sim".parse()?,
+            change: ClockChange::Speed(Speed::times(10)),
+        },
+    ))
+    .writes(json!({ "from": { "surface": "ui" }, "operation": "set-clock", "environment": "orders-sim", "speed": 10 }));
+    Form(AnyOperation::from(SetClock {
+        environment: "orders-sim".parse()?,
+        change: ClockChange::Speed(Speed::PAUSED),
+    }))
+    .writes(json!({ "operation": "set-clock", "environment": "orders-sim", "speed": 0 }));
+    Form(AnyOperation::from(SetClock {
+        environment: "orders-sim".parse()?,
+        change: ClockChange::step(TimeSpan::from_secs(30))?,
+    }))
+    .writes(json!({ "operation": "set-clock", "environment": "orders-sim", "step": "30s" }));
+
+    let clock: <SetClock as Operation>::Answer = ClockState {
+        now: "2026-01-01T00:03:20.000Z".parse()?,
+        at: Instant::from_nanos(200_000_000_000),
+        speed: Speed::times(10),
+    };
+    Form(clock).writes(json!({ "now": "2026-01-01T00:03:20.000Z", "at": 200_000_000_000_u64, "speed": 10 }));
+    Ok(())
+}
+
+#[test]
+fn a_change_of_the_clock_sets_the_speed_or_steps_and_never_both() {
+    let request = |mut change: Value| {
+        change["operation"] = json!("set-clock");
+        change["environment"] = json!("orders-sim");
+        change
+    };
+    Form::<AnyOperation>::rejects(request(json!({ "speed": 10, "step": "30s" })), "and not both");
+    Form::<AnyOperation>::rejects(request(json!({})), "names neither");
+    Form::<AnyOperation>::rejects(request(json!({ "step": "0s" })), "longer than nothing");
+    Form::<AnyOperation>::rejects(request(json!({ "speed": 1.5 })), "1.5");
+    Form::<AnyOperation>::rejects(request(json!({ "speed": 1, "by": "30s" })), "by");
+    assert_eq!(ClockChange::step(TimeSpan::ZERO), Err(ClockChangeError::NoStep));
+}
+
+#[test]
+fn an_error_of_the_world_names_the_environment() -> anyhow::Result<()> {
+    Form(WorldError::NotRunning {
+        environment: "orders-sim".parse()?,
+    })
+    .writes(json!({ "error": "not-running", "environment": "orders-sim" }));
+    let no_broker = WorldError::NoBroker {
+        environment: "staging-proxy".parse()?,
+    };
+    assert_eq!(
+        no_broker.to_string(),
+        "environment \"staging-proxy\" has no broker: a real cluster holds its own truth"
+    );
+    Form(no_broker).writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    Ok(())
+}
+
+#[test]
+fn a_preview_gives_the_records_from_an_offset_on_decoded() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        PreviewRecords {
+            environment: "orders-sim".parse()?,
+            topic: TopicName::new("orders")?,
+            partition: PartitionNumber::from(0),
+            offset: Offset::from(30_000_000),
+            count: 1,
+        },
+    ))
+    .writes(json!({
+        "from": { "surface": "ui" }, "operation": "preview-records", "environment": "orders-sim",
+        "topic": "orders", "partition": 0, "offset": 30_000_000, "count": 1,
+    }));
+
+    let order =
+        json!({ "id": "order-90000000", "customer": "globex", "amount": 233, "placed_at": 1_757_225_601_000_u64 });
+    let previewed: <PreviewRecords as Operation>::Answer = PreviewedRecords {
+        log_start: Offset::from(0),
+        end: Offset::from(33_333_334),
+        records: vec![PreviewedRecord {
+            offset: Offset::from(30_000_000),
+            timestamp: "2025-09-07T06:13:21.000Z".parse()?,
+            made_up: true,
+            key: Some(RecordData::Json(json!("order-90000000"))),
+            value: Some(RecordData::Json(order.clone())),
+            headers: Vec::new(),
+        }],
+    };
+    Form(previewed).writes(json!({
+        "log_start": 0, "end": 33_333_334,
+        "records": [{
+            "offset": 30_000_000, "timestamp": "2025-09-07T06:13:21.000Z", "virtual": true, "key": "order-90000000",
+            "value": order,
+        }],
+    }));
+    Ok(())
+}
+
+#[test]
+fn a_record_that_a_client_produced_is_given_as_text_or_as_bytes() -> anyhow::Result<()> {
+    let produced = PreviewedRecord {
+        offset: Offset::from(33_333_334),
+        timestamp: "2025-09-07T06:13:22.000Z".parse()?,
+        made_up: false,
+        key: None,
+        // A zero byte and an ID of a schema that the registry does not know: the value does not decode.
+        value: Some(RecordData::Bytes(vec![0, 0, 0, 0, 7, 0xff])),
+        headers: vec![
+            RecordHeader {
+                key: "trace-id".to_owned(),
+                value: Some(RecordData::Json(json!("4bf92f35"))),
+            },
+            RecordHeader {
+                key: "retry".to_owned(),
+                value: None,
+            },
+        ],
+    };
+    Form(produced).writes(json!({
+        "offset": 33_333_334, "timestamp": "2025-09-07T06:13:22.000Z",
+        "value": { "bytes": "AAAAAAf/" },
+        "headers": [{ "key": "trace-id", "value": "4bf92f35" }, { "key": "retry" }],
+    }));
+    // A map with more than the bytes is JSON, and bytes that are no Base64 do not read.
+    Form(RecordData::Json(json!({ "bytes": "AAAA", "more": 1 }))).writes(json!({ "bytes": "AAAA", "more": 1 }));
+    Form::<RecordData>::rejects(json!({ "bytes": "AAA" }), "no Base64");
+    Ok(())
+}
+
+#[test]
+fn a_partition_that_the_world_does_not_have_gives_no_preview() -> anyhow::Result<()> {
+    Form(PreviewRecordsError::UnknownPartition {
+        environment: "orders-sim".parse()?,
+        partition: "orders.eu/9".parse()?,
+    })
+    .writes(json!({ "error": "unknown-partition", "environment": "orders-sim", "partition": "orders.eu/9" }));
+    Form(PreviewRecordsError::NoBroker {
+        environment: "staging-proxy".parse()?,
+    })
+    .writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    Ok(())
+}
+
+#[test]
+fn the_worlds_of_the_workspace_travel_by_their_names() -> anyhow::Result<()> {
+    Form(OperationRequest::new(RequestSurface::Ui, ListWorlds {}))
+        .writes(json!({ "from": { "surface": "ui" }, "operation": "list-worlds" }));
+    let worlds: <ListWorlds as Operation>::Answer = vec![
+        WorldSummary {
+            world: "orders-world".parse()?,
+            title: Some("The order cluster, with a hundred million orders".parse()?),
+            revision: SEEN,
+        },
+        WorldSummary {
+            world: "staging-copy".parse()?,
+            title: None,
+            revision: NOW,
+        },
+    ];
+    Form(worlds).writes(json!([
+        { "world": "orders-world", "title": "The order cluster, with a hundred million orders", "revision": 7 },
+        { "world": "staging-copy", "revision": 8 },
+    ]));
+    Ok(())
+}
+
+#[test]
+fn a_saved_world_answers_with_the_world_that_the_workspace_has_now() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        SaveWorld {
+            environment: "orders-sim".parse()?,
+            name: "orders-after-the-outage".parse()?,
+            title: Some("Orders, after the outage of broker 2".parse()?),
+        },
+    ))
+    .writes(json!({
+        "from": { "surface": "ui" }, "operation": "save-world", "environment": "orders-sim",
+        "name": "orders-after-the-outage", "title": "Orders, after the outage of broker 2",
+    }));
+    let saved: <SaveWorld as Operation>::Answer = WorldSummary {
+        world: "orders-after-the-outage".parse()?,
+        title: Some("Orders, after the outage of broker 2".parse()?),
+        revision: NOW,
+    };
+    Form(saved).writes(json!({
+        "world": "orders-after-the-outage", "title": "Orders, after the outage of broker 2", "revision": 8,
+    }));
+    Ok(())
+}
+
+#[test]
+fn a_seeded_world_says_whether_it_got_the_records() -> anyhow::Result<()> {
+    Form(OperationRequest::new(
+        RequestSurface::Ui,
+        SeedWorld {
+            recording: "staging-proxy.2026-11-21T14-02-11.527Z".parse()?,
+            name: "staging-copy".parse()?,
+            title: Some("Staging, as recorded on 21 November".parse()?),
+            records: true,
+        },
+    ))
+    .writes(json!({
+        "from": { "surface": "ui" }, "operation": "seed-world", "recording": "staging-proxy.2026-11-21T14-02-11.527Z",
+        "name": "staging-copy", "title": "Staging, as recorded on 21 November", "records": true,
+    }));
+    Form(SeededWorld {
+        world: "staging-copy".parse()?,
+        title: Some("Staging, as recorded on 21 November".parse()?),
+        revision: Revision::new(31),
+        records: true,
+    })
+    .writes(json!({
+        "world": "staging-copy", "title": "Staging, as recorded on 21 November", "revision": 31, "records": true,
+    }));
+    // The recording is metadata-only, so the seed wrote the structure alone.
+    Form(SeededWorld {
+        world: "staging-copy".parse()?,
+        title: None,
+        revision: Revision::new(31),
+        records: false,
+    })
+    .writes(json!({ "world": "staging-copy", "revision": 31 }));
+    Ok(())
+}
+
+#[test]
+fn an_error_of_a_saved_or_seeded_world_names_its_variant() -> anyhow::Result<()> {
+    Form(SaveWorldError::NameTaken {
+        world: "orders-world".parse()?,
+    })
+    .writes(json!({ "error": "name-taken", "world": "orders-world" }));
+    Form(SaveWorldError::ReadOnly {
+        world: "orders-world".parse()?,
+    })
+    .writes(json!({ "error": "read-only", "world": "orders-world" }));
+    Form(SaveWorldError::NoBroker {
+        environment: "staging-proxy".parse()?,
+    })
+    .writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    Form(SaveWorldError::ChangedOutside {
+        world: "orders-copy".parse()?,
+        reason: "worlds/orders-copy.yaml exists now".to_owned(),
+    })
+    .writes(
+        json!({ "error": "changed-outside", "world": "orders-copy", "reason": "worlds/orders-copy.yaml exists now" }),
+    );
+    Form(SeedWorldError::NoRecording {
+        recording: "staging-proxy.2026-11-21T14-02-11.527Z".parse()?,
+    })
+    .writes(json!({ "error": "no-recording", "recording": "staging-proxy.2026-11-21T14-02-11.527Z" }));
+    Form(SeedWorldError::ReadOnly {
+        world: "staging-copy".parse()?,
+    })
+    .writes(json!({ "error": "read-only", "world": "staging-copy" }));
+    Form(SeedWorldError::StoreFailed {
+        world: "staging-copy".parse()?,
+        reason: "worlds/staging-copy.yaml: permission denied".to_owned(),
+    })
+    .writes(json!({ "error": "store-failed", "world": "staging-copy", "reason": "worlds/staging-copy.yaml: permission denied" }));
+    Ok(())
+}
+
+#[test]
+fn a_change_of_the_world_names_its_environment_and_nothing_else() -> anyhow::Result<()> {
+    Form(StreamMessage::WorldChanged {
+        environment: "orders-sim".parse()?,
+    })
+    .writes(json!({ "message": "world-changed", "environment": "orders-sim" }));
+    Ok(())
+}
+
+#[test]
+fn a_broker_of_a_world_has_no_address_in_a_real_cluster() {
+    Form(BrokerStatus {
+        broker: BrokerId::from(2),
+        state: BrokerState::Down,
+        listener: None,
+        address: None,
+    })
+    .writes(json!({ "broker": 2, "state": "down" }));
+    Form(BrokerState::Unresponsive).writes(json!("unresponsive"));
 }

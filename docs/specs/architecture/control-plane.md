@@ -623,7 +623,7 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 ```json
 { "world": "orders-world", "cluster": "BdoTmaWXRK-i_lgFwYKMMg",
   "clock": { "now": "2026-01-01T00:03:20.000Z", "at": 200000000000, "speed": 1 },
-  "topics": [{ "topic": "orders.eu", "id": "208470bc-41d6-4a79-8ea1-340327529937",
+  "topics": [{ "topic": "orders.eu", "id": "IIRwvEHWSnmOoTQDJ1KZNw",
     "records": { "source": "virtual", "existing": 100000000, "arriving": "50/s", "format": "avro" },
     "partitions": [{ "partition": 0, "leader": 1, "epoch": 0, "replicas": [1, 2, 3], "in_sync": [1, 2, 3],
       "log_start": 0, "end": 16666700 }] }],
@@ -635,13 +635,14 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 |---|---|
 | `world`, `cluster` | The name of the world definition that the World started from, which the key leaves out for a World that started [empty](../domains/world.md), and the ID of its cluster. |
 | `clock` | [The clock](#the-clock) of the environment. |
-| `topics` | Every topic, with its ID, where its `records` come from, and its partitions. The `source` is `virtual`, `file`, `recording` or `produced`. |
+| `topics` | Every topic, with its ID, where its `records` come from, and its partitions. The `source` is `virtual`, `file`, `recording` or `produced`, next to what that source says: the `existing`, `arriving` and `format` of virtual records, the `file` and `format` of a data file, and the ID of a `recording`. |
 | `partitions` | For each partition: its leader, which the key leaves out while it has none, its leader epoch, its replicas, the ones in sync, and where its log starts and ends. |
 | `groups` | Every group: its protocol, `classic` or `consumer`, which the key leaves out while the group never had a member, its generation or group epoch, how many members it has, its coordinator, and its committed offsets. |
 
 - **The brokers are not here.**
   They belong to the [backend](#resources) of every environment, real or simulated, and `get-backend` answers with them:
-  each broker with its ID, its state, the address of its listener, and its address in the real cluster when it has one.
+  each broker with its ID, its state, the address of its listener, and its address in the real cluster when it has one:
+  `{ "broker": 2, "state": "live", "listener": "127.0.0.1:9094", "address": "kafka-2.staging:9092" }`.
   A broker of a real cluster is always live there: nothing of GaslightMQ changes its state.
 - **The view is the control plane's own.**
   `control_api` holds these types, and shares none with the crate of the World, which [the browser never builds](crates.md#what-compiles-to-webassembly).
@@ -783,7 +784,8 @@ no call happens, no session opens, and no recording and no journal holds it.
   A topic with a [format](../domains/world.md#schemas) gives the value as JSON.
   A value of a topic without one, and a value that does not decode, is given as text when it is UTF-8, and as `{ "bytes": "…" }` in Base64 when it is not.
   A key is given the same way, and so is the value of a header.
-- **`virtual` says whether the broker made the record up** or holds it.
+- **`virtual` says whether the broker made the record up** or holds it, and a record that it holds leaves the key out.
+- **Headers come in their order**, each as `{ "key": "trace-id", "value": "4bf92f35" }`, and a record without them leaves `headers` out.
 - **An offset outside the log gives no record.**
   The answer still holds where the log starts and ends, so the surface offers an offset that is there.
 - **An answer holds as many records as it was asked for**, and at most as many as `world.preview_records` of the process says, `100` until someone sets it.
@@ -992,7 +994,7 @@ A server that falls behind the changes of the host sends every client a new `sna
 
 ### What the server does not send yet
 
-Every operation of `control_api` is served, so no answer is `501` today.
+Every operation of `control_api` is served but those of the World, so they are the one `501` today.
 `RequestError::NotServed` stays for a process that knows fewer operations than its client:
 an older process, or one built without a part.
 
@@ -1017,8 +1019,8 @@ one activates nowhere.
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.
 
-The operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand) and the brokers of `get-backend`, arrive with the broker.
-Until then `control_api` does not have them.
+`control_api` has the operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand), `world-changed` and the brokers of `get-backend`.
+The host offers them with the broker: until then the server answers each of the operations with `501`, and `get-backend` with no brokers.
 [`list-clients`](#clients) is served for every environment.
 
 No request needs a token yet, and the server allows no request from a page of another origin.
