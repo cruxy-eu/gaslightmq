@@ -2,13 +2,38 @@
 
 use std::collections::BTreeMap;
 
+use gaslightmq_clock::UtcInstant;
 use gaslightmq_kernel::prelude::*;
+
+/// How many of its last batches on a partition the World remembers of an idempotent producer, as Kafka does.
+///
+/// A producer has at most that many batches in flight on a connection, so a retry is always one of them.
+pub const PRODUCER_BATCHES_RETAINED: usize = 5;
+
+/// A batch that an idempotent producer appended to a partition: what tells a retry of it from a new batch,
+/// and what the answer to that retry says again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProducerBatch {
+    /// The epoch of the producer that wrote the batch.
+    pub epoch: ProducerEpoch,
+    /// The sequence number of its first record.
+    pub first_sequence: i32,
+    /// The sequence number of its last record.
+    pub last_sequence: i32,
+    /// The offset of its first record.
+    pub base_offset: Offset,
+    /// The offset of its last record.
+    pub last_offset: Offset,
+    /// The time at which the log appended it, for a topic whose records keep the time of their append.
+    pub log_append_time: Option<UtcInstant>,
+}
 
 /// An idempotent producer that the World gave an ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Producer {
     epoch: ProducerEpoch,
     sequences: BTreeMap<TopicPartition, i32>,
+    batches: BTreeMap<TopicPartition, Vec<ProducerBatch>>,
 }
 
 impl Producer {
@@ -16,6 +41,7 @@ impl Producer {
         Self {
             epoch: ProducerEpoch::from(0),
             sequences: BTreeMap::new(),
+            batches: BTreeMap::new(),
         }
     }
 
@@ -32,6 +58,28 @@ impl Producer {
     /// The sequence numbers, to change.
     pub fn sequences_mut(&mut self) -> &mut BTreeMap<TopicPartition, i32> {
         &mut self.sequences
+    }
+
+    /// The last batches that the producer appended to `partition`, oldest first,
+    /// at most [`PRODUCER_BATCHES_RETAINED`] of them.
+    pub fn batches(&self, partition: &TopicPartition) -> &[ProducerBatch] {
+        self.batches.get(partition).map_or(&[], Vec::as_slice)
+    }
+
+    /// Remember that the producer appended `batch` to `partition`, with the sequence number of its last record.
+    ///
+    /// A batch of a newer epoch than the ones before it starts the producer's batches on that partition again.
+    /// The oldest batch goes when the producer has more than [`PRODUCER_BATCHES_RETAINED`].
+    pub fn appended(&mut self, partition: TopicPartition, batch: ProducerBatch) {
+        self.sequences.insert(partition.clone(), batch.last_sequence);
+        let batches = self.batches.entry(partition).or_default();
+        if batches.last().is_some_and(|last| last.epoch != batch.epoch) {
+            batches.clear();
+        }
+        batches.push(batch);
+        if batches.len() > PRODUCER_BATCHES_RETAINED {
+            batches.remove(0);
+        }
     }
 }
 
@@ -80,6 +128,7 @@ impl Producers {
     pub(crate) fn forget_topic(&mut self, topic: &TopicName) {
         for producer in self.producers.values_mut() {
             producer.sequences.retain(|partition, _| partition.topic() != topic);
+            producer.batches.retain(|partition, _| partition.topic() != topic);
         }
     }
 }

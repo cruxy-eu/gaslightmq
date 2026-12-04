@@ -2563,6 +2563,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_sim_log"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "crc32c",
+ "gaslightmq_clock",
+ "gaslightmq_incident",
+ "gaslightmq_kernel",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+]
+
+[[package]]
 name = "gaslightmq_surface"
 version = "0.2.0"
 dependencies = [

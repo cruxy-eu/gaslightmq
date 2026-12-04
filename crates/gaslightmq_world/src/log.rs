@@ -213,6 +213,20 @@ impl Log {
         Some(base_offset)
     }
 
+    /// Let the log start at `offset`, as a `DeleteRecords` call asks: the records before it are gone.
+    ///
+    /// The log start only moves forward: an offset at or before it leaves the log as it was.
+    /// Returns the log start afterwards, or `None`, with the log as it was, when `offset` lies beyond the end.
+    pub fn delete_records_before(&mut self, offset: Offset) -> Option<Offset> {
+        if offset > self.high_watermark {
+            return None;
+        }
+        if offset > self.start {
+            self.start_at(offset);
+        }
+        Some(self.start)
+    }
+
     /// Whether `offset` lies between the log start and the end, both included.
     pub(crate) fn holds_position(&self, offset: Offset) -> bool {
         self.start <= offset && offset <= self.high_watermark

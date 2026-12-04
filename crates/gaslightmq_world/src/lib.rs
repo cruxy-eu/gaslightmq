@@ -10,7 +10,7 @@
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
 //! | [`Log`], [`Stretch`], [`StoredBatch`] | The log of a partition: its start, its end, and where its records lie. |
 //! | [`Group`], [`GroupMembers`], [`ClassicGroup`], [`ConsumerGroup`] | A consumer group: coordinator, members, generation or epoch, committed offsets. |
-//! | [`Producers`], [`Producer`] | The idempotent producers, with their epochs and sequence numbers. |
+//! | [`Producers`], [`Producer`], [`ProducerBatch`] | The idempotent producers, with their epochs, their sequence numbers and their last batches. |
 //!
 //! | Error | Says |
 //! |---|---|
@@ -67,7 +67,7 @@ pub use group::{
 };
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};
-pub use producer::{Producer, Producers};
+pub use producer::{PRODUCER_BATCHES_RETAINED, Producer, ProducerBatch, Producers};
 pub use start::{StoredLog, TopicRecords, TopicStart, WorldStart, WorldStartError};
 pub use topic::{Partition, PartitionCreationError, Placement, RecordSource, Topic, TopicCreationError};
 pub use world::World;
