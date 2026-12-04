@@ -29,6 +29,29 @@ pub(crate) const WORKSPACE_IN_THE_CONTAINER: &str = "/workspace";
 /// What `--advertised-listeners` says when the process reads its advertised listeners from its input.
 const FROM_THE_INPUT: &str = "-";
 
+/// Where the clients of the proxy reach it: on the machine of the test, or on the network of containers.
+///
+/// ```
+/// use gaslightmq_testcontainers::{GaslightMqContainer, Reached};
+///
+/// let cluster = "kafka:19092".parse().expect("a server address");
+/// let configuration = GaslightMqContainer::proxy_in_front_of(cluster).reached_on_network("restore-test", "gaslight");
+///
+/// assert_eq!(configuration.network.as_deref(), Some("restore-test"));
+/// assert_eq!(configuration.reached, Reached::OnTheNetwork { hostname: "gaslight".to_owned() });
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Reached {
+    /// On the machine of the test: the container publishes the bootstrap listener and a listener for each broker on
+    /// free ports of the machine, and the proxy names its brokers to its clients under those ports.
+    #[default]
+    OnTheMachine,
+    /// On the [network](GaslightMqContainerConfiguration::network) of containers that the container joins: under
+    /// `hostname`, the name of the container there, and the ports inside the container, as other containers of the
+    /// network reach it. The container publishes the control plane alone, so the test still arms its rules.
+    OnTheNetwork { hostname: String },
+}
+
 /// What GaslightMQ in a container next to a test is configured with: the image, the proxy that
 /// `gmq start --upstream` runs there, the network of containers it joins, the workspace it holds, and how long it gets
 /// to start and to stop.
@@ -85,6 +108,12 @@ pub struct GaslightMqContainerConfiguration {
     /// each, and the proxy names each one to its clients under its published port.
     /// A cluster with more brokers does not start the proxy.
     pub brokers: NonZeroU16,
+    /// Ours. Default: [`Reached::OnTheMachine`].
+    ///
+    /// Where the clients of the proxy reach it, and so under which host and ports the proxy names its brokers.
+    /// [`Reached::OnTheNetwork`] needs a [network](Self::network): a container without one has no name that another
+    /// container resolves, and it does not start.
+    pub reached: Reached,
     /// Ours. Default: none, so every definition lives in memory.
     ///
     /// The directory of a workspace on the machine of the test.
@@ -118,6 +147,7 @@ impl GaslightMqContainerConfiguration {
             environment: the_proxy(),
             network: None,
             brokers: ten_brokers(),
+            reached: Reached::OnTheMachine,
             workspace: None,
             start_timeout: TimeSpan::from_secs(60),
             stop_timeout: TimeSpan::from_secs(10),
@@ -137,6 +167,19 @@ impl GaslightMqContainerConfiguration {
     #[must_use]
     pub fn with_network(mut self, network: impl Into<String>) -> Self {
         self.network = Some(network.into());
+        self
+    }
+
+    /// The same configuration, on the network of containers `network`, where its clients reach the proxy under
+    /// `hostname` and the ports inside the container: the clients run in containers of that network too.
+    ///
+    /// The `hostname` is the name of the container, so it is unique on the machine, as every name of a container is.
+    #[must_use]
+    pub fn reached_on_network(mut self, network: impl Into<String>, hostname: impl Into<String>) -> Self {
+        self.network = Some(network.into());
+        self.reached = Reached::OnTheNetwork {
+            hostname: hostname.into(),
+        };
         self
     }
 
@@ -206,16 +249,22 @@ impl GaslightMqContainerConfiguration {
         (0..self.brokers.get()).map(|broker| FIRST_BROKER_PORT.saturating_add(broker))
     }
 
-    /// Every port that the container publishes: the bootstrap listener, the brokers and the control plane.
+    /// Every port that the container publishes: the bootstrap listener, the brokers and the control plane on the
+    /// machine, and the control plane alone on the network.
     pub(crate) fn published_ports(&self) -> Vec<u16> {
-        let mut ports = vec![BOOTSTRAP_PORT, CONTROL_PLANE_PORT];
-        ports.extend(self.broker_ports());
-        ports
+        match self.reached {
+            Reached::OnTheMachine => {
+                let mut ports = vec![BOOTSTRAP_PORT, CONTROL_PLANE_PORT];
+                ports.extend(self.broker_ports());
+                ports
+            }
+            Reached::OnTheNetwork { .. } => vec![CONTROL_PLANE_PORT],
+        }
     }
 
-    /// The arguments of `gmq` in the container: `gmq start --upstream` in front of the cluster, on the ports that the
-    /// container publishes, which reads where its brokers are published from its input, and over the workspace where
-    /// the crate copies it.
+    /// The arguments of `gmq` in the container: `gmq start --upstream` in front of the cluster, on the ports of the
+    /// container, and over the workspace where the crate copies it. On the machine, the process reads where its
+    /// brokers are published from its input. On the network, it names them under its hostname and their own ports.
     pub(crate) fn arguments(&self) -> Vec<String> {
         let last_broker = FIRST_BROKER_PORT.saturating_add(self.brokers.get() - 1);
         let mut arguments = [
@@ -228,11 +277,17 @@ impl GaslightMqContainerConfiguration {
             &format!("0.0.0.0:{BOOTSTRAP_PORT}"),
             "--brokers",
             &format!("0.0.0.0:{FIRST_BROKER_PORT}-{last_broker}"),
-            "--advertised-listeners",
-            FROM_THE_INPUT,
         ]
         .map(str::to_owned)
         .to_vec();
+        match &self.reached {
+            Reached::OnTheMachine => {
+                arguments.extend(["--advertised-listeners".to_owned(), FROM_THE_INPUT.to_owned()]);
+            }
+            Reached::OnTheNetwork { hostname } => {
+                arguments.extend(["--advertise".to_owned(), hostname.clone()]);
+            }
+        }
         if self.workspace.is_some() {
             arguments.extend(["--workspace".to_owned(), WORKSPACE_IN_THE_CONTAINER.to_owned()]);
         }
@@ -282,6 +337,7 @@ mod tests {
         assert_eq!(configuration.environment.as_str(), "proxy");
         assert_eq!(configuration.network, None);
         assert_eq!(configuration.brokers.get(), 10);
+        assert_eq!(configuration.reached, Reached::OnTheMachine);
         assert_eq!(configuration.workspace, None);
         assert_eq!(configuration.start_timeout, TimeSpan::from_secs(60));
         assert_eq!(configuration.stop_timeout, TimeSpan::from_secs(10));
@@ -317,6 +373,24 @@ mod tests {
         assert_eq!(configuration.network.as_deref(), Some("orders-test"));
         assert_eq!(arguments[3..5], ["--name", "orders-proxy"]);
         assert_eq!(arguments[arguments.len() - 2..], ["--workspace", "/workspace"]);
+    }
+
+    #[test]
+    fn a_proxy_reached_on_the_network_names_its_brokers_under_its_hostname_and_publishes_its_control_plane_alone() {
+        let configuration = GaslightMqContainerConfiguration::proxy_in_front_of(cluster())
+            .reached_on_network("restore-test", "gaslight")
+            .with_workspace("gaslight");
+
+        let arguments = configuration.arguments();
+
+        assert_eq!(configuration.network.as_deref(), Some("restore-test"));
+        assert_eq!(
+            arguments[7..11],
+            ["--brokers", "0.0.0.0:19092-19101", "--advertise", "gaslight"]
+        );
+        assert!(!arguments.iter().any(|argument| argument == "--advertised-listeners"));
+        assert_eq!(arguments[arguments.len() - 2..], ["--workspace", "/workspace"]);
+        assert_eq!(configuration.published_ports(), [CONTROL_PLANE_PORT]);
     }
 
     #[test]
