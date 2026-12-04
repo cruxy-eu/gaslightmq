@@ -13,9 +13,10 @@ use gaslightmq_wire::messages::{
     OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest, OffsetFetchResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
-use gaslightmq_world::{ClassicGroupState, CommittedOffset, Group, GroupMembers, World};
+use gaslightmq_world::{ClassicGroupState, CommittedOffset, ConsumerGroup, Group, GroupMembers, World};
 
 use crate::arrived::Arrived;
+use crate::consumer_heartbeat::wire_epoch;
 use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::heartbeat::known_member;
 use crate::response::{code, generation, text};
@@ -23,8 +24,8 @@ use crate::response::{code, generation, text};
 impl GroupCoordinator {
     /// `OffsetCommit`: the group commits offsets.
     ///
-    /// As a broker of Kafka does, a member commits in its own generation, and a client outside the group commits
-    /// with generation `-1` and no member ID while the group has no members.
+    /// As a broker of Kafka does, a member commits in its own generation or epoch, and a client outside the group
+    /// commits with generation `-1` and no member ID while the group has no members.
     /// A commit of a group that never existed with a generation is `ILLEGAL_GENERATION`, and from version 9
     /// `GROUP_ID_NOT_FOUND`. A partition that the World does not have is `UNKNOWN_TOPIC_OR_PARTITION`.
     pub fn commit_offsets(
@@ -60,7 +61,7 @@ impl GroupCoordinator {
         OffsetCommitResponse::default().with_topics(topics)
     }
 
-    /// The group, when the request may commit its offsets: Kafka's `validateOffsetCommit` of a classic group.
+    /// The group, when the request may commit its offsets: Kafka's `validateOffsetCommit`.
     fn may_commit(
         &mut self,
         world: &mut World,
@@ -87,9 +88,10 @@ impl GroupCoordinator {
         let classic = match group.members() {
             None => None,
             Some(GroupMembers::Classic(classic)) => Some(classic),
-            // The consumer protocol arrives later. Until then, only a commit from outside the group goes in.
-            Some(GroupMembers::Consumer(consumer)) if asked < 0 && consumer.members.is_empty() => return Ok(id),
-            Some(GroupMembers::Consumer(_)) => return Err(ErrorCode::UNKNOWN_MEMBER_ID),
+            Some(GroupMembers::Consumer(consumer)) => {
+                consumer_may_commit(consumer, member.as_ref(), asked, arrived.version)?;
+                return Ok(id);
+            }
         };
         let empty = classic.is_none_or(|classic| classic.members.is_empty());
         if asked < 0 && empty {
@@ -142,7 +144,11 @@ impl GroupCoordinator {
                             .map(|topic| (topic.name.clone(), topic.partition_indexes.clone()))
                             .collect()
                     });
-                    let (error, topics) = match fetched(world, arrived.node, &asked.group_id, topics) {
+                    let member = asked.member_id.as_deref();
+                    let fetched = fetched(world, arrived.node, &asked.group_id, topics).and_then(|topics| {
+                        consumer_may_fetch(world, &asked.group_id, member, asked.member_epoch).map(|()| topics)
+                    });
+                    let (error, topics) = match fetched {
                         Ok(topics) => (None, topics),
                         Err(error) => (Some(error), Vec::new()),
                     };
@@ -253,6 +259,63 @@ fn fetched_fields(version: i16, committed: Option<CommittedOffset>) -> (i64, i32
         epoch,
         text(&committed.metadata),
     )
+}
+
+/// Kafka's `validateOffsetCommit` of a group of the consumer protocol: a client outside the group commits with the
+/// epoch `-1` while the group has no members, and a member commits in its own epoch, from version 9.
+///
+/// # Errors
+///
+/// `UNKNOWN_MEMBER_ID` for a member that the group does not have, `UNSUPPORTED_VERSION` for a member that commits
+/// with a version before 9, and `STALE_MEMBER_EPOCH` for a member that commits in another epoch.
+fn consumer_may_commit(
+    group: &ConsumerGroup,
+    member: Option<&MemberId>,
+    asked: i32,
+    version: i16,
+) -> Result<(), ErrorCode> {
+    if asked < 0 && group.members.is_empty() {
+        return Ok(());
+    }
+    let known = member
+        .and_then(|member| group.members.get(member))
+        .ok_or(ErrorCode::UNKNOWN_MEMBER_ID)?;
+    if version < 9 {
+        return Err(ErrorCode::UNSUPPORTED_VERSION);
+    }
+    if wire_epoch(known) != asked {
+        return Err(ErrorCode::STALE_MEMBER_EPOCH);
+    }
+    Ok(())
+}
+
+/// Kafka's `validateOffsetFetch` of a group of the consumer protocol: a client outside the group fetches with no
+/// member and the epoch `-1`, and a member fetches in its own epoch. A group of the classic protocol takes every
+/// fetch.
+///
+/// # Errors
+///
+/// `UNKNOWN_MEMBER_ID` for a member that the group does not have, and `STALE_MEMBER_EPOCH` for a member that fetches
+/// in another epoch.
+fn consumer_may_fetch(world: &World, group: &str, member: Option<&str>, epoch: i32) -> Result<(), ErrorCode> {
+    let Some(consumer) = GroupId::new(group)
+        .ok()
+        .and_then(|id| world.group(&id))
+        .and_then(Group::consumer)
+    else {
+        return Ok(());
+    };
+    if epoch < 0 && member.is_none() {
+        return Ok(());
+    }
+    let known = member
+        .and_then(|member| MemberId::new(member).ok())
+        .and_then(|member| consumer.members.get(&member))
+        .ok_or(ErrorCode::UNKNOWN_MEMBER_ID)?;
+    if wire_epoch(known) != epoch {
+        return Err(ErrorCode::STALE_MEMBER_EPOCH);
+    }
+    Ok(())
 }
 
 /// The committed offsets of a group, by topic and partition, on the partitions `asked`, or on all of them.

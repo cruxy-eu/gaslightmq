@@ -1,9 +1,9 @@
 //! Group coordination of a simulated cluster, against its [World](gaslightmq_world::World).
 //!
 //! A [`GroupCoordinator`] answers what a client asks about a consumer group, as the coordinators of a broker of
-//! Kafka do: where the group is coordinated, joining it and leaving it, the assignments of a generation, the
-//! heartbeats of its members, and the offsets that it commits.
-//! The members, the generations, the assignments and the committed offsets live in the World,
+//! Kafka do: where the group is coordinated, joining it and leaving it, the assignments of a generation or an epoch,
+//! the heartbeats of its members, the offsets that it commits, and deleting it.
+//! The members, the generations and epochs, the assignments and the committed offsets live in the World,
 //! and the coordinator keeps what only lasts while a broker runs: the calls that wait, and the deadlines.
 //!
 //! | Type | Is |
@@ -11,10 +11,32 @@
 //! | [`GroupCoordinator`] | The coordinators of every node of a simulated cluster. |
 //! | [`Arrived`] | Where and when a request arrived. |
 //! | [`Handled`], [`Reply`], [`Wait`], [`WaitsFor`] | What a request that can wait gets: an answer now, or what it waits for and until when. |
-//! | [`Settled`], [`Answer`], [`Left`] | What a step settled besides the request at hand: the answers to calls that waited. |
+//! | [`Settled`], [`Answer`] | What a step settled besides the request at hand: the answers to calls that waited. |
+//! | [`Answered`] | What a request that never waits gets: its answer, and what it settled. |
 //!
-//! The classic protocol is there: `JoinGroup`, `SyncGroup`, `Heartbeat` and `LeaveGroup`, with `OffsetCommit`,
-//! `OffsetFetch`, `DescribeGroups` and `ListGroups`. The consumer protocol comes later.
+//! Both protocols are there. The classic protocol has `JoinGroup`, `SyncGroup`, `Heartbeat` and `LeaveGroup`,
+//! the consumer protocol `ConsumerGroupHeartbeat` and `ConsumerGroupDescribe`, and both share `OffsetCommit`,
+//! `OffsetFetch`, `DescribeGroups`, `ListGroups` and `DeleteGroups`.
+//!
+//! # The consumer protocol
+//!
+//! A member of the consumer protocol never waits: every heartbeat is answered at once.
+//! The coordinator computes the target assignment of the group with the assignor that the members ask for,
+//! `uniform` or `range` of `group.consumer.assignors`, and each member moves toward its target with its heartbeats:
+//! it gives up partitions before it takes the next epoch, and takes a partition once no other member has it.
+//! A member whose session ends, or that does not give up its partitions within its rebalance timeout, is fenced
+//! when [`advance_to`](GroupCoordinator::advance_to) passes that instant.
+//!
+//! A group speaks one protocol. A group without members takes a member of either, and a group with members refuses
+//! one of the other protocol, as Kafka does when `group.consumer.migration.policy` allows no migration.
+//! That is not Kafka's default yet: Kafka's default, `bidirectional`, takes a member of the other protocol into a
+//! group with members and migrates the group online. It comes with the second part of this work.
+//!
+//! A member that subscribes with a regular expression subscribes to every topic whose whole name it matches, as
+//! Kafka matches with RE2/J. This crate matches with the same syntax of RE2, with one difference that the coordinator
+//! knows of: RE2/J takes `\Q...\E` for literal text and this does not, so such an expression is
+//! `INVALID_REGULAR_EXPRESSION` here. Classes such as `\d` match Unicode here and ASCII in RE2/J, which makes no
+//! difference on topic names, whose characters are ASCII.
 //!
 //! # A call that waits
 //!
@@ -75,7 +97,8 @@
 //! - **It calls [`incident_applied`](GroupCoordinator::incident_applied) after every incident** that it applies to
 //!   the World, with the instant of the incident. That is how a waiting call learns that its coordinator moved
 //!   (`NOT_COORDINATOR`), how the sessions of a group stop while its coordinator is down and start again when it is
-//!   back, and how a "rebalance" incident starts the wait for the members to join again.
+//!   back, and how a "rebalance" incident starts the wait for the members of the classic protocol to join again.
+//!   A group of the consumer protocol takes the epoch of a rebalance with the next heartbeat of a member.
 //! - **It advances the coordinator before it hands over a request of a later instant**, with
 //!   [`advance_to`](GroupCoordinator::advance_to), and asks [`waits_until`](GroupCoordinator::waits_until) when to
 //!   advance next.
@@ -93,17 +116,23 @@
 
 mod answer;
 mod arrived;
+mod assignor;
+mod consumer;
+mod consumer_describe;
+mod consumer_heartbeat;
 mod coordination;
 mod coordinator;
+mod delete;
 mod describe;
 mod heartbeat;
 mod join;
 mod leave;
 mod member_id;
 mod offsets;
+mod reconcile;
 mod response;
 mod sync;
 
-pub use answer::{Answer, Handled, Left, Reply, Settled, Wait, WaitsFor};
+pub use answer::{Answer, Answered, Handled, Reply, Settled, Wait, WaitsFor};
 pub use arrived::Arrived;
 pub use coordinator::GroupCoordinator;

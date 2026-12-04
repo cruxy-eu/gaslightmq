@@ -1,11 +1,13 @@
 //! Consumer groups: their coordinator, their members and their committed offsets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
 use gaslightmq_kernel::prelude::*;
+
+use crate::config::ConsumerAssignor;
 
 /// A generation of a group of the classic protocol.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -225,20 +227,211 @@ impl ClassicGroup {
     }
 }
 
+/// The partitions of topics, by the ID of each topic: what a member of the consumer protocol is assigned.
+///
+/// The consumer protocol names a topic by its ID, so a topic that is deleted and created again under its name is
+/// another topic.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Assignment(BTreeMap<TopicId, BTreeSet<PartitionNumber>>);
+
+impl Assignment {
+    /// No partition.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the assignment holds no partition.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// How many partitions the assignment holds.
+    pub fn len(&self) -> usize {
+        self.0.values().map(BTreeSet::len).sum()
+    }
+
+    /// Whether the assignment holds `partition` of `topic`.
+    pub fn contains(&self, topic: TopicId, partition: PartitionNumber) -> bool {
+        self.0
+            .get(&topic)
+            .is_some_and(|partitions| partitions.contains(&partition))
+    }
+
+    /// Add `partition` of `topic`.
+    pub fn insert(&mut self, topic: TopicId, partition: PartitionNumber) {
+        self.0.entry(topic).or_default().insert(partition);
+    }
+
+    /// Remove `partition` of `topic`. A topic without partitions leaves the assignment.
+    pub fn remove(&mut self, topic: TopicId, partition: PartitionNumber) {
+        if let Some(partitions) = self.0.get_mut(&topic) {
+            partitions.remove(&partition);
+            if partitions.is_empty() {
+                self.0.remove(&topic);
+            }
+        }
+    }
+
+    /// The topics of the assignment, each with its partitions, in the order of the topic IDs.
+    pub fn topics(&self) -> impl Iterator<Item = (TopicId, &BTreeSet<PartitionNumber>)> {
+        self.0.iter().map(|(topic, partitions)| (*topic, partitions))
+    }
+
+    /// Every partition of the assignment, in the order of the topic IDs and of the partition numbers.
+    pub fn iter(&self) -> impl Iterator<Item = (TopicId, PartitionNumber)> + '_ {
+        self.0
+            .iter()
+            .flat_map(|(topic, partitions)| partitions.iter().map(|partition| (*topic, *partition)))
+    }
+}
+
+impl FromIterator<(TopicId, PartitionNumber)> for Assignment {
+    fn from_iter<I: IntoIterator<Item = (TopicId, PartitionNumber)>>(partitions: I) -> Self {
+        let mut assignment = Assignment::new();
+        for (topic, partition) in partitions {
+            assignment.insert(topic, partition);
+        }
+        assignment
+    }
+}
+
+/// Where a member of the consumer protocol stands in taking its target assignment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum MemberState {
+    /// The member has every partition of its target that it can have, in the epoch of the target.
+    #[default]
+    Stable,
+    /// The member has to give up partitions first, and stays in its epoch until it says that it did.
+    UnrevokedPartitions,
+    /// The member is in the epoch of its target, and waits for partitions that other members still have to give up.
+    UnreleasedPartitions,
+}
+
 /// A member of a group of the consumer protocol.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConsumerMember {
-    /// The group epoch that the member took with its last heartbeat.
+    /// The epoch of the member: the epoch of the target assignment that it last took.
     pub epoch: MemberEpoch,
-    /// The partitions that the member consumes.
-    pub assignment: Vec<TopicPartition>,
+    /// The epoch of the member before its last one. A member that comes with it and with no partition that it was
+    /// not given was not told of its new epoch, and is not fenced.
+    pub previous_epoch: MemberEpoch,
+    pub state: MemberState,
+    /// Whether the member is a static member that left for now, with the epoch `-2`.
+    /// It keeps its place and its partitions until its instance comes back or its session ends.
+    pub left_temporarily: bool,
+    /// The `group.instance.id` of a static member.
+    pub instance: Option<GroupInstanceId>,
+    /// The `client.rack` of the member.
+    pub rack: Option<String>,
+    /// The client ID of the client of the member.
+    pub client: Option<ClientId>,
+    /// The address of the host of the client, when the broker knows it.
+    pub host: Option<IpAddr>,
+    /// How long the member may take to give up partitions before it is fenced.
+    pub rebalance_timeout: Duration,
+    /// The topics that the member subscribes to by name.
+    pub subscribed_topics: BTreeSet<TopicName>,
+    /// The regular expression with which the member subscribes to the topics whose names it matches.
+    pub subscribed_regex: Option<String>,
+    /// The assignor that the member asks for.
+    pub server_assignor: Option<ConsumerAssignor>,
+    /// The partitions that the member has, and was told it has.
+    pub assigned: Assignment,
+    /// The partitions that the member has to give up before it takes its next epoch.
+    pub pending_revocation: Assignment,
+    /// The partitions that the target assignment of the group gives the member.
+    pub target: Assignment,
 }
 
-/// The members of a group of the consumer protocol, and its epoch.
+impl ConsumerMember {
+    /// Whether the member has every partition of the target assignment of `epoch`, in that epoch.
+    pub fn reconciled_to(&self, epoch: GroupEpoch) -> bool {
+        self.state == MemberState::Stable && !self.left_temporarily && self.epoch == MemberEpoch(epoch.0)
+    }
+}
+
+/// A topic that the members of a group subscribe to, as the World had it when the group took its epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubscribedTopic {
+    pub id: TopicId,
+    pub partitions: u32,
+}
+
+/// Where a group of the consumer protocol stands, as Kafka names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConsumerGroupState {
+    /// The group has no member.
+    Empty,
+    /// The group has an epoch that its target assignment has not taken yet.
+    Assigning,
+    /// A member does not have its target assignment yet.
+    Reconciling,
+    /// Every member has its target assignment.
+    Stable,
+}
+
+impl ConsumerGroupState {
+    /// The name that Kafka gives the state.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Empty => "Empty",
+            Self::Assigning => "Assigning",
+            Self::Reconciling => "Reconciling",
+            Self::Stable => "Stable",
+        }
+    }
+}
+
+/// The members of a group of the consumer protocol, its epoch and its target assignment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConsumerGroup {
+    /// The epoch of the group. It is one higher whenever the members, their subscriptions or the partitions of the
+    /// topics that they subscribe to change.
     pub epoch: GroupEpoch,
+    /// The epoch of the group for which the target assignment was computed.
+    pub assignment_epoch: GroupEpoch,
     pub members: BTreeMap<MemberId, ConsumerMember>,
+    /// The topics that the members subscribe to, by name, as the World had them when the group took its epoch.
+    pub subscribed: BTreeMap<TopicName, SubscribedTopic>,
+}
+
+impl ConsumerGroup {
+    /// Where the group stands.
+    pub fn state(&self) -> ConsumerGroupState {
+        if self.members.is_empty() {
+            ConsumerGroupState::Empty
+        } else if self.epoch > self.assignment_epoch {
+            ConsumerGroupState::Assigning
+        } else if self
+            .members
+            .values()
+            .all(|member| member.reconciled_to(self.assignment_epoch))
+        {
+            ConsumerGroupState::Stable
+        } else {
+            ConsumerGroupState::Reconciling
+        }
+    }
+
+    /// The member with the `group.instance.id` `instance`.
+    pub fn static_member(&self, instance: &GroupInstanceId) -> Option<&MemberId> {
+        self.members
+            .iter()
+            .find(|(_, member)| member.instance.as_ref() == Some(instance))
+            .map(|(id, _)| id)
+    }
+
+    /// Whether a member has `partition` of `topic`, or still has to give it up.
+    pub fn owned(&self, topic: TopicId, partition: PartitionNumber) -> bool {
+        self.members.values().any(|member| {
+            member.assigned.contains(topic, partition) || member.pending_revocation.contains(topic, partition)
+        })
+    }
+
+    /// The epoch after the current one.
+    pub fn bump(&mut self) {
+        self.epoch = GroupEpoch(self.epoch.0.saturating_add(1));
+    }
 }
 
 /// The protocol of a group, with the members that speak it.
@@ -316,9 +509,13 @@ impl Group {
         }
     }
 
-    /// The group of the classic protocol, to change. A group that no member joined yet becomes one.
-    /// `None` for a group of the consumer protocol.
+    /// The group of the classic protocol, to change. A group that no member joined yet becomes one,
+    /// and so does a group of the consumer protocol without members, as in Kafka.
+    /// `None` for a group of the consumer protocol with members.
     pub fn classic_or_insert(&mut self) -> Option<&mut ClassicGroup> {
+        if matches!(&self.members, Some(GroupMembers::Consumer(group)) if group.members.is_empty()) {
+            self.members = None;
+        }
         let members = self
             .members
             .get_or_insert_with(|| GroupMembers::Classic(ClassicGroup::default()));
@@ -326,6 +523,47 @@ impl Group {
             GroupMembers::Classic(group) => Some(group),
             GroupMembers::Consumer(_) => None,
         }
+    }
+
+    /// The group of the consumer protocol, or `None` for a group that no member joined or that speaks the classic
+    /// protocol.
+    pub fn consumer(&self) -> Option<&ConsumerGroup> {
+        match &self.members {
+            Some(GroupMembers::Consumer(group)) => Some(group),
+            _ => None,
+        }
+    }
+
+    /// The group of the consumer protocol, to change, or `None` for a group that no member joined or that speaks
+    /// the classic protocol.
+    pub fn consumer_mut(&mut self) -> Option<&mut ConsumerGroup> {
+        match &mut self.members {
+            Some(GroupMembers::Consumer(group)) => Some(group),
+            _ => None,
+        }
+    }
+
+    /// The group of the consumer protocol, to change. A group that no member joined yet becomes one,
+    /// and so does a group of the classic protocol without members, as in Kafka.
+    /// `None` for a group of the classic protocol with members.
+    pub fn consumer_or_insert(&mut self) -> Option<&mut ConsumerGroup> {
+        if matches!(&self.members, Some(GroupMembers::Classic(group)) if group.members.is_empty()) {
+            self.members = None;
+        }
+        let members = self
+            .members
+            .get_or_insert_with(|| GroupMembers::Consumer(ConsumerGroup::default()));
+        match members {
+            GroupMembers::Consumer(group) => Some(group),
+            GroupMembers::Classic(_) => None,
+        }
+    }
+
+    /// Delete the group, as `DeleteGroups` does: its members and its committed offsets go.
+    /// It keeps its coordinator, and is no longer there for Kafka.
+    pub fn delete(&mut self) {
+        self.members = None;
+        self.committed.clear();
     }
 
     /// Whether the group is there for Kafka: a member joined it once, or it committed an offset.
@@ -362,7 +600,7 @@ impl Group {
     pub(crate) fn rebalance(&mut self) {
         match &mut self.members {
             Some(GroupMembers::Classic(group)) => group.state = ClassicGroupState::PreparingRebalance,
-            Some(GroupMembers::Consumer(group)) => group.epoch = GroupEpoch(group.epoch.0.saturating_add(1)),
+            Some(GroupMembers::Consumer(group)) => group.bump(),
             None => {}
         }
     }

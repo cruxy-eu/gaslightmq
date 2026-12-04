@@ -4,7 +4,7 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{LeaveGroupRequest, LeaveGroupResponse, leave_group_response::MemberResponse};
 use gaslightmq_world::World;
 
-use crate::answer::{Left, Settled};
+use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
 use crate::coordination::{Coordination, Step, Timeouts};
 use crate::coordinator::{GroupCoordinator, coordinated};
@@ -22,7 +22,12 @@ impl GroupCoordinator {
     /// Up to version 2 one member leaves, by its member ID. From version 3 several leave, and a static member
     /// may leave by its group instance ID alone. A call that a member that left still waits on hears
     /// `UNKNOWN_MEMBER_ID`.
-    pub fn leave(&mut self, world: &mut World, arrived: &Arrived, request: &LeaveGroupRequest) -> Left {
+    pub fn leave(
+        &mut self,
+        world: &mut World,
+        arrived: &Arrived,
+        request: &LeaveGroupRequest,
+    ) -> Answered<LeaveGroupResponse> {
         let version = arrived.version;
         let leaving: Vec<Leaving> = if version <= 2 {
             vec![Leaving {
@@ -42,7 +47,7 @@ impl GroupCoordinator {
         let mut settled = Settled::nothing();
         let errors = match coordinated(world, arrived.node, &request.group_id) {
             Err(error) => {
-                return Left {
+                return Answered {
                     response: LeaveGroupResponse::default().with_error_code(code(Some(error))),
                     settled,
                 };
@@ -64,7 +69,7 @@ impl GroupCoordinator {
                 .collect();
             LeaveGroupResponse::default().with_members(members)
         };
-        Left { response, settled }
+        Answered { response, settled }
     }
 
     /// The error of each member that asks to leave, or `None` for one that left.

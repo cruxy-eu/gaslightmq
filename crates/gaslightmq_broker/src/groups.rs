@@ -1,5 +1,6 @@
 //! What the broker routes to the coordinators of its groups: `JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup`,
-//! `OffsetCommit`, `OffsetFetch`, `DescribeGroups` and `ListGroups`, and the calls of members that wait.
+//! `ConsumerGroupHeartbeat`, `ConsumerGroupDescribe`, `OffsetCommit`, `OffsetFetch`, `DescribeGroups`, `ListGroups`
+//! and `DeleteGroups`, and the calls of members that wait.
 
 use std::collections::BTreeMap;
 
@@ -7,8 +8,9 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_sim_group::{Answer, Arrived, Reply as GroupReply, Settled, Wait, WaitsFor};
 use gaslightmq_wire::Request;
 use gaslightmq_wire::messages::{
-    ApiKey, DescribeGroupsRequest, HeartbeatRequest, JoinGroupRequest, LeaveGroupRequest, ListGroupsRequest,
-    OffsetCommitRequest, OffsetFetchRequest, SyncGroupRequest,
+    ApiKey, ConsumerGroupDescribeRequest, ConsumerGroupHeartbeatRequest, DeleteGroupsRequest, DescribeGroupsRequest,
+    HeartbeatRequest, JoinGroupRequest, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest,
+    SyncGroupRequest,
 };
 use gaslightmq_wire::protocol::Encodable;
 
@@ -68,6 +70,25 @@ impl Broker {
                 let left = self.groups.leave(&mut self.world, &arrived, &body);
                 self.settle_groups(left.settled);
                 now_with(request, &left.response)?
+            }
+            Some(ApiKey::ConsumerGroupHeartbeat) => {
+                let body: ConsumerGroupHeartbeatRequest = request.body().map_err(Unanswered::closed)?;
+                let beat = self.groups.consumer_group_heartbeat(&mut self.world, &arrived, &body);
+                self.settle_groups(beat.settled);
+                now_with(request, &beat.response)?
+            }
+            Some(ApiKey::ConsumerGroupDescribe) => {
+                let body: ConsumerGroupDescribeRequest = request.body().map_err(Unanswered::closed)?;
+                now_with(
+                    request,
+                    &self.groups.describe_consumer_groups(&mut self.world, &arrived, &body),
+                )?
+            }
+            Some(ApiKey::DeleteGroups) => {
+                let body: DeleteGroupsRequest = request.body().map_err(Unanswered::closed)?;
+                let deleted = self.groups.delete_groups(&mut self.world, &arrived, &body);
+                self.settle_groups(deleted.settled);
+                now_with(request, &deleted.response)?
             }
             Some(ApiKey::OffsetCommit) => {
                 let body: OffsetCommitRequest = request.body().map_err(Unanswered::closed)?;

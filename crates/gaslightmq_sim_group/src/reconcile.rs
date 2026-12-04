@@ -1,0 +1,97 @@
+//! How a member of the consumer protocol moves toward its target assignment: Kafka's `CurrentAssignmentBuilder`.
+//!
+//! A member gives up the partitions that its target no longer has before it takes the next epoch,
+//! and takes a partition of its target only once no other member has it or still has to give it up.
+
+use gaslightmq_kernel::prelude::*;
+use gaslightmq_world::{Assignment, ConsumerMember, GroupEpoch, MemberEpoch, MemberState};
+
+/// The member after it reconciles with its target assignment of `target_epoch`, as Kafka's
+/// `CurrentAssignmentBuilder` computes it.
+///
+/// `owned` is what the member says that it has, or `None` when the heartbeat did not say.
+/// `taken` says whether a member of the group has a partition, or still has to give it up.
+pub(crate) fn reconcile(
+    member: &ConsumerMember,
+    target_epoch: GroupEpoch,
+    owned: Option<&Assignment>,
+    taken: impl Fn(TopicId, PartitionNumber) -> bool,
+) -> ConsumerMember {
+    let target_epoch = MemberEpoch(target_epoch.0);
+    match member.state {
+        MemberState::Stable if member.epoch == target_epoch => member.clone(),
+        MemberState::Stable | MemberState::UnreleasedPartitions => {
+            next_assignment(member, member.epoch, target_epoch, owned, taken)
+        }
+        MemberState::UnrevokedPartitions => {
+            if owns_any(owned, &member.pending_revocation) {
+                return member.clone();
+            }
+            let next = MemberEpoch(member.epoch.0.saturating_add(1)).min(target_epoch);
+            next_assignment(member, next, target_epoch, owned, taken)
+        }
+    }
+}
+
+/// Kafka's `computeNextAssignment`.
+fn next_assignment(
+    member: &ConsumerMember,
+    epoch: MemberEpoch,
+    target_epoch: MemberEpoch,
+    owned: Option<&Assignment>,
+    taken: impl Fn(TopicId, PartitionNumber) -> bool,
+) -> ConsumerMember {
+    let mut assigned = Assignment::new();
+    let mut pending_revocation = Assignment::new();
+    for (topic, partition) in member.assigned.iter() {
+        if member.target.contains(topic, partition) {
+            assigned.insert(topic, partition);
+        } else {
+            pending_revocation.insert(topic, partition);
+        }
+    }
+    let mut pending_assignment = Assignment::new();
+    let mut unreleased = false;
+    for (topic, partition) in member.target.iter() {
+        if assigned.contains(topic, partition) {
+            continue;
+        }
+        if taken(topic, partition) {
+            unreleased = true;
+        } else {
+            pending_assignment.insert(topic, partition);
+        }
+    }
+
+    let mut next = member.clone();
+    next.previous_epoch = member.epoch;
+    if !pending_revocation.is_empty() && owns_any(owned, &pending_revocation) {
+        // The member gives up partitions first, and stays in its epoch until it says that it did.
+        next.state = MemberState::UnrevokedPartitions;
+        next.epoch = epoch;
+        next.assigned = assigned;
+        next.pending_revocation = pending_revocation;
+        return next;
+    }
+    for (topic, partition) in pending_assignment.iter() {
+        assigned.insert(topic, partition);
+    }
+    next.state = if unreleased {
+        MemberState::UnreleasedPartitions
+    } else {
+        MemberState::Stable
+    };
+    next.epoch = target_epoch;
+    next.assigned = assigned;
+    next.pending_revocation = Assignment::new();
+    next
+}
+
+/// Whether the member still has one of `partitions`, as it says. A member that did not say still has them.
+pub(crate) fn owns_any(owned: Option<&Assignment>, partitions: &Assignment) -> bool {
+    owned.is_none_or(|owned| {
+        partitions
+            .iter()
+            .any(|(topic, partition)| owned.contains(topic, partition))
+    })
+}

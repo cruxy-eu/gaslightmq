@@ -25,10 +25,6 @@ struct Spoken {
     /// The lowest and the highest version that a broker of Kafka advertises.
     kafka: (i16, i16),
     part: Part,
-    /// Whether the broker answers the API yet. The consumer protocol and `DeleteGroups` come later; until then the
-    /// broker does not advertise them, so a client finds no version of them in common, and it ends the connection of
-    /// a client that sends one, as a broker of Kafka does with an API that it did not advertise.
-    answered: bool,
 }
 
 /// What a broker of Kafka 4.4 advertises for each API that the broker speaks.
@@ -55,13 +51,13 @@ const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::SyncGroup, 0, 5, Part::Groups),
     spoken(ApiKey::Heartbeat, 0, 4, Part::Groups),
     spoken(ApiKey::LeaveGroup, 0, 5, Part::Groups),
-    later(ApiKey::ConsumerGroupHeartbeat, 0, 1, Part::Groups),
-    later(ApiKey::ConsumerGroupDescribe, 0, 1, Part::Groups),
+    spoken(ApiKey::ConsumerGroupHeartbeat, 0, 1, Part::Groups),
+    spoken(ApiKey::ConsumerGroupDescribe, 0, 1, Part::Groups),
     spoken(ApiKey::OffsetCommit, 2, 10, Part::Groups),
     spoken(ApiKey::OffsetFetch, 1, 10, Part::Groups),
     spoken(ApiKey::DescribeGroups, 0, 6, Part::Groups),
     spoken(ApiKey::ListGroups, 0, 5, Part::Groups),
-    later(ApiKey::DeleteGroups, 0, 3, Part::Groups),
+    spoken(ApiKey::DeleteGroups, 0, 3, Part::Groups),
 ];
 
 const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
@@ -69,15 +65,6 @@ const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
         key,
         kafka: (min, max),
         part,
-        answered: true,
-    }
-}
-
-/// An API that the broker speaks once its part answers it.
-const fn later(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
-    Spoken {
-        answered: false,
-        ..spoken(key, min, max, part)
     }
 }
 
@@ -130,11 +117,10 @@ fn codec_versions(key: ApiKey) -> VersionRange {
     }
 }
 
-/// The APIs that the broker answers now, in the order of their keys, with the versions that it advertises.
+/// The APIs that the broker speaks, in the order of their keys, with the versions that it advertises.
 fn advertised() -> Vec<ApiVersion> {
     let mut versions: Vec<ApiVersion> = SPOKEN
         .iter()
-        .filter(|spoken| spoken.answered)
         .filter_map(|spoken| {
             let (min, max) = spoken.advertised()?;
             Some(
@@ -154,7 +140,7 @@ pub(crate) fn part_of(api: Api) -> Option<Part> {
     let key = api.known()?;
     let spoken = SPOKEN.iter().find(|spoken| spoken.key == key)?;
     let (min, max) = spoken.advertised()?;
-    (spoken.answered && (min..=max).contains(&api.version)).then_some(spoken.part)
+    (min..=max).contains(&api.version).then_some(spoken.part)
 }
 
 /// The answer to `ApiVersions`.

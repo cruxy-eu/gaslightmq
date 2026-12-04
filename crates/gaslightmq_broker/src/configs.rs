@@ -9,7 +9,7 @@ use gaslightmq_wire::messages::describe_configs_response::{
 };
 use gaslightmq_wire::messages::{DescribeConfigsRequest, DescribeConfigsResponse};
 use gaslightmq_wire::{Request, Response, ResponseError};
-use gaslightmq_world::{ClusterConfigs, TimestampType, TopicConfigs};
+use gaslightmq_world::{ClusterConfigs, ConsumerAssignor, TimestampType, TopicConfigs};
 
 use crate::answer::Unanswered;
 use crate::broker::Broker;
@@ -73,6 +73,15 @@ fn of_cluster<T: PartialEq + ToString>(
 /// A duration in milliseconds, as Kafka writes it.
 fn millis(duration: Duration) -> u128 {
     duration.as_millis()
+}
+
+/// A list of assignors, as Kafka writes it: their names, separated by commas.
+fn assignors(assignors: &[ConsumerAssignor]) -> String {
+    assignors
+        .iter()
+        .map(|assignor| assignor.name())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The properties of the cluster, in the order of their names.
@@ -151,6 +160,16 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             "The heartbeat interval given to the members of a consumer group.",
             &millis(configs.group_consumer_heartbeat_interval),
             &millis(default.group_consumer_heartbeat_interval),
+        ),
+        of_cluster(
+            "group.consumer.assignors",
+            LIST,
+            "The server side assignors as a list of either names for builtin assignors or full class names for \
+             customer assignors. The first one in the list is considered as the default assignor to be used in the \
+             case where the consumer does not specify an assignor. The supported builtin assignors are: uniform, \
+             range.",
+            &assignors(&configs.group_consumer_assignors),
+            &assignors(&default.group_consumer_assignors),
         ),
     ];
     entries.sort_by_key(|entry| entry.name);

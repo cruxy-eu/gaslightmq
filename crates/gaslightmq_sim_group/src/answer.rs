@@ -2,7 +2,7 @@
 
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_wire::messages::{JoinGroupResponse, LeaveGroupResponse, SyncGroupResponse};
+use gaslightmq_wire::messages::{JoinGroupResponse, SyncGroupResponse};
 use gaslightmq_world::Generation;
 
 /// What a request that can wait gets: its reply, and what the request settled for other calls.
@@ -86,9 +86,12 @@ pub enum Answer {
     },
 }
 
-/// What a `LeaveGroup` gets: its answer, and the answers to other calls that the members who left ended.
+/// What a request that never waits gets: its answer, and what it settled for other calls.
+///
+/// A `LeaveGroup` ends the calls of the members who left, a `ConsumerGroupHeartbeat` and a `DeleteGroups` change
+/// the groups.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Left {
-    pub response: LeaveGroupResponse,
+pub struct Answered<R> {
+    pub response: R,
     pub settled: Settled,
 }
