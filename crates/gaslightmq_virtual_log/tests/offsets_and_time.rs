@@ -10,6 +10,7 @@ use gaslightmq_virtual_log::{
 };
 use gaslightmq_wire::RecordBatch;
 use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 
 /// `2026-01-01T00:00:00Z`.
 const START: u64 = 1_767_225_600_000;
@@ -222,14 +223,33 @@ fn rate() -> impl Strategy<Value = Option<Rate>> {
     ]
 }
 
+/// Virtual records of a world that reads: its first existing record lies after 1970.
+///
+/// Existing records lie one arriving interval apart before the start, or one second without arriving records,
+/// so a million of them at a few each hour would reach back before 1970.
 fn records() -> impl Strategy<Value = VirtualRecords> {
-    (0_u64..1_000_000, rate(), 1_u64..2000).prop_filter_map("records", |(existing, rate, linger)| {
+    (0_u64..1_000_000, rate(), 1_u64..2000).prop_filter_map("a world that reads", |(existing, rate, linger)| {
+        let (count, per_millis) = rate.map_or((1, 1000), |rate| (rate.count(), rate.per_millis()));
+        let reaches_back = u128::from(existing.saturating_sub(1)) * u128::from(per_millis) / u128::from(count);
+        if reaches_back > u128::from(START) {
+            return None;
+        }
         let linger = Linger::new(TimeSpan::from_millis(linger)).ok()?;
         Some(VirtualRecords::new(existing, rate).ok()?.with_linger(linger))
     })
 }
 
+/// Virtual records of a world that reads, of which some arrive.
+fn arriving_records() -> impl Strategy<Value = VirtualRecords> {
+    records().prop_filter("records that arrive", |records| records.arriving().is_some())
+}
+
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("proptest-regressions"))),
+        ..ProptestConfig::default()
+    })]
+
     #[test]
     fn timestamps_never_go_back_along_the_offsets(
         records in records(), partitions in 1_u16..20, batch in 1_u32..500, offset in 0_u64..100_000,
@@ -253,13 +273,14 @@ proptest! {
 
     #[test]
     fn the_offset_of_the_time_of_a_record_is_the_first_record_of_that_time(
-        records in records(), partitions in 1_u16..20, offset in 0_u64..100_000, at in 0_u64..10_000_000,
+        records in records(), partitions in 1_u16..20, place in 0_u64..u64::MAX, at in 0_u64..10_000_000,
     ) {
         let topic = topic(partitions, &records, BatchSize::DEFAULT).expect("a topic");
-        let partition = partition_of(offset, partitions);
+        let partition = partition_of(place, partitions);
         let at = after_millis(at);
         let end = topic.end_offset(partition, at).value();
-        prop_assume!(offset < end);
+        prop_assume!(end > 0);
+        let offset = place % end;
         let existing = topic.existing(partition);
         let timestamp = |offset: u64| {
             if offset < existing {
@@ -300,11 +321,10 @@ proptest! {
 
     #[test]
     fn arriving_batches_follow_each_other_and_come_at_most_one_linger_late(
-        records in records(), partitions in 1_u16..20, k in 0_u64..100_000,
+        records in arriving_records(), partitions in 1_u16..20, k in 0_u64..100_000,
     ) {
         let topic = topic(partitions, &records, BatchSize::DEFAULT).expect("a topic");
         let partition = partition_of(k, partitions);
-        prop_assume!(topic.arrival(partition, k).is_some());
         let linger = records.linger().span().duration();
 
         let batch = topic.arriving_batch(partition, k).expect("a batch");
