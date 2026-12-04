@@ -23,10 +23,14 @@ pub enum Reply<R> {
     Waits(Wait),
 }
 
-/// What a call waits for, and the instant at which it ends at the latest, as far as the coordinator knows now.
+/// What a call waits for, the member whose call it is, and the instant at which it ends at the latest, as far as the
+/// coordinator knows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wait {
     pub waits_for: WaitsFor,
+    /// The member whose call waits: the [`Answer`] of a later step names it.
+    /// A `JoinGroup` without a member ID waits as the member that the coordinator made for it.
+    pub member: MemberId,
     pub until: Instant,
 }
 

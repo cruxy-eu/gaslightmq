@@ -57,7 +57,8 @@
 //! let member = MemberId::new(response.member_id.as_str()).expect("a member ID");
 //! let join = join.with_member_id(response.member_id);
 //! let handled = coordinator.join(&mut world, &arrived, &join);
-//! assert!(matches!(handled.reply, Reply::Waits(_)));
+//! let Reply::Waits(wait) = handled.reply else { panic!("the first member waits") };
+//! assert_eq!(wait.member, member);
 //! assert_eq!(coordinator.waits_until(), Some(Instant::ZERO + Duration::from_secs(3)));
 //!
 //! // Then the wait ends, and the member gets its answer.
@@ -78,9 +79,9 @@
 //! - **It advances the coordinator before it hands over a request of a later instant**, with
 //!   [`advance_to`](GroupCoordinator::advance_to), and asks [`waits_until`](GroupCoordinator::waits_until) when to
 //!   advance next.
-//! - **It keeps the calls.** An [`Answer`] names a group and a member, and the broker knows which call of that member
-//!   waits. A member waits with one `JoinGroup` and one `SyncGroup` at most, so a later one takes the place of an
-//!   earlier one.
+//! - **It keeps the calls.** A [`Wait`] names the member whose call waits, and an [`Answer`] names a group and a
+//!   member, so the broker knows which call of that member it answers. A member waits with one `JoinGroup` and one
+//!   `SyncGroup` at most, so a later one takes the place of an earlier one.
 //! - **It says when a call is gone**, with [`forget`](GroupCoordinator::forget), when the engine drops it or its
 //!   connection closes. The member stays in its group until it leaves or its session ends.
 //!
