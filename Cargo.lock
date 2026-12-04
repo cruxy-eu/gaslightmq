@@ -1849,6 +1849,7 @@ dependencies = [
  "gaslightmq_kernel",
  "gaslightmq_sim_group",
  "gaslightmq_sim_log",
+ "gaslightmq_virtual_log",
  "gaslightmq_wire",
  "gaslightmq_world",
  "thiserror 2.0.21",

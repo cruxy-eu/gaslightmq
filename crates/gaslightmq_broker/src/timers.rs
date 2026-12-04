@@ -52,6 +52,11 @@ pub(crate) struct Taken<T> {
 }
 
 impl<T> Taken<T> {
+    /// The instant at which the wait was to end.
+    pub(crate) fn at(&self) -> Instant {
+        self.key.0
+    }
+
     /// What the wait waits for.
     pub(crate) fn wait(&self) -> &T {
         &self.timer.wait

@@ -11,6 +11,7 @@ use gaslightmq_incident::{ExpandedIncident, Incident, IncidentKind, IncidentSupp
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_sim_group::GroupCoordinator;
 use gaslightmq_sim_log::ClusterLog;
+use gaslightmq_virtual_log::VirtualTopic;
 use gaslightmq_wire::messages::ApiKey;
 use gaslightmq_wire::{Request, Response};
 use gaslightmq_world::{EndpointState, NodeState, World};
@@ -179,6 +180,15 @@ impl Broker {
         broker
     }
 
+    /// The broker makes the virtual records of `topic`, which its World places in the logs of the topic's partitions.
+    ///
+    /// The start of the World gives the virtual topics, before the broker takes its first request.
+    #[must_use]
+    pub fn with_virtual_topic(mut self, topic: VirtualTopic) -> Broker {
+        self.log = self.log.with_virtual_topic(topic);
+        self
+    }
+
     /// Take what happened, and say what should happen.
     pub fn handle(&mut self, input: Input) -> Outputs {
         match input {
@@ -255,6 +265,8 @@ impl Broker {
     /// A rejected incident changed nothing.
     pub fn apply(&mut self, incident: Incident) -> Result<(ExpandedIncident, Outputs), IncidentRejection> {
         let now = self.clock.now();
+        // The records that arrived by now lie before what the incident adds.
+        self.log.arrive(&mut self.world, now);
         let expanded = self
             .world
             .apply(incident, now)
@@ -288,7 +300,7 @@ impl Broker {
             self.clock.advance_to(when);
             let holder = timer.holder();
             match timer.into_wait() {
-                Wait::Fetch(waiting) => self.end_fetch_wait(holder, *waiting),
+                Wait::Fetch(waiting) => self.wake_fetch(holder, *waiting),
                 Wait::Groups => {
                     let settled = self.groups.advance_to(&mut self.world, when);
                     self.settle_groups(settled);

@@ -39,7 +39,9 @@
 //!
 //! - **A Fetch** that finds fewer bytes than its minimum waits, for its maximum wait at most.
 //!   A Produce that appends to one of its partitions, a `DeleteRecords` or an incident asks for its records again,
-//!   and the clock answers it when its wait ends. A Fetch that a node which no longer leads answers names the new
+//!   the clock wakes it at the tick at which virtual records arrive in one of its partitions, and answers it when its
+//!   wait ends. The virtual topics of the World come with [`Broker::with_virtual_topic`], and the virtual records
+//!   that arrived by an incident lie before what it adds. A Fetch that a node which no longer leads answers names the new
 //!   leader, and from version 16 its endpoint at the listener of the node.
 //! - **A `JoinGroup` or a `SyncGroup`** waits for the other members of its group. The broker keeps the latest call
 //!   of each member: an earlier call that the member waited with is dropped without an answer, as Kafka drops it.

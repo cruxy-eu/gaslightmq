@@ -1,23 +1,26 @@
 //! What the broker routes to the log: a Produce, a Fetch at once, and a Fetch that waits for records or for the end
 //! of its wait, on the virtual clock.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
 use bytes::Bytes;
 use gaslightmq_backend::prelude::*;
 use gaslightmq_broker::prelude::*;
 use gaslightmq_call::CallId;
-use gaslightmq_clock::{Clock, Instant};
+use gaslightmq_clock::{Clock, Instant, UtcInstant};
 use gaslightmq_field::prelude::*;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
+use gaslightmq_virtual_log::{
+    BatchSize, Lists, Rate, RecordValues, Seed, Template, VirtualRecords, VirtualTopic, WorldTopic,
+};
 use gaslightmq_wire::messages::fetch_request::{FetchPartition, FetchTopic};
 use gaslightmq_wire::messages::produce_request::{PartitionProduceData, TopicProduceData};
 use gaslightmq_wire::messages::{self, FetchRequest, FetchResponse, ProduceRequest, ProduceResponse};
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Record, RecordBatch, Request, Response};
-use gaslightmq_world::{TopicStart, World, WorldStart};
+use gaslightmq_world::{TopicRecords, TopicStart, World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const PRODUCER: ConnectionNumber = ConnectionNumber::new(1);
@@ -277,5 +280,55 @@ fn a_fetch_that_waits_on_a_node_that_goes_down_names_the_new_leader_at_its_liste
         )
     );
     assert_eq!(broker.waits_until(), None);
+    Ok(())
+}
+
+#[test]
+fn a_fetch_at_the_end_of_arriving_records_wakes_at_the_tick_at_which_they_are_there() -> anyhow::Result<()> {
+    let start = UtcInstant::new(1_767_225_600_000)?;
+    let clicks = TopicName::new("clicks")?;
+    let world = World::new(WorldStart::new(CLUSTER).starting_at(start).with_topic(
+        TopicStart::new(clicks.clone(), TopicId::new([2; 16])?).with_records(TopicRecords::Virtual { existing: 0 }),
+    ))?;
+    let fifty_a_second = Rate::per_second(NonZeroU64::new(50).ok_or_else(|| anyhow::anyhow!("fifty"))?);
+    let arriving = VirtualTopic::new(
+        WorldTopic {
+            seed: Seed::new(7),
+            start,
+            topic: clicks,
+            partitions: NonZeroU32::MIN,
+        },
+        &VirtualRecords::new(0, Some(fifty_a_second))?,
+        BatchSize::DEFAULT,
+        RecordValues {
+            template: Some(Template::from_json(r#"{"id": "click-{{seq}}"}"#)?),
+            schema: None,
+        },
+        &Lists::default(),
+    )?;
+    let mut broker = Broker::start(world, BrokerConfiguration::default()).with_virtual_topic(arriving);
+
+    // A click arrives every 20 milliseconds, and the clicks of each tenth of a second are there at the next tick.
+    let mut fetch_clicks = fetch_orders(0);
+    fetch_clicks.topics[0].topic = messages::TopicName(StrBytes::from_static_str("clicks"));
+    let fetch = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        fetch,
+        CONSUMER,
+        Endpoint::Broker(BrokerId::from(1)),
+        Request::new(12, 1, Some("consumer"), &fetch_clicks)?,
+    )));
+    assert!(outputs.is_empty(), "nothing arrived yet: {outputs:?}");
+    assert_eq!(broker.waits_until(), Some(Instant::ZERO + Duration::from_millis(100)));
+
+    let outputs = broker.step(Duration::from_millis(400));
+    let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
+    assert_eq!(fetched.responses[0].partitions[0].high_watermark, 5);
+    assert_eq!(
+        values(&fetched)?,
+        (0..5)
+            .map(|seq| Some(Bytes::from(format!(r#"{{"id":"click-{seq}"}}"#))))
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }

@@ -52,7 +52,7 @@ impl Broker {
             Some(ApiKey::Fetch) => self.fetch(asked, holder, request),
             Some(ApiKey::ListOffsets) => {
                 let body: ListOffsetsRequest = request.body().map_err(Unanswered::closed)?;
-                let response = self.log.list_offsets(&self.world, asked, &body);
+                let response = self.log.list_offsets(&mut self.world, asked, &body);
                 request
                     .response(&response)
                     .map(Reply::Now)
@@ -60,7 +60,7 @@ impl Broker {
             }
             Some(ApiKey::OffsetForLeaderEpoch) => {
                 let body: OffsetForLeaderEpochRequest = request.body().map_err(Unanswered::closed)?;
-                let response = self.log.offset_for_leader_epoch(&self.world, asked, &body);
+                let response = self.log.offset_for_leader_epoch(&mut self.world, asked, &body);
                 request
                     .response(&response)
                     .map(Reply::Now)
@@ -107,10 +107,10 @@ impl Broker {
 
     fn fetch(&mut self, asked: Asked, holder: Holder, request: &Request) -> Result<Reply, Unanswered> {
         let body: FetchRequest = request.body().map_err(Unanswered::closed)?;
-        match self.log.fetch(&self.world, asked, body) {
+        match self.log.fetch(&mut self.world, asked, body) {
             Fetched::Answer(response) => self.fetch_response(request, response).map(Reply::Now),
             Fetched::Waits(wait) => {
-                let until = wait.until();
+                let until = wait.wakes_at();
                 let waiting = WaitingFetch {
                     request: request.clone(),
                     wait,
@@ -132,7 +132,15 @@ impl Broker {
                 continue;
             };
             let request = waiting.request.clone();
-            match self.log.fetch_again(&self.world, waiting.wait.clone(), now) {
+            match self.log.fetch_again(&mut self.world, waiting.wait.clone(), now) {
+                Fetched::Waits(wait) if wait.wakes_at() != taken.at() => {
+                    let holder = taken.holder();
+                    self.timers.wait(
+                        wait.wakes_at(),
+                        holder,
+                        Wait::Fetch(Box::new(WaitingFetch { request, wait })),
+                    );
+                }
                 Fetched::Waits(wait) => self
                     .timers
                     .put_back(taken.with_wait(Wait::Fetch(Box::new(WaitingFetch { request, wait })))),
@@ -146,13 +154,14 @@ impl Broker {
         }
     }
 
-    /// The wait of a Fetch ended at `now`: answer it with whatever it finds.
-    pub(crate) fn end_fetch_wait(&mut self, holder: Option<Holder>, waiting: WaitingFetch) {
+    /// A Fetch wakes at its instant: at a tick at which virtual records arrive in one of its partitions, or at the end
+    /// of its wait. It is answered when it finds enough, and at the end of its wait whatever it finds.
+    pub(crate) fn wake_fetch(&mut self, holder: Option<Holder>, waiting: WaitingFetch) {
         let now = self.clock_now();
         let node = waiting.wait.asked().node;
-        match self.log.fetch_again(&self.world, waiting.wait, now) {
+        match self.log.fetch_again(&mut self.world, waiting.wait, now) {
             Fetched::Waits(wait) => {
-                let until = wait.until();
+                let until = wait.wakes_at();
                 let request = waiting.request;
                 self.timers
                     .wait(until, holder, Wait::Fetch(Box::new(WaitingFetch { request, wait })));
