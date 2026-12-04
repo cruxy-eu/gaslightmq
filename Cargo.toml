@@ -2,6 +2,7 @@
 members = [
     "crates/gaslightmq_backend",
     "crates/gaslightmq_backend_upstream",
+    "crates/gaslightmq_broker",
     "crates/gaslightmq_call",
     "crates/gaslightmq_clock",
     "crates/gaslightmq_clock_waitable",
@@ -69,6 +70,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 gaslightmq_backend = { path = "crates/gaslightmq_backend" }
 gaslightmq_backend_upstream = { path = "crates/gaslightmq_backend_upstream" }
+gaslightmq_broker = { path = "crates/gaslightmq_broker" }
 gaslightmq_call = { path = "crates/gaslightmq_call" }
 gaslightmq_clock = { path = "crates/gaslightmq_clock" }
 gaslightmq_clock_waitable = { path = "crates/gaslightmq_clock_waitable" }
@@ -123,6 +125,7 @@ gaslightmq_wire = { path = "crates/gaslightmq_wire" }
 gaslightmq_wire_edit = { path = "crates/gaslightmq_wire_edit" }
 gaslightmq_workspace = { path = "crates/gaslightmq_workspace" }
 gaslightmq_workspace_fs = { path = "crates/gaslightmq_workspace_fs" }
+gaslightmq_world = { path = "crates/gaslightmq_world" }
 # Only tests and examples use it: they return `anyhow::Result<()>`. No crate names it in its API or outside them.
 anyhow = "1"
 arc-swap = "1"
