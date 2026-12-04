@@ -109,7 +109,7 @@ impl<'a> IntoIterator for &'a Outputs {
 
 /// What the broker waits for until an instant.
 #[derive(Debug)]
-pub(crate) enum Wait {
+pub(crate) enum Waiting {
     /// A Fetch waits for records, until its maximum wait ends.
     Fetch(Box<WaitingFetch>),
     /// The coordinators of the groups wait for their next deadline: a `JoinGroup` or a `SyncGroup` that waits
@@ -143,7 +143,7 @@ pub struct Broker {
     clock: VirtualClock,
     endpoints: Endpoints,
     addresses: BTreeMap<Endpoint, BrokerAddress>,
-    pub(crate) timers: Timers<Wait>,
+    pub(crate) timers: Timers<Waiting>,
     pub(crate) log: ClusterLog,
     pub(crate) groups: GroupCoordinator,
     /// The calls of the members of groups that wait for their answers.
@@ -300,8 +300,8 @@ impl Broker {
             self.clock.advance_to(when);
             let holder = timer.holder();
             match timer.into_wait() {
-                Wait::Fetch(waiting) => self.wake_fetch(holder, *waiting),
-                Wait::Groups => {
+                Waiting::Fetch(waiting) => self.wake_fetch(holder, *waiting),
+                Waiting::Groups => {
                     let settled = self.groups.advance_to(&mut self.world, when);
                     self.settle_groups(settled);
                     self.schedule_groups();

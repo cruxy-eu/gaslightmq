@@ -1,20 +1,19 @@
 //! What the broker routes to the coordinators of its groups: `JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup`,
 //! `OffsetCommit`, `OffsetFetch`, `DescribeGroups` and `ListGroups`, and the calls of members that wait.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_sim_group::{Answer, Arrived, Settled};
+use gaslightmq_sim_group::{Answer, Arrived, Reply as GroupReply, Settled, Wait, WaitsFor};
 use gaslightmq_wire::Request;
 use gaslightmq_wire::messages::{
     ApiKey, DescribeGroupsRequest, HeartbeatRequest, JoinGroupRequest, LeaveGroupRequest, ListGroupsRequest,
     OffsetCommitRequest, OffsetFetchRequest, SyncGroupRequest,
 };
 use gaslightmq_wire::protocol::Encodable;
-use gaslightmq_world::World;
 
 use crate::answer::{Reply, Unanswered};
-use crate::broker::{Broker, Output, Wait};
+use crate::broker::{Broker, Output, Waiting};
 use crate::timers::Holder;
 
 /// The call with which a member of a group waits: a member waits with one of each at most, as in Kafka.
@@ -94,21 +93,12 @@ impl Broker {
 
     fn join(&mut self, arrived: &Arrived, holder: Holder, request: &Request) -> Result<Reply, Unanswered> {
         let body: JoinGroupRequest = request.body().map_err(Unanswered::closed)?;
-        let group = GroupId::new(body.group_id.as_str()).ok();
-        let before = group
-            .as_ref()
-            .map_or_else(BTreeSet::new, |group| members_of(&self.world, group));
         let handled = self.groups.join(&mut self.world, arrived, &body);
         self.settle_groups(handled.settled);
         match handled.reply {
-            gaslightmq_sim_group::Reply::Now(response) => now_with(request, &response),
-            gaslightmq_sim_group::Reply::Waits(_) => {
-                let member = group
-                    .as_ref()
-                    .and_then(|group| self.joining_member(group, &body, &before));
-                if let (Some(group), Some(member)) = (group, member) {
-                    self.keep(group, member, MemberCall::Join, holder, arrived.node, request);
-                }
+            GroupReply::Now(response) => now_with(request, &response),
+            GroupReply::Waits(wait) => {
+                self.keep(wait, MemberCall::Join, holder, arrived.node, request);
                 Ok(Reply::Later)
             }
         }
@@ -119,49 +109,22 @@ impl Broker {
         let handled = self.groups.sync(&mut self.world, arrived, &body);
         self.settle_groups(handled.settled);
         match handled.reply {
-            gaslightmq_sim_group::Reply::Now(response) => now_with(request, &response),
-            gaslightmq_sim_group::Reply::Waits(_) => {
-                let group = GroupId::new(body.group_id.as_str()).ok();
-                let member = MemberId::new(body.member_id.as_str()).ok();
-                if let (Some(group), Some(member)) = (group, member) {
-                    self.keep(group, member, MemberCall::Sync, holder, arrived.node, request);
-                }
+            GroupReply::Now(response) => now_with(request, &response),
+            GroupReply::Waits(wait) => {
+                self.keep(wait, MemberCall::Sync, holder, arrived.node, request);
                 Ok(Reply::Later)
             }
         }
     }
 
-    /// The member whose `JoinGroup` waits: the member that the request names, or the one that it made.
-    fn joining_member(
-        &self,
-        group: &GroupId,
-        body: &JoinGroupRequest,
-        before: &BTreeSet<MemberId>,
-    ) -> Option<MemberId> {
-        if let Ok(Some(member)) = MemberId::from_wire(&body.member_id) {
-            return Some(member);
-        }
-        let classic = self.world.group(group)?.classic()?;
-        if let Some(instance) = body.group_instance_id.as_deref() {
-            let instance = GroupInstanceId::new(instance).ok()?;
-            return classic.static_member(&instance).cloned();
-        }
-        classic.members.keys().find(|member| !before.contains(*member)).cloned()
-    }
-
     /// Keep the call of a member that waits. A call that the member waited with before is dropped, as Kafka drops
     /// it: it gets no answer.
-    fn keep(
-        &mut self,
-        group: GroupId,
-        member: MemberId,
-        call: MemberCall,
-        holder: Holder,
-        node: BrokerId,
-        request: &Request,
-    ) {
+    fn keep(&mut self, wait: Wait, call: MemberCall, holder: Holder, node: BrokerId, request: &Request) {
+        let group = match wait.waits_for {
+            WaitsFor::Members { group } | WaitsFor::Assignment { group, .. } => group,
+        };
         self.group_calls.0.insert(
-            (group, member, call),
+            (group, wait.member, call),
             Kept {
                 holder,
                 node,
@@ -228,19 +191,11 @@ impl Broker {
 
     /// Wait for the next deadline of the coordinators, in place of the one that the broker waited for.
     pub(crate) fn schedule_groups(&mut self) {
-        self.timers.take(|wait| matches!(wait, Wait::Groups));
+        self.timers.take(|wait| matches!(wait, Waiting::Groups));
         if let Some(at) = self.groups.waits_until() {
-            self.timers.wait(at, None, Wait::Groups);
+            self.timers.wait(at, None, Waiting::Groups);
         }
     }
-}
-
-/// The members of a classic group, as the World holds them.
-fn members_of(world: &World, group: &GroupId) -> BTreeSet<MemberId> {
-    world
-        .group(group)
-        .and_then(gaslightmq_world::Group::classic)
-        .map_or_else(BTreeSet::new, |classic| classic.members.keys().cloned().collect())
 }
 
 /// The reply now, with `body` as the response of `request`.

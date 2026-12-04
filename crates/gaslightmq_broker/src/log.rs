@@ -13,7 +13,7 @@ use gaslightmq_wire::{Request, Response};
 use gaslightmq_world::{NodeState, World};
 
 use crate::answer::{Reply, Unanswered};
-use crate::broker::{Broker, Output, Wait};
+use crate::broker::{Broker, Output, Waiting};
 use crate::cluster::text;
 use crate::timers::Holder;
 
@@ -115,7 +115,7 @@ impl Broker {
                     request: request.clone(),
                     wait,
                 };
-                self.timers.wait(until, Some(holder), Wait::Fetch(Box::new(waiting)));
+                self.timers.wait(until, Some(holder), Waiting::Fetch(Box::new(waiting)));
                 Ok(Reply::Later)
             }
         }
@@ -126,9 +126,9 @@ impl Broker {
         let now = self.clock_now();
         let woken = self
             .timers
-            .take(|wait| matches!(wait, Wait::Fetch(waiting) if touched(&waiting.wait)));
+            .take(|wait| matches!(wait, Waiting::Fetch(waiting) if touched(&waiting.wait)));
         for taken in woken {
-            let Wait::Fetch(waiting) = taken.wait() else {
+            let Waiting::Fetch(waiting) = taken.wait() else {
                 continue;
             };
             let request = waiting.request.clone();
@@ -138,12 +138,12 @@ impl Broker {
                     self.timers.wait(
                         wait.wakes_at(),
                         holder,
-                        Wait::Fetch(Box::new(WaitingFetch { request, wait })),
+                        Waiting::Fetch(Box::new(WaitingFetch { request, wait })),
                     );
                 }
                 Fetched::Waits(wait) => self
                     .timers
-                    .put_back(taken.with_wait(Wait::Fetch(Box::new(WaitingFetch { request, wait })))),
+                    .put_back(taken.with_wait(Waiting::Fetch(Box::new(WaitingFetch { request, wait })))),
                 Fetched::Answer(response) => {
                     if let Some(holder) = taken.holder() {
                         let node = waiting.wait.asked().node;
@@ -164,7 +164,7 @@ impl Broker {
                 let until = wait.wakes_at();
                 let request = waiting.request;
                 self.timers
-                    .wait(until, holder, Wait::Fetch(Box::new(WaitingFetch { request, wait })));
+                    .wait(until, holder, Waiting::Fetch(Box::new(WaitingFetch { request, wait })));
             }
             Fetched::Answer(response) => {
                 if let Some(holder) = holder {

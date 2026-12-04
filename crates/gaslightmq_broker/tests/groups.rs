@@ -29,6 +29,28 @@ const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const FIRST_CONSUMER: ConnectionNumber = ConnectionNumber::new(1);
 const SECOND_CONSUMER: ConnectionNumber = ConnectionNumber::new(2);
 const GROUP: &str = "order-ingest";
+/// The `session.timeout.ms` and the `max.poll.interval.ms` of the consumers.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
+const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
+/// `group.initial.rebalance.delay.ms` of a World that sets none. The first rebalance waits it out twice: once for the
+/// first member, and once more because a second member came.
+const INITIAL_DELAY: Duration = Duration::from_secs(3);
+const FIRST_GENERATION_AT: Duration = Duration::from_secs(6);
+const FIND_COORDINATOR_V4: i16 = 4;
+const JOIN_V9: i16 = 9;
+const SYNC_V5: i16 = 5;
+const HEARTBEAT_V4: i16 = 4;
+const OFFSET_COMMIT_V8: i16 = 8;
+const OFFSET_FETCH_V7: i16 = 7;
+/// The correlation IDs of the requests of a consumer, in the order in which it sends them.
+const FIND: i32 = 1;
+const JOIN_FOR_A_MEMBER_ID: i32 = 2;
+const JOIN_WITH_THE_MEMBER_ID: i32 = 3;
+const SYNC: i32 = 4;
+const COMMIT: i32 = 5;
+const READ_COMMITTED: i32 = 6;
+const HEARTBEAT: i32 = 5;
+const LATER_HEARTBEAT: i32 = 6;
 
 /// The response that `call` got in `outputs`.
 fn response_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
@@ -56,12 +78,17 @@ fn answered(outputs: &Outputs) -> Vec<CallId> {
         .collect()
 }
 
+/// A timeout as the Kafka protocol writes it.
+fn millis(timeout: Duration) -> i32 {
+    i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX)
+}
+
 /// A `JoinGroup` of the group, for the range assignor, as `member` (empty for a new member).
 fn join(member: &str) -> JoinGroupRequest {
     JoinGroupRequest::default()
         .with_group_id(messages::GroupId(StrBytes::from_static_str(GROUP)))
-        .with_session_timeout_ms(10_000)
-        .with_rebalance_timeout_ms(30_000)
+        .with_session_timeout_ms(millis(SESSION_TIMEOUT))
+        .with_rebalance_timeout_ms(millis(REBALANCE_TIMEOUT))
         .with_member_id(StrBytes::from_string(member.to_owned()))
         .with_protocol_type(StrBytes::from_static_str("consumer"))
         .with_protocols(vec![
@@ -121,8 +148,8 @@ fn three_nodes_and_the_coordinator() -> anyhow::Result<(Broker, Endpoint)> {
         FIRST_CONSUMER,
         Endpoint::Broker(BrokerId::from(1)),
         Request::new(
-            4,
-            1,
+            FIND_COORDINATOR_V4,
+            FIND,
             Some("consumer-1"),
             &FindCoordinatorRequest::default()
                 .with_key_type(0)
@@ -149,7 +176,7 @@ fn two_consumers_wait_to_join(
             call,
             connection,
             coordinator,
-            Request::new(9, 1, Some(client), &join(""))?,
+            Request::new(JOIN_V9, JOIN_FOR_A_MEMBER_ID, Some(client), &join(""))?,
         )));
         let required: JoinGroupResponse = response_of(&outputs, call)?.body()?;
         anyhow::ensure!(
@@ -162,7 +189,7 @@ fn two_consumers_wait_to_join(
             call,
             connection,
             coordinator,
-            Request::new(9, 2, Some(client), &join(&member))?,
+            Request::new(JOIN_V9, JOIN_WITH_THE_MEMBER_ID, Some(client), &join(&member))?,
         )));
         anyhow::ensure!(answered(&outputs).is_empty(), "the join waits: {outputs:?}");
         members.push(member);
@@ -179,9 +206,11 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
     let ([leader, follower], [leader_joins, follower_joins]) = two_consumers_wait_to_join(&mut broker, coordinator)?;
 
     // The first rebalance waits for `group.initial.rebalance.delay.ms` for more members, on the virtual clock, and
-    // once more because a second member came: six seconds that pass at once.
-    assert_eq!(answered(&broker.step(Duration::from_millis(5_999))), []);
-    let outputs = broker.step(Duration::from_millis(1));
+    // once more because a second member came: time that passes at once.
+    assert_eq!(FIRST_GENERATION_AT, INITIAL_DELAY + INITIAL_DELAY);
+    let a_moment = Duration::from_millis(1);
+    assert_eq!(answered(&broker.step(FIRST_GENERATION_AT.saturating_sub(a_moment))), []);
+    let outputs = broker.step(a_moment);
     assert_eq!(answered(&outputs), [leader_joins, follower_joins]);
     assert!(
         matches!(outputs.as_slice().last(), Some(Output::WorldChanged)),
@@ -208,7 +237,7 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
         follower_syncs,
         SECOND_CONSUMER,
         coordinator,
-        Request::new(5, 3, Some("consumer-2"), &sync(&follower, 1, Vec::new()))?,
+        Request::new(SYNC_V5, SYNC, Some("consumer-2"), &sync(&follower, 1, Vec::new()))?,
     )));
     assert!(answered(&outputs).is_empty(), "the follower waits: {outputs:?}");
     let leader_syncs = follower_syncs.next();
@@ -224,7 +253,7 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
         leader_syncs,
         FIRST_CONSUMER,
         coordinator,
-        Request::new(5, 3, Some("consumer-1"), &sync(&leader, 1, assignments))?,
+        Request::new(SYNC_V5, SYNC, Some("consumer-1"), &sync(&leader, 1, assignments))?,
     )));
     assert_eq!(answered(&outputs), [leader_syncs, follower_syncs]);
     let leader_got: SyncGroupResponse = response_of(&outputs, leader_syncs)?.body()?;
@@ -251,7 +280,7 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
         commit,
         FIRST_CONSUMER,
         coordinator,
-        Request::new(8, 4, Some("consumer-1"), &offsets)?,
+        Request::new(OFFSET_COMMIT_V8, COMMIT, Some("consumer-1"), &offsets)?,
     )));
     let committed: OffsetCommitResponse = response_of(&outputs, commit)?.body()?;
     assert_eq!(committed.topics[0].partitions[0].error_code, 0);
@@ -268,7 +297,7 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
         read,
         FIRST_CONSUMER,
         coordinator,
-        Request::new(7, 5, Some("consumer-1"), &asked)?,
+        Request::new(OFFSET_FETCH_V7, READ_COMMITTED, Some("consumer-1"), &asked)?,
     )));
     let fetched: OffsetFetchResponse = response_of(&outputs, read)?.body()?;
     assert_eq!(fetched.topics[0].partitions[0].committed_offset, 42);
@@ -279,7 +308,7 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
 fn a_member_that_stops_beating_leaves_with_a_step_of_the_clock() -> anyhow::Result<()> {
     let (mut broker, coordinator) = three_nodes_and_the_coordinator()?;
     let ([leader, follower], _) = two_consumers_wait_to_join(&mut broker, coordinator)?;
-    broker.step(Duration::from_secs(6));
+    broker.step(FIRST_GENERATION_AT);
     let syncs = CallId::new(100)?;
     for (call, member, connection) in [
         (syncs, &follower, SECOND_CONSUMER),
@@ -289,24 +318,26 @@ fn a_member_that_stops_beating_leaves_with_a_step_of_the_clock() -> anyhow::Resu
             call,
             connection,
             coordinator,
-            Request::new(5, 3, Some("consumer"), &sync(member, 1, Vec::new()))?,
+            Request::new(SYNC_V5, SYNC, Some("consumer"), &sync(member, 1, Vec::new()))?,
         )));
     }
 
-    // The leader beats after six seconds; the follower never does. Its session of ten seconds ends at once when the
-    // clock steps past it, and the group rebalances without it.
-    broker.step(Duration::from_secs(6));
+    // The leader beats within its session; the follower never does. Its session ends at once when the clock steps
+    // past it, and the group rebalances without it.
+    let within_the_session = SESSION_TIMEOUT.saturating_sub(Duration::from_secs(4));
+    broker.step(within_the_session);
     let beat = syncs.next().next();
     let outputs = broker.handle(Input::Request(BackendRequest::new(
         beat,
         FIRST_CONSUMER,
         coordinator,
-        Request::new(4, 4, Some("consumer-1"), &heartbeat(&leader, 1))?,
+        Request::new(HEARTBEAT_V4, HEARTBEAT, Some("consumer-1"), &heartbeat(&leader, 1))?,
     )));
     let alive: HeartbeatResponse = response_of(&outputs, beat)?.body()?;
     assert_eq!(alive.error_code, 0);
 
-    let outputs = broker.step(Duration::from_secs(5));
+    let past_the_follower_s_session = SESSION_TIMEOUT.saturating_sub(within_the_session) + Duration::from_secs(1);
+    let outputs = broker.step(past_the_follower_s_session);
     assert!(
         outputs.iter().any(|output| matches!(output, Output::WorldChanged)),
         "the follower left: {outputs:?}"
@@ -326,7 +357,12 @@ fn a_member_that_stops_beating_leaves_with_a_step_of_the_clock() -> anyhow::Resu
         beat,
         FIRST_CONSUMER,
         coordinator,
-        Request::new(4, 5, Some("consumer-1"), &heartbeat(&leader, 1))?,
+        Request::new(
+            HEARTBEAT_V4,
+            LATER_HEARTBEAT,
+            Some("consumer-1"),
+            &heartbeat(&leader, 1),
+        )?,
     )));
     let rejoin: HeartbeatResponse = response_of(&outputs, beat)?.body()?;
     assert_eq!(rejoin.error_code, ErrorCode::REBALANCE_IN_PROGRESS.value());
@@ -364,7 +400,7 @@ fn a_join_whose_call_was_dropped_is_forgotten() -> anyhow::Result<()> {
     let (_, [first_joins, second_joins]) = two_consumers_wait_to_join(&mut broker, coordinator)?;
 
     assert!(broker.handle(Input::CallDropped { call: second_joins }).is_empty());
-    let outputs = broker.step(Duration::from_secs(6));
+    let outputs = broker.step(FIRST_GENERATION_AT);
     assert_eq!(
         answered(&outputs),
         [first_joins],
@@ -381,7 +417,7 @@ fn a_join_whose_call_was_dropped_is_forgotten() -> anyhow::Result<()> {
             })
             .is_empty()
     );
-    let outputs = broker.step(Duration::from_secs(6));
+    let outputs = broker.step(FIRST_GENERATION_AT);
     assert_eq!(answered(&outputs), [first_joins]);
     let group = broker
         .world()

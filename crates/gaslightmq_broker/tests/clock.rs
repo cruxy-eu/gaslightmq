@@ -24,6 +24,16 @@ use gaslightmq_wire::{Record, RecordBatch, Request};
 use gaslightmq_world::{World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
+const CREATE_TOPICS_V7: i16 = 7;
+const FIND_COORDINATOR_V6: i16 = 6;
+const FIND_COORDINATOR_V4: i16 = 4;
+const METADATA_V12: i16 = 12;
+const PRODUCE_V11: i16 = 11;
+const FETCH_V12: i16 = 12;
+/// The last version of `JoinGroup` that hands out a member ID within the join.
+const JOIN_V3: i16 = 3;
+/// How long a Fetch of the consumer waits for its minimum of bytes: its `fetch.max.wait.ms`.
+const FETCH_MAX_WAIT: Duration = Duration::from_millis(500);
 
 #[test]
 fn the_clock_starts_with_the_world_and_moves_only_when_told() -> anyhow::Result<()> {
@@ -75,6 +85,11 @@ fn run() -> anyhow::Result<Vec<String>> {
         connection,
         host: "10.0.4.27".parse()?,
     });
+    let mut correlation = 0;
+    let mut next_correlation = || {
+        correlation += 1;
+        correlation
+    };
     let mut call = CallId::FIRST;
     let mut seen = Vec::new();
     let mut ask = |broker: &mut Broker, endpoint: Endpoint, request: Request| {
@@ -104,7 +119,7 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         Endpoint::Bootstrap,
-        Request::new(7, 1, Some("admin"), &create)?,
+        Request::new(CREATE_TOPICS_V7, next_correlation(), Some("admin"), &create)?,
     ));
     let coordinator = FindCoordinatorRequest::default()
         .with_key_type(0)
@@ -112,7 +127,7 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         Endpoint::Bootstrap,
-        Request::new(6, 2, Some("app"), &coordinator)?,
+        Request::new(FIND_COORDINATOR_V6, next_correlation(), Some("app"), &coordinator)?,
     ));
     record(&broker.step(Duration::from_secs(5)));
 
@@ -132,7 +147,7 @@ fn run() -> anyhow::Result<Vec<String>> {
     let node_one = Endpoint::Broker(BrokerId::from(1));
     let fetch = |partitions: &[i32]| {
         FetchRequest::default()
-            .with_max_wait_ms(500)
+            .with_max_wait_ms(i32::try_from(FETCH_MAX_WAIT.as_millis()).unwrap_or(i32::MAX))
             .with_min_bytes(1)
             .with_max_bytes(1 << 20)
             .with_topics(vec![
@@ -151,7 +166,7 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         node_one,
-        Request::new(12, 3, Some("consumer"), &fetch(&led_by_one))?,
+        Request::new(FETCH_V12, next_correlation(), Some("consumer"), &fetch(&led_by_one))?,
     ));
     record(&broker.step(Duration::from_millis(100)));
     let records = RecordBatch::new(vec![Record::new("order 1")]).encode()?;
@@ -167,12 +182,12 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         node_one,
-        Request::new(11, 4, Some("producer"), &produce)?,
+        Request::new(PRODUCE_V11, next_correlation(), Some("producer"), &produce)?,
     ));
     record(&ask(
         &mut broker,
         node_one,
-        Request::new(12, 5, Some("consumer"), &fetch(&led_by_one))?,
+        Request::new(FETCH_V12, next_correlation(), Some("consumer"), &fetch(&led_by_one))?,
     ));
     anyhow::ensure!(
         led_by_one.len() > 1,
@@ -181,14 +196,19 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         node_one,
-        Request::new(12, 6, Some("consumer"), &fetch(&led_by_one[1..]))?,
+        Request::new(
+            FETCH_V12,
+            next_correlation(),
+            Some("consumer"),
+            &fetch(&led_by_one[1..]),
+        )?,
     ));
 
     // A member joins the group on its coordinator, and waits for others.
     let found = ask(
         &mut broker,
         Endpoint::Bootstrap,
-        Request::new(4, 7, Some("app"), &coordinator)?,
+        Request::new(FIND_COORDINATOR_V4, next_correlation(), Some("app"), &coordinator)?,
     );
     record(&found);
     let found: FindCoordinatorResponse = match found.as_slice() {
@@ -214,8 +234,16 @@ fn run() -> anyhow::Result<Vec<String>> {
                 .with_name(StrBytes::from_static_str("range"))
                 .with_metadata(Bytes::from_static(b"orders")),
         ]);
-    record(&ask(&mut broker, group_node, Request::new(3, 8, Some("app"), &join)?));
-    record(&ask(&mut broker, group_node, Request::new(3, 9, Some("app"), &join)?));
+    record(&ask(
+        &mut broker,
+        group_node,
+        Request::new(JOIN_V3, next_correlation(), Some("app"), &join)?,
+    ));
+    record(&ask(
+        &mut broker,
+        group_node,
+        Request::new(JOIN_V3, next_correlation(), Some("app"), &join)?,
+    ));
 
     // Node 1 goes down while a Fetch waits on it, and the coordinator of the group moves while two joins wait.
     let (_, outputs) = broker.apply(Incident::BrokerGoesDown {
@@ -233,12 +261,12 @@ fn run() -> anyhow::Result<Vec<String>> {
     record(&ask(
         &mut broker,
         Endpoint::Bootstrap,
-        Request::new(12, 10, Some("app"), &every_topic)?,
+        Request::new(METADATA_V12, next_correlation(), Some("app"), &every_topic)?,
     ));
     record(&ask(
         &mut broker,
         Endpoint::Bootstrap,
-        Request::new(6, 11, Some("app"), &coordinator)?,
+        Request::new(FIND_COORDINATOR_V6, next_correlation(), Some("app"), &coordinator)?,
     ));
     Ok(seen)
 }

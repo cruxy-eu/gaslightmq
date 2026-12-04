@@ -25,6 +25,15 @@ use gaslightmq_world::{TopicRecords, TopicStart, World, WorldStart};
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const PRODUCER: ConnectionNumber = ConnectionNumber::new(1);
 const CONSUMER: ConnectionNumber = ConnectionNumber::new(2);
+const PRODUCE_V11: i16 = 11;
+const FETCH_V12: i16 = 12;
+/// The first version of Fetch whose answer names a new leader with the endpoint of its listener.
+const FETCH_V16: i16 = 16;
+/// How long a Fetch of the consumer waits for its minimum of bytes: its `fetch.max.wait.ms`.
+const FETCH_MAX_WAIT: Duration = Duration::from_millis(500);
+/// The correlation ID of the first request of the producer, and of the consumer.
+const FIRST_PRODUCE: i32 = 1;
+const FIRST_FETCH: i32 = 1;
 
 /// The response that `call` got in `outputs`.
 fn response_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
@@ -41,10 +50,10 @@ fn response_of(outputs: &Outputs, call: CallId) -> anyhow::Result<Response> {
     anyhow::bail!("call {call} got no answer: {outputs:?}")
 }
 
-/// A Fetch of orders/0 from `offset`, waiting up to half a second for one byte.
+/// A Fetch of orders/0 from `offset`, waiting up to its maximum wait for one byte.
 fn fetch_orders(offset: i64) -> FetchRequest {
     FetchRequest::default()
-        .with_max_wait_ms(500)
+        .with_max_wait_ms(i32::try_from(FETCH_MAX_WAIT.as_millis()).unwrap_or(i32::MAX))
         .with_min_bytes(1)
         .with_max_bytes(1 << 20)
         .with_topics(vec![
@@ -117,7 +126,7 @@ fn a_consumer_fetches_what_a_producer_appended() -> anyhow::Result<()> {
         produce,
         PRODUCER,
         leader,
-        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+        Request::new(PRODUCE_V11, FIRST_PRODUCE, Some("producer"), &produce_order("order 1")?)?,
     )));
     let produced: ProduceResponse = response_of(&outputs, produce)?.body()?;
     assert_eq!(produced.responses[0].partition_responses[0].error_code, 0);
@@ -133,7 +142,7 @@ fn a_consumer_fetches_what_a_producer_appended() -> anyhow::Result<()> {
         fetch,
         CONSUMER,
         leader,
-        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
     )));
     let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
     assert_eq!(values(&fetched)?, [Some(Bytes::from("order 1"))]);
@@ -151,19 +160,20 @@ fn a_fetch_that_waits_is_answered_by_a_later_produce() -> anyhow::Result<()> {
         fetch,
         CONSUMER,
         leader,
-        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
     )));
     assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
-    assert_eq!(broker.waits_until(), Some(Instant::ZERO + Duration::from_millis(500)));
+    assert_eq!(broker.waits_until(), Some(Instant::ZERO + FETCH_MAX_WAIT));
 
     // A tenth of a second later, a producer appends, and the Fetch gets the record in the same step.
-    assert!(broker.step(Duration::from_millis(100)).is_empty());
+    let a_tenth = Duration::from_millis(100);
+    assert!(broker.step(a_tenth).is_empty());
     let produce = fetch.next();
     let outputs = broker.handle(Input::Request(BackendRequest::new(
         produce,
         PRODUCER,
         leader,
-        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+        Request::new(PRODUCE_V11, FIRST_PRODUCE, Some("producer"), &produce_order("order 1")?)?,
     )));
     let [Output::Answer { call: first, .. }, Output::Answer { call: second, .. }] = outputs.as_slice() else {
         anyhow::bail!("the answers of the Produce and of the Fetch: {outputs:?}");
@@ -188,17 +198,19 @@ fn a_fetch_that_finds_nothing_is_answered_when_its_wait_ends() -> anyhow::Result
         fetch,
         CONSUMER,
         leader,
-        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
     )));
     assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
 
     // Just before its wait ends, nothing comes. At its end, the Fetch gets an empty answer, with no real wait.
-    assert!(broker.step(Duration::from_millis(499)).is_empty());
-    let outputs = broker.step(Duration::from_secs(10));
+    let just_before = FETCH_MAX_WAIT.saturating_sub(Duration::from_millis(1));
+    assert!(broker.step(just_before).is_empty());
+    let long_after = Duration::from_secs(10);
+    let outputs = broker.step(long_after);
     let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
     assert_eq!(values(&fetched)?, []);
     assert_eq!(fetched.responses[0].partitions[0].high_watermark, 0);
-    assert_eq!(broker.clock().now(), Instant::ZERO + Duration::from_millis(10_499));
+    assert_eq!(broker.clock().now(), Instant::ZERO + just_before + long_after);
     Ok(())
 }
 
@@ -211,7 +223,7 @@ fn a_dropped_fetch_waits_for_nothing() -> anyhow::Result<()> {
         fetch,
         CONSUMER,
         leader,
-        Request::new(12, 1, Some("consumer"), &fetch_orders(0))?,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
     )));
     assert!(broker.handle(Input::CallDropped { call: fetch }).is_empty());
     assert_eq!(broker.waits_until(), None);
@@ -222,7 +234,7 @@ fn a_dropped_fetch_waits_for_nothing() -> anyhow::Result<()> {
         produce,
         PRODUCER,
         leader,
-        Request::new(11, 1, Some("producer"), &produce_order("order 1")?)?,
+        Request::new(PRODUCE_V11, FIRST_PRODUCE, Some("producer"), &produce_order("order 1")?)?,
     )));
     assert_eq!(outputs.len(), 1, "{outputs:?}");
     response_of(&outputs, produce)?;
@@ -244,7 +256,7 @@ fn a_fetch_that_waits_on_a_node_that_goes_down_names_the_new_leader_at_its_liste
         fetch,
         CONSUMER,
         leader,
-        Request::new(16, 1, Some("consumer"), &by_id)?,
+        Request::new(FETCH_V16, FIRST_FETCH, Some("consumer"), &by_id)?,
     )));
     assert!(outputs.is_empty(), "the Fetch waits: {outputs:?}");
 
@@ -316,12 +328,13 @@ fn a_fetch_at_the_end_of_arriving_records_wakes_at_the_tick_at_which_they_are_th
         fetch,
         CONSUMER,
         Endpoint::Broker(BrokerId::from(1)),
-        Request::new(12, 1, Some("consumer"), &fetch_clicks)?,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_clicks)?,
     )));
     assert!(outputs.is_empty(), "nothing arrived yet: {outputs:?}");
-    assert_eq!(broker.waits_until(), Some(Instant::ZERO + Duration::from_millis(100)));
+    let first_tick = Instant::ZERO + Duration::from_millis(100);
+    assert_eq!(broker.waits_until(), Some(first_tick));
 
-    let outputs = broker.step(Duration::from_millis(400));
+    let outputs = broker.advance_to(first_tick);
     let fetched: FetchResponse = response_of(&outputs, fetch)?.body()?;
     assert_eq!(fetched.responses[0].partitions[0].high_watermark, 5);
     assert_eq!(
