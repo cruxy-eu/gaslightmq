@@ -37,6 +37,7 @@ members = [
     "crates/gaslightmq_rule/conformance",
     "crates/gaslightmq_scenario",
     "crates/gaslightmq_schema",
+    "crates/gaslightmq_schema_registry",
     "crates/gaslightmq_scenario/conformance",
     "crates/gaslightmq_selector",
     "crates/gaslightmq_selector/conformance",
@@ -112,6 +113,7 @@ gaslightmq_rule_conformance = { path = "crates/gaslightmq_rule/conformance" }
 gaslightmq_scenario = { path = "crates/gaslightmq_scenario" }
 gaslightmq_scenario_conformance = { path = "crates/gaslightmq_scenario/conformance" }
 gaslightmq_schema = { path = "crates/gaslightmq_schema" }
+gaslightmq_schema_registry = { path = "crates/gaslightmq_schema_registry" }
 gaslightmq_selector = { path = "crates/gaslightmq_selector" }
 gaslightmq_selector_conformance = { path = "crates/gaslightmq_selector/conformance" }
 gaslightmq_session = { path = "crates/gaslightmq_session" }
@@ -132,7 +134,8 @@ arc-swap = "1"
 # Only `gaslightmq_schema` names it, behind its feature `avro`: it reads an Avro schema, and writes and reads a record
 # in Avro's binary encoding. No codec of the container file, because a record of Kafka is one value without one.
 apache-avro = { version = "0.23", default-features = false }
-# Only `gaslightmq_control_server` names it: the HTTP and WebSocket server of the control plane.
+# Only `gaslightmq_control_server` and `gaslightmq_schema_registry` name it: the HTTP and WebSocket server of the
+# control plane, and the HTTP server of the built-in schema registry.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 bytes = "1"
 # Only `gmq` names it: the flags and the environment variables of the binary.
@@ -171,7 +174,8 @@ proptest = "1"
 # The features say the bytes that a recording holds: the lowest byte first, references of 32 bits, and every value at
 # the address that its type asks for. Another set of them is another version of the encoding.
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "aligned"] }
-# Only `gaslightmq_control_client` names it, for HTTP from a native target. Plain HTTP: no TLS, no proxy.
+# Only `gaslightmq_control_client` names it, for HTTP from a native target, and the tests of
+# `gaslightmq_schema_registry`, which ask the registry over HTTP. Plain HTTP: no TLS, no proxy.
 reqwest = { version = "0.13", default-features = false }
 # Only `gaslightmq_control_server` names it, for the files of the UI that it serves. A build without the files of the UI
 # serves a page that says how to build them. In a debug build the files are read from the folder, in a release build

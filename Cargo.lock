@@ -2509,6 +2509,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_schema_registry"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "gaslightmq_clock",
+ "gaslightmq_schema",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "gaslightmq_selector"
 version = "0.2.0"
 dependencies = [
