@@ -8,7 +8,7 @@ use crate::arrived::Arrived;
 use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::response::{code, generation};
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `Heartbeat`: the member is alive, and its session runs from now.
     ///
     /// As a broker of Kafka does, the answer tells a member of a group that rebalances to join again with

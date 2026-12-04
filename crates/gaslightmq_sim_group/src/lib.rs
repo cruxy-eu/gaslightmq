@@ -19,8 +19,8 @@
 //! # A call that waits
 //!
 //! A `JoinGroup` waits for the other members of its group, and a `SyncGroup` for the assignment of the leader.
-//! The coordinator keeps such a call under the key that the caller named it with,
-//! and answers it in a later step: when another request ends the wait,
+//! The coordinator keeps such a call as Kafka does, by its group and its member,
+//! and answers it in a later step as an [`Answer`] for that group and member: when another request ends the wait,
 //! or when [`advance_to`](GroupCoordinator::advance_to) passes its deadline.
 //! [`waits_until`](GroupCoordinator::waits_until) says when the next deadline comes.
 //!
@@ -28,7 +28,7 @@
 //! use bytes::Bytes;
 //! use gaslightmq_clock::{Duration, Instant};
 //! use gaslightmq_kernel::prelude::*;
-//! use gaslightmq_sim_group::{Arrived, GroupCoordinator, Reply};
+//! use gaslightmq_sim_group::{Answer, Arrived, GroupCoordinator, Reply};
 //! use gaslightmq_wire::messages::join_group_request::JoinGroupRequestProtocol;
 //! use gaslightmq_wire::messages::{GroupId as WireGroupId, JoinGroupRequest};
 //! use gaslightmq_wire::protocol::StrBytes;
@@ -49,20 +49,22 @@
 //! let arrived = Arrived { node: BrokerId::from(1), version: 9, client: None, at: Instant::ZERO };
 //!
 //! // From version 4, a member learns its member ID first.
-//! let handled = coordinator.join(&mut world, "call 1", &arrived, &join);
+//! let handled = coordinator.join(&mut world, &arrived, &join);
 //! let Reply::Now(response) = handled.reply else { panic!("a member ID is required") };
 //! assert_eq!(response.error_code, ErrorCode::MEMBER_ID_REQUIRED.value());
 //!
 //! // With it, the first member waits for others, for `group.initial.rebalance.delay.ms`.
+//! let member = MemberId::new(response.member_id.as_str()).expect("a member ID");
 //! let join = join.with_member_id(response.member_id);
-//! let handled = coordinator.join(&mut world, "call 2", &arrived, &join);
+//! let handled = coordinator.join(&mut world, &arrived, &join);
 //! assert!(matches!(handled.reply, Reply::Waits(_)));
 //! assert_eq!(coordinator.waits_until(), Some(Instant::ZERO + Duration::from_secs(3)));
 //!
-//! // Then the wait ends, and call 2 gets its answer.
+//! // Then the wait ends, and the member gets its answer.
 //! let settled = coordinator.advance_to(&mut world, Instant::ZERO + Duration::from_secs(3));
-//! assert_eq!(settled.answers.len(), 1);
-//! assert_eq!(settled.answers[0].call(), &"call 2");
+//! let [Answer::Join { member: joined, response, .. }] = settled.answers.as_slice() else { panic!("one answer") };
+//! assert_eq!(joined, &member);
+//! assert_eq!(response.generation_id, 1);
 //! ```
 //!
 //! # No IO

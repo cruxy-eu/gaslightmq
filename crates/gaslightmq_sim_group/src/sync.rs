@@ -14,7 +14,7 @@ use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::heartbeat::known_member;
 use crate::response::{generation, sync_answer, sync_error};
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `SyncGroup`: the member asks for its assignment of the current generation.
     ///
     /// The leader brings the assignments of every member, and every member that waits for its own gets it then.
@@ -25,10 +25,9 @@ impl<C> GroupCoordinator<C> {
     pub fn sync(
         &mut self,
         world: &mut World,
-        call: C,
         arrived: &Arrived,
         request: &SyncGroupRequest,
-    ) -> Handled<C, SyncGroupResponse> {
+    ) -> Handled<SyncGroupResponse> {
         let Arrived { node, version, at, .. } = *arrived;
         let id = match coordinated(world, node, &request.group_id) {
             Ok(id) => id,
@@ -76,7 +75,7 @@ impl<C> GroupCoordinator<C> {
             }
         }
         let leads = group.leader.as_ref() == Some(&member);
-        let mut step = Step::new(group, run, timeouts, at, &mut settled);
+        let mut step = Step::new(&id, group, run, timeouts, at, &mut settled);
         match step.group.state {
             ClassicGroupState::PreparingRebalance => {
                 return refuse(ErrorCode::REBALANCE_IN_PROGRESS, settled);
@@ -110,10 +109,11 @@ impl<C> GroupCoordinator<C> {
             step.assign(assignments);
         }
         let generation_now = step.group.generation;
-        let reply = if let Some(response) = step.sync_at_hand.take() {
+        let at_hand = step.sync_at_hand.take();
+        run.end_step();
+        let reply = if let Some(response) = at_hand {
             Reply::Now(response)
         } else {
-            run.keep_at_hand(call);
             Reply::Waits(Wait {
                 waits_for: WaitsFor::Assignment {
                     group: id,

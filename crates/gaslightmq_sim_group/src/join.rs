@@ -37,7 +37,7 @@ impl Joining {
     }
 }
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `JoinGroup`: a member joins the group, or joins it again, and waits for the next generation.
     ///
     /// As a broker of Kafka does:
@@ -53,10 +53,9 @@ impl<C> GroupCoordinator<C> {
     pub fn join(
         &mut self,
         world: &mut World,
-        call: C,
         arrived: &Arrived,
         request: &JoinGroupRequest,
-    ) -> Handled<C, JoinGroupResponse> {
+    ) -> Handled<JoinGroupResponse> {
         let Arrived {
             node,
             version,
@@ -125,15 +124,16 @@ impl<C> GroupCoordinator<C> {
         let run = groups
             .entry(id.clone())
             .or_insert_with(|| Coordination::hosted_on(Some(node)));
-        let mut step = Step::new(group, run, timeouts, at, &mut settled);
+        let mut step = Step::new(&id, group, run, timeouts, at, &mut settled);
         let now = match member {
             None => join_new(&mut step, member_ids, &joining),
             Some(member) => join_known(&mut step, member, &joining),
         };
-        let reply = if let Some(response) = now.or(step.join_at_hand.take()) {
+        let at_hand = now.or(step.join_at_hand.take());
+        run.end_step();
+        let reply = if let Some(response) = at_hand {
             Reply::Now(response)
         } else {
-            run.keep_at_hand(call);
             let until = run
                 .join
                 .as_ref()
@@ -166,7 +166,7 @@ fn speaks(group: &gaslightmq_world::ClassicGroup, joining: &Joining) -> bool {
 }
 
 /// A member without a member ID joins. `Some` answers at once, and `None` waits.
-fn join_new<C>(step: &mut Step<'_, C>, ids: &mut MemberIds, joining: &Joining) -> Option<JoinGroupResponse> {
+fn join_new(step: &mut Step<'_>, ids: &mut MemberIds, joining: &Joining) -> Option<JoinGroupResponse> {
     let taken = |id: &MemberId| step.group.members.contains_key(id) || step.run.pending.contains_key(id);
     if let Some(instance) = &joining.instance {
         let new = ids.next(instance.as_str(), taken);
@@ -187,7 +187,7 @@ fn join_new<C>(step: &mut Step<'_, C>, ids: &mut MemberIds, joining: &Joining) -
 }
 
 /// Kafka's `addMemberThenRebalanceOrCompleteJoin`.
-fn add_and_rebalance<C>(step: &mut Step<'_, C>, member: MemberId, joining: &Joining) {
+fn add_and_rebalance(step: &mut Step<'_>, member: MemberId, joining: &Joining) {
     let was_empty = step.group.members.is_empty();
     if was_empty {
         step.group.protocol_type.clone_from(&joining.protocol_type);
@@ -209,7 +209,7 @@ fn add_and_rebalance<C>(step: &mut Step<'_, C>, member: MemberId, joining: &Join
 }
 
 /// A member with a member ID joins again. `Some` answers at once, and `None` waits.
-fn join_known<C>(step: &mut Step<'_, C>, member: MemberId, joining: &Joining) -> Option<JoinGroupResponse> {
+fn join_known(step: &mut Step<'_>, member: MemberId, joining: &Joining) -> Option<JoinGroupResponse> {
     if step.run.pending.remove(&member).is_some() {
         add_and_rebalance(step, member, joining);
         return None;
@@ -247,12 +247,7 @@ fn join_known<C>(step: &mut Step<'_, C>, member: MemberId, joining: &Joining) ->
 }
 
 /// A static member joins again without its member ID: it gets `new` in place of `old`, and keeps its place.
-fn rejoin_static<C>(
-    step: &mut Step<'_, C>,
-    old: &MemberId,
-    new: MemberId,
-    joining: &Joining,
-) -> Option<JoinGroupResponse> {
+fn rejoin_static(step: &mut Step<'_>, old: &MemberId, new: MemberId, joining: &Joining) -> Option<JoinGroupResponse> {
     step.fail_calls_of(old, ErrorCode::FENCED_INSTANCE_ID);
     step.group.replace(old, new.clone());
     step.run.rename_member(old, &new);
@@ -289,7 +284,7 @@ fn rejoin_static<C>(
 }
 
 /// The member speaks these protocols from now on, with these timeouts.
-fn update<C>(step: &mut Step<'_, C>, member: &MemberId, joining: &Joining) {
+fn update(step: &mut Step<'_>, member: &MemberId, joining: &Joining) {
     if let Some(known) = step.group.members.get_mut(member) {
         known.protocols.clone_from(&joining.protocols);
         known.session_timeout = joining.session_timeout;

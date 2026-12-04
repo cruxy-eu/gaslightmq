@@ -42,6 +42,9 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `group.initial.rebalance.delay.ms` of a World that sets none.
 const INITIAL_DELAY: Duration = Duration::from_secs(3);
+/// The `client.id` of the consumers of the group `payments`.
+const PAYMENTS_CONSUMER: &str = "consumer-payments-1";
+const SECOND_PAYMENTS_CONSUMER: &str = "consumer-payments-2";
 const SUBSCRIPTION: &[u8] = b"subscribes to orders";
 const ASSIGNMENT_ONE: &[u8] = b"orders/0";
 const ASSIGNMENT_TWO: &[u8] = b"orders/1";
@@ -115,21 +118,24 @@ fn one_member_joins_and_syncs() -> anyhow::Result<()> {
     let arrived = Arrived {
         node: BrokerId::from(1),
         version: JOIN_VERSION,
-        client: Some(ClientId::new("consumer-payments-1")?),
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
         at: Instant::ZERO,
     };
 
     // A member without an ID learns its ID first.
-    let handled = coordinator.join(&mut world, 1, &arrived, &join_request(""));
+    let handled = coordinator.join(&mut world, &arrived, &join_request(""));
     let Reply::Now(required) = handled.reply else {
         bail!("the first join waits: {handled:?}");
     };
     assert_eq!(required.error_code, ErrorCode::MEMBER_ID_REQUIRED.value());
-    assert!(required.member_id.starts_with("consumer-payments-1-"), "{required:?}");
+    assert!(
+        required.member_id.starts_with(&format!("{PAYMENTS_CONSUMER}-")),
+        "{required:?}"
+    );
     let member = required.member_id;
 
     // With its ID, it waits for more members, for `group.initial.rebalance.delay.ms`.
-    let handled = coordinator.join(&mut world, 2, &arrived, &join_request(&member));
+    let handled = coordinator.join(&mut world, &arrived, &join_request(&member));
     let over = Instant::ZERO + INITIAL_DELAY;
     assert_eq!(
         handled.reply,
@@ -158,7 +164,8 @@ fn one_member_joins_and_syncs() -> anyhow::Result<()> {
     assert_eq!(
         settled.answers,
         [Answer::Join {
-            call: 2,
+            group: payments.clone(),
+            member: MemberId::new(member.as_str())?,
             response: joined
         }]
     );
@@ -171,7 +178,7 @@ fn one_member_joins_and_syncs() -> anyhow::Result<()> {
         ..arrived
     };
     let sync = sync_request(1, &member, &[(&member, ASSIGNMENT_ONE)]);
-    let handled = coordinator.sync(&mut world, 3, &arrived, &sync);
+    let handled = coordinator.sync(&mut world, &arrived, &sync);
     assert_eq!(handled.reply, Reply::Now(synced(ASSIGNMENT_ONE)));
 
     let Some(group) = world.group(&payments).and_then(Group::classic) else {
@@ -196,16 +203,16 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
     let first = Arrived {
         node: BrokerId::from(1),
         version: JOIN_VERSION,
-        client: Some(ClientId::new("consumer-payments-1")?),
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
         at: Instant::ZERO,
     };
 
     // The first member leads generation 1 alone.
-    let Reply::Now(required) = coordinator.join(&mut world, 1, &first, &join_request("")).reply else {
+    let Reply::Now(required) = coordinator.join(&mut world, &first, &join_request("")).reply else {
         bail!("a member ID is required");
     };
     let one = required.member_id.to_string();
-    coordinator.join(&mut world, 2, &first, &join_request(&one));
+    coordinator.join(&mut world, &first, &join_request(&one));
     let stable = Instant::ZERO + INITIAL_DELAY;
     coordinator.advance_to(&mut world, stable);
     let at_stable = Arrived {
@@ -215,7 +222,6 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
     };
     coordinator.sync(
         &mut world,
-        3,
         &at_stable,
         &sync_request(1, &one, &[(&one, ASSIGNMENT_ONE)]),
     );
@@ -223,15 +229,15 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
     // A second member comes, and waits for the first to join again.
     let second_comes = stable + Duration::from_secs(2);
     let second = Arrived {
-        client: Some(ClientId::new("consumer-payments-2")?),
+        client: Some(ClientId::new(SECOND_PAYMENTS_CONSUMER)?),
         at: second_comes,
         ..first.clone()
     };
-    let Reply::Now(required) = coordinator.join(&mut world, 4, &second, &join_request("")).reply else {
+    let Reply::Now(required) = coordinator.join(&mut world, &second, &join_request("")).reply else {
         bail!("a member ID is required");
     };
     let two = required.member_id.to_string();
-    let handled = coordinator.join(&mut world, 5, &second, &join_request(&two));
+    let handled = coordinator.join(&mut world, &second, &join_request(&two));
     assert_eq!(
         handled.reply,
         Reply::Waits(Wait {
@@ -256,7 +262,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
         at: beat.at,
         ..first.clone()
     };
-    let handled = coordinator.join(&mut world, 6, &rejoin, &join_request(&one));
+    let handled = coordinator.join(&mut world, &rejoin, &join_request(&one));
     let generation_two = JoinGroupResponse::default()
         .with_generation_id(2)
         .with_protocol_type(Some(StrBytes::from_static_str("consumer")))
@@ -276,7 +282,8 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
     assert_eq!(
         handled.settled.answers,
         [Answer::Join {
-            call: 5,
+            group: payments.clone(),
+            member: MemberId::new(two.as_str())?,
             response: generation_two.with_member_id(text(&two))
         }]
     );
@@ -286,7 +293,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
         version: SYNC_VERSION,
         ..rejoin.clone()
     };
-    let handled = coordinator.sync(&mut world, 7, &sync_at, &sync_request(2, &two, &[]));
+    let handled = coordinator.sync(&mut world, &sync_at, &sync_request(2, &two, &[]));
     assert_eq!(
         handled.reply,
         Reply::Waits(Wait {
@@ -298,12 +305,13 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
         })
     );
     let assignments = [(one.as_str(), ASSIGNMENT_ONE), (two.as_str(), ASSIGNMENT_TWO)];
-    let handled = coordinator.sync(&mut world, 8, &sync_at, &sync_request(2, &one, &assignments));
+    let handled = coordinator.sync(&mut world, &sync_at, &sync_request(2, &one, &assignments));
     assert_eq!(handled.reply, Reply::Now(synced(ASSIGNMENT_ONE)));
     assert_eq!(
         handled.settled.answers,
         [Answer::Sync {
-            call: 7,
+            group: payments.clone(),
+            member: MemberId::new(two.as_str())?,
             response: synced(ASSIGNMENT_TWO)
         }]
     );
@@ -325,17 +333,17 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
     let join_at = Arrived {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
-        client: Some(ClientId::new("consumer-payments")?),
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
         at: Instant::ZERO,
     };
 
     // Two members join within the initial delay, which waits once more for the second.
-    coordinator.join(&mut world, 1, &join_at, &join_request(""));
+    coordinator.join(&mut world, &join_at, &join_request(""));
     let second_joins = Arrived {
         at: Instant::ZERO + Duration::from_secs(1),
         ..join_at.clone()
     };
-    coordinator.join(&mut world, 2, &second_joins, &join_request(""));
+    coordinator.join(&mut world, &second_joins, &join_request(""));
     let first_delay = coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
     assert_eq!(first_delay.answers, []);
     let joined_at = Instant::ZERO + INITIAL_DELAY + INITIAL_DELAY;
@@ -354,8 +362,8 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
         ..join_at.clone()
     };
     let assignments = [(leader.as_str(), ASSIGNMENT_ONE), (other.as_str(), ASSIGNMENT_TWO)];
-    coordinator.sync(&mut world, 3, &sync_at, &sync_request(1, &other, &[]));
-    coordinator.sync(&mut world, 4, &sync_at, &sync_request(1, &leader, &assignments));
+    coordinator.sync(&mut world, &sync_at, &sync_request(1, &other, &[]));
+    coordinator.sync(&mut world, &sync_at, &sync_request(1, &leader, &assignments));
 
     // The leader sends heartbeats, and the other member falls silent.
     let beat = Arrived {
@@ -390,7 +398,7 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
 
     // The leader joins again, alone, and generation 2 starts at once.
     let rejoin = Arrived { at: beat.at, ..join_at };
-    let handled = coordinator.join(&mut world, 5, &rejoin, &join_request(&leader));
+    let handled = coordinator.join(&mut world, &rejoin, &join_request(&leader));
     let Reply::Now(response) = handled.reply else {
         bail!("the last member waits");
     };
@@ -407,16 +415,16 @@ fn members_leave() -> anyhow::Result<()> {
     let join_at = Arrived {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
-        client: Some(ClientId::new("consumer-payments")?),
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
         at: Instant::ZERO,
     };
-    coordinator.join(&mut world, 1, &join_at, &join_request(""));
+    coordinator.join(&mut world, &join_at, &join_request(""));
     let static_member = join_request("").with_group_instance_id(Some(StrBytes::from_static_str("etl-0")));
     let static_at = Arrived {
         version: JOIN_VERSION,
         ..join_at.clone()
     };
-    coordinator.join(&mut world, 2, &static_at, &static_member);
+    coordinator.join(&mut world, &static_at, &static_member);
     // The second member came within the initial delay, so the rebalance waits that long once more.
     let joined_at = Instant::ZERO + INITIAL_DELAY + INITIAL_DELAY;
     let settled = coordinator.advance_to(&mut world, joined_at);
@@ -464,7 +472,7 @@ fn members_leave() -> anyhow::Result<()> {
         at: leave_at.at,
         ..join_at
     };
-    let handled = coordinator.join(&mut world, 3, &rejoin, &join_request(&dynamic));
+    let handled = coordinator.join(&mut world, &rejoin, &join_request(&dynamic));
     let Reply::Now(response) = handled.reply else {
         bail!("the only member waits");
     };
@@ -496,7 +504,7 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
         client: None,
         at: Instant::ZERO,
     };
-    coordinator.join(&mut world, 1, &join_at, &join_request(""));
+    coordinator.join(&mut world, &join_at, &join_request(""));
     let settled = coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
     let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
         bail!("the member joins: {settled:?}");
@@ -509,7 +517,6 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
     };
     coordinator.sync(
         &mut world,
-        2,
         &sync_at,
         &sync_request(1, &member, &[(&member, ASSIGNMENT_ONE)]),
     );
@@ -601,10 +608,10 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let join_at = Arrived {
         node: BrokerId::from(1),
         version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
-        client: Some(ClientId::new("consumer-payments-1")?),
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
         at: Instant::ZERO,
     };
-    coordinator.join(&mut world, 1, &join_at, &join_request(""));
+    coordinator.join(&mut world, &join_at, &join_request(""));
     let settled = coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
     let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
         bail!("the member joins: {settled:?}");
@@ -621,7 +628,7 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
     let described_member = DescribedGroupMember::default()
         .with_member_id(text(&member))
-        .with_client_id(StrBytes::from_static_str("consumer-payments-1"));
+        .with_client_id(StrBytes::from_static_str(PAYMENTS_CONSUMER));
     assert_eq!(
         response.groups[0],
         DescribedGroup::default()
@@ -646,7 +653,6 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     };
     coordinator.sync(
         &mut world,
-        2,
         &sync_at,
         &sync_request(1, &member, &[(&member, ASSIGNMENT_ONE)]),
     );
@@ -705,7 +711,7 @@ fn find_coordinator_follows_the_world() -> anyhow::Result<()> {
         client: None,
         at: Instant::ZERO,
     };
-    let handled = coordinator.join(&mut world, 1, &elsewhere, &join_request(""));
+    let handled = coordinator.join(&mut world, &elsewhere, &join_request(""));
     let Reply::Now(response) = handled.reply else {
         bail!("a join on another node waits");
     };
@@ -716,7 +722,7 @@ fn find_coordinator_follows_the_world() -> anyhow::Result<()> {
         node: BrokerId::from(3),
         ..elsewhere.clone()
     };
-    let handled = coordinator.join(&mut world, 2, &at_coordinator, &join_request(""));
+    let handled = coordinator.join(&mut world, &at_coordinator, &join_request(""));
     assert!(matches!(handled.reply, Reply::Waits(_)), "{handled:?}");
     let moved_at = Instant::ZERO + Duration::from_secs(1);
     let moves = Incident::CoordinatorMoves {
@@ -725,9 +731,10 @@ fn find_coordinator_follows_the_world() -> anyhow::Result<()> {
     };
     world.apply(moves, moved_at)?;
     let settled = coordinator.incident_applied(&mut world, moved_at);
-    let [Answer::Join { call: 2, response }] = settled.answers.as_slice() else {
+    let [Answer::Join { group, response, .. }] = settled.answers.as_slice() else {
         bail!("the waiting join is answered: {settled:?}");
     };
+    assert_eq!(group, &payments);
     assert_eq!(response.error_code, ErrorCode::NOT_COORDINATOR.value());
     assert_eq!(
         coordinator.find_coordinator(&mut world, &payments),
@@ -735,7 +742,6 @@ fn find_coordinator_follows_the_world() -> anyhow::Result<()> {
     );
     let handled = coordinator.join(
         &mut world,
-        3,
         &Arrived {
             at: moved_at,
             ..at_coordinator
@@ -769,7 +775,7 @@ fn a_rebalance_incident_makes_every_member_join_again() -> anyhow::Result<()> {
         client: None,
         at: Instant::ZERO,
     };
-    coordinator.join(&mut world, 1, &join_at, &join_request(""));
+    coordinator.join(&mut world, &join_at, &join_request(""));
     let stable = Instant::ZERO + INITIAL_DELAY;
     let settled = coordinator.advance_to(&mut world, stable);
     let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
@@ -783,7 +789,6 @@ fn a_rebalance_incident_makes_every_member_join_again() -> anyhow::Result<()> {
     };
     coordinator.sync(
         &mut world,
-        2,
         &sync_at,
         &sync_request(1, &member, &[(&member, ASSIGNMENT_ONE)]),
     );
@@ -803,12 +808,7 @@ fn a_rebalance_incident_makes_every_member_join_again() -> anyhow::Result<()> {
     };
     let response = coordinator.heartbeat(&mut world, &beat, &heartbeat_request(1, &member));
     assert_eq!(response.error_code, ErrorCode::REBALANCE_IN_PROGRESS.value());
-    let handled = coordinator.join(
-        &mut world,
-        3,
-        &Arrived { at: stable, ..join_at },
-        &join_request(&member),
-    );
+    let handled = coordinator.join(&mut world, &Arrived { at: stable, ..join_at }, &join_request(&member));
     assert!(
         matches!(&handled.reply, Reply::Now(response) if response.generation_id == 2),
         "{handled:?}"
@@ -829,7 +829,7 @@ fn a_static_member_that_joins_again_keeps_its_place() -> anyhow::Result<()> {
     let join = join_request("").with_group_instance_id(Some(StrBytes::from_static_str("etl-0")));
 
     // A static member gets its member ID at once, without MEMBER_ID_REQUIRED.
-    let handled = coordinator.join(&mut world, 1, &join_at, &join);
+    let handled = coordinator.join(&mut world, &join_at, &join);
     assert!(matches!(handled.reply, Reply::Waits(_)), "{handled:?}");
     let stable = Instant::ZERO + INITIAL_DELAY;
     let settled = coordinator.advance_to(&mut world, stable);
@@ -843,15 +843,10 @@ fn a_static_member_that_joins_again_keeps_its_place() -> anyhow::Result<()> {
         at: stable,
         ..join_at.clone()
     };
-    coordinator.sync(
-        &mut world,
-        2,
-        &sync_at,
-        &sync_request(1, &old, &[(&old, ASSIGNMENT_ONE)]),
-    );
+    coordinator.sync(&mut world, &sync_at, &sync_request(1, &old, &[(&old, ASSIGNMENT_ONE)]));
 
     // It restarts and joins without its member ID: it gets a new one in the same generation, and skips the assignment.
-    let handled = coordinator.join(&mut world, 3, &Arrived { at: stable, ..join_at }, &join);
+    let handled = coordinator.join(&mut world, &Arrived { at: stable, ..join_at }, &join);
     let Reply::Now(response) = handled.reply else {
         bail!("a static member of a stable group waits");
     };
@@ -887,12 +882,12 @@ fn every_answer_encodes_at_the_version_of_its_request() -> anyhow::Result<()> {
         } else {
             join
         };
-        let handled = coordinator.join(&mut world, 1, &join_at, &join);
+        let handled = coordinator.join(&mut world, &join_at, &join);
         let join = if let Reply::Now(required) = handled.reply {
             // From version 4, a member that is not static learns its member ID first.
             Response::new(Api::of::<JoinGroupRequest>(version), 1, &required)?;
             let join = join.with_member_id(required.member_id);
-            coordinator.join(&mut world, 1, &join_at, &join);
+            coordinator.join(&mut world, &join_at, &join);
             join
         } else {
             join
@@ -904,7 +899,6 @@ fn every_answer_encodes_at_the_version_of_its_request() -> anyhow::Result<()> {
         Response::new(Api::of::<JoinGroupRequest>(version), 1, response)?;
         let refused = coordinator.join(
             &mut world,
-            2,
             &Arrived {
                 node: BrokerId::from(2),
                 ..join_at
@@ -925,17 +919,14 @@ fn the_same_requests_give_the_same_answers() -> anyhow::Result<()> {
         let mut world = World::empty(CLUSTER);
         let mut coordinator = GroupCoordinator::new();
         let mut seen = Vec::new();
-        for (call, second) in [(1, 0), (2, 1)] {
+        for second in [0, 1] {
             let at = Arrived {
                 node: BrokerId::from(1),
                 version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
-                client: Some(ClientId::new("consumer-payments")?),
+                client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
                 at: Instant::ZERO + Duration::from_secs(second),
             };
-            seen.push(format!(
-                "{:?}",
-                coordinator.join(&mut world, call, &at, &join_request(""))
-            ));
+            seen.push(format!("{:?}", coordinator.join(&mut world, &at, &join_request(""))));
         }
         seen.push(format!(
             "{:?}",
@@ -945,5 +936,37 @@ fn the_same_requests_give_the_same_answers() -> anyhow::Result<()> {
         Ok(seen)
     };
     assert_eq!(run()?, run()?);
+    Ok(())
+}
+
+#[test]
+fn a_forgotten_call_gets_no_answer_and_its_member_stays() -> anyhow::Result<()> {
+    let mut world = World::empty(CLUSTER);
+    let mut coordinator = GroupCoordinator::new();
+    let payments = GroupId::new("payments")?;
+    let join_at = Arrived {
+        node: BrokerId::from(1),
+        version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        at: Instant::ZERO,
+    };
+    coordinator.join(&mut world, &join_at, &join_request(""));
+    let Some(member) = world
+        .group(&payments)
+        .and_then(Group::classic)
+        .and_then(|group| group.members.keys().next().cloned())
+    else {
+        bail!("the member is in the group");
+    };
+
+    // The connection of the member closes while its join waits.
+    coordinator.forget(&payments, &member);
+    let settled = coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
+    assert_eq!(settled.answers, []);
+    let Some(group) = world.group(&payments).and_then(Group::classic) else {
+        bail!("payments is no group of the classic protocol");
+    };
+    assert_eq!(group.generation, Generation(1));
+    assert!(group.members.contains_key(&member));
     Ok(())
 }

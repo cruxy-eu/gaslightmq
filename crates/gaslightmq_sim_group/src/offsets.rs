@@ -18,7 +18,7 @@ use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::heartbeat::known_member;
 use crate::response::{code, generation, text};
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `OffsetCommit`: the group commits offsets.
     ///
     /// As a broker of Kafka does, a member commits in its own generation, and a client outside the group commits

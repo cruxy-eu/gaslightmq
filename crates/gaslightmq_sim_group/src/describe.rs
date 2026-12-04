@@ -41,7 +41,7 @@ fn classic_state(group: &ClassicGroup) -> &'static str {
     }
 }
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `DescribeGroups`: the state, the protocol and the members of each group that the request names.
     ///
     /// As a broker of Kafka does, a group tells the metadata and the assignment of its members only while it is

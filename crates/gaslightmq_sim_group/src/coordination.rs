@@ -34,18 +34,12 @@ impl Timeouts {
     }
 }
 
-/// Whose call waits: the request at hand, or a call of an earlier step.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Slot<C> {
-    AtHand,
-    Later(C),
-}
-
 /// A `JoinGroup` or a `SyncGroup` that waits.
 #[derive(Debug, Clone)]
-pub(crate) struct WaitingCall<C> {
-    pub call: Slot<C>,
+pub(crate) struct WaitingCall {
     pub member: MemberId,
+    /// Whether the call is the request at hand, which is answered as its reply and not as an [`Answer`].
+    pub at_hand: bool,
     pub version: i16,
 }
 
@@ -88,7 +82,7 @@ pub(crate) enum Deadline {
 
 /// The coordination of one group: the calls that wait and the deadlines.
 #[derive(Debug, Clone)]
-pub(crate) struct Coordination<C> {
+pub(crate) struct Coordination {
     /// The node whose coordinator holds the group, or `None` while that node is down and nobody does.
     pub hosted_on: Option<BrokerId>,
     pub join: Option<JoinPhase>,
@@ -100,11 +94,11 @@ pub(crate) struct Coordination<C> {
     pub joined: BTreeSet<MemberId>,
     /// The members that asked for their assignment and wait for the leader.
     pub awaiting_sync: BTreeSet<MemberId>,
-    pub join_calls: Vec<WaitingCall<C>>,
-    pub sync_calls: Vec<WaitingCall<C>>,
+    pub join_calls: Vec<WaitingCall>,
+    pub sync_calls: Vec<WaitingCall>,
 }
 
-impl<C> Coordination<C> {
+impl Coordination {
     pub(crate) fn hosted_on(host: Option<BrokerId>) -> Self {
         Self {
             hosted_on: host,
@@ -163,51 +157,45 @@ impl<C> Coordination<C> {
         }
     }
 
-    /// Forget the call `call`. Its member keeps its place in the group.
-    pub(crate) fn forget_call(&mut self, call: &C)
-    where
-        C: PartialEq,
-    {
-        let other = |waiting: &WaitingCall<C>| !matches!(&waiting.call, Slot::Later(waiting) if waiting == call);
-        self.join_calls.retain(other);
-        self.sync_calls.retain(other);
+    /// Forget the calls of `member`. The member keeps its place in the group.
+    pub(crate) fn forget_calls_of(&mut self, member: &MemberId) {
+        self.join_calls.retain(|waiting| waiting.member != *member);
+        self.sync_calls.retain(|waiting| waiting.member != *member);
     }
 
-    /// The call at hand waits from now on, as `call`.
-    pub(crate) fn keep_at_hand(&mut self, call: C) {
-        let waiting = self
-            .join_calls
-            .iter_mut()
-            .chain(self.sync_calls.iter_mut())
-            .find(|waiting| matches!(waiting.call, Slot::AtHand));
-        if let Some(waiting) = waiting {
-            waiting.call = Slot::Later(call);
+    /// The step is over: a call at hand that still waits is answered in a later step.
+    pub(crate) fn end_step(&mut self) {
+        for waiting in self.join_calls.iter_mut().chain(self.sync_calls.iter_mut()) {
+            waiting.at_hand = false;
         }
     }
 }
 
 /// One step of the coordination of one group, at one instant.
-pub(crate) struct Step<'a, C> {
+pub(crate) struct Step<'a> {
+    pub id: &'a GroupId,
     pub group: &'a mut ClassicGroup,
-    pub run: &'a mut Coordination<C>,
+    pub run: &'a mut Coordination,
     pub timeouts: Timeouts,
     pub now: Instant,
-    pub settled: &'a mut Settled<C>,
+    pub settled: &'a mut Settled,
     /// The answer to the `JoinGroup` at hand, when the step gave it.
     pub join_at_hand: Option<JoinGroupResponse>,
     /// The answer to the `SyncGroup` at hand, when the step gave it.
     pub sync_at_hand: Option<SyncGroupResponse>,
 }
 
-impl<'a, C> Step<'a, C> {
+impl<'a> Step<'a> {
     pub(crate) fn new(
+        id: &'a GroupId,
         group: &'a mut ClassicGroup,
-        run: &'a mut Coordination<C>,
+        run: &'a mut Coordination,
         timeouts: Timeouts,
         now: Instant,
-        settled: &'a mut Settled<C>,
+        settled: &'a mut Settled,
     ) -> Self {
         Self {
+            id,
             group,
             run,
             timeouts,
@@ -218,17 +206,27 @@ impl<'a, C> Step<'a, C> {
         }
     }
 
-    fn answer_join(&mut self, call: Slot<C>, response: JoinGroupResponse) {
-        match call {
-            Slot::AtHand => self.join_at_hand = Some(response),
-            Slot::Later(call) => self.settled.answers.push(Answer::Join { call, response }),
+    fn answer_join(&mut self, waiting: WaitingCall, response: JoinGroupResponse) {
+        if waiting.at_hand {
+            self.join_at_hand = Some(response);
+        } else {
+            self.settled.answers.push(Answer::Join {
+                group: self.id.clone(),
+                member: waiting.member,
+                response,
+            });
         }
     }
 
-    fn answer_sync(&mut self, call: Slot<C>, response: SyncGroupResponse) {
-        match call {
-            Slot::AtHand => self.sync_at_hand = Some(response),
-            Slot::Later(call) => self.settled.answers.push(Answer::Sync { call, response }),
+    fn answer_sync(&mut self, waiting: WaitingCall, response: SyncGroupResponse) {
+        if waiting.at_hand {
+            self.sync_at_hand = Some(response);
+        } else {
+            self.settled.answers.push(Answer::Sync {
+                group: self.id.clone(),
+                member: waiting.member,
+                response,
+            });
         }
     }
 
@@ -240,33 +238,35 @@ impl<'a, C> Step<'a, C> {
         self.run.join_calls = rest;
         for waiting in joins {
             let response = join_error(waiting.version, error, waiting.member.as_str());
-            self.answer_join(waiting.call, response);
+            self.answer_join(waiting, response);
         }
         let (syncs, rest): (Vec<_>, Vec<_>) = mem::take(&mut self.run.sync_calls)
             .into_iter()
             .partition(|waiting| waiting.member == *member);
         self.run.sync_calls = rest;
         for waiting in syncs {
-            self.answer_sync(waiting.call, sync_error(error));
+            self.answer_sync(waiting, sync_error(error));
         }
     }
 
-    /// The `JoinGroup` at hand of `member` waits.
+    /// The `JoinGroup` at hand of `member` waits, in place of one that the member sent before.
     pub(crate) fn wait_to_join(&mut self, member: MemberId, version: i16) {
         self.run.joined.insert(member.clone());
+        self.run.join_calls.retain(|waiting| waiting.member != member);
         self.run.join_calls.push(WaitingCall {
-            call: Slot::AtHand,
             member,
+            at_hand: true,
             version,
         });
     }
 
-    /// The `SyncGroup` at hand of `member` waits.
+    /// The `SyncGroup` at hand of `member` waits, in place of one that the member sent before.
     pub(crate) fn wait_for_assignment(&mut self, member: MemberId, version: i16) {
         self.run.awaiting_sync.insert(member.clone());
+        self.run.sync_calls.retain(|waiting| waiting.member != member);
         self.run.sync_calls.push(WaitingCall {
-            call: Slot::AtHand,
             member,
+            at_hand: true,
             version,
         });
     }
@@ -287,7 +287,7 @@ impl<'a, C> Step<'a, C> {
     pub(crate) fn prepare_rebalance(&mut self, initial: bool) {
         if self.group.state == ClassicGroupState::CompletingRebalance {
             for waiting in mem::take(&mut self.run.sync_calls) {
-                self.answer_sync(waiting.call, sync_error(ErrorCode::REBALANCE_IN_PROGRESS));
+                self.answer_sync(waiting, sync_error(ErrorCode::REBALANCE_IN_PROGRESS));
             }
             self.run.awaiting_sync.clear();
         }
@@ -315,7 +315,7 @@ impl<'a, C> Step<'a, C> {
     /// A rebalance that the World started, by an incident: as Kafka's `prepareRebalance`, after the state changed.
     pub(crate) fn rebalance_started(&mut self) {
         for waiting in mem::take(&mut self.run.sync_calls) {
-            self.answer_sync(waiting.call, sync_error(ErrorCode::REBALANCE_IN_PROGRESS));
+            self.answer_sync(waiting, sync_error(ErrorCode::REBALANCE_IN_PROGRESS));
         }
         self.run.awaiting_sync.clear();
         self.run.sync = None;
@@ -387,7 +387,7 @@ impl<'a, C> Step<'a, C> {
         }
         for waiting in mem::take(&mut self.run.join_calls) {
             let response = join_answer(waiting.version, self.group, &waiting.member, false);
-            self.answer_join(waiting.call, response);
+            self.answer_join(waiting, response);
         }
         self.run.sync = Some(SyncPhase {
             deadline: self.now + self.group.rebalance_timeout(),
@@ -408,7 +408,7 @@ impl<'a, C> Step<'a, C> {
                 .map_or_else(Bytes::new, |member| member.assignment.clone());
             self.heard_from(&waiting.member);
             let response = sync_answer(waiting.version, self.group, assignment);
-            self.answer_sync(waiting.call, response);
+            self.answer_sync(waiting, response);
         }
     }
 

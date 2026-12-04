@@ -7,7 +7,7 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{ClassicGroupState, Node, World};
 
 use crate::answer::Settled;
-use crate::coordination::{Coordination, Slot, Step, Timeouts};
+use crate::coordination::{Coordination, Step, Timeouts};
 use crate::member_id::MemberIds;
 use crate::response::join_error;
 use crate::response::sync_error;
@@ -18,7 +18,9 @@ use crate::response::sync_error;
 /// committed offsets. The coordinator keeps the rest: the calls that wait, the sessions of the members and the
 /// deadlines of a rebalance. A node that does not coordinate a group answers `NOT_COORDINATOR`.
 ///
-/// `C` is whatever the caller names its calls with: an answer that comes later carries it.
+/// A `JoinGroup` or a `SyncGroup` that has to wait gets its answer in a later step, as an [`Answer`](crate::Answer)
+/// for its group and its member. Whoever keeps the calls knows which call of the member that is, and says
+/// with [`forget`](Self::forget) when nobody waits for it anymore.
 ///
 /// - **Time passes when the coordinator is told.**
 ///   Every request carries the instant at which it arrived, and [`advance_to`](Self::advance_to) ends every wait
@@ -30,18 +32,18 @@ use crate::response::sync_error;
 ///   a group whose coordinator went down has no sessions until it is back,
 ///   and a group that an incident rebalances waits for its members to join again.
 #[derive(Debug, Clone)]
-pub struct GroupCoordinator<C> {
-    pub(crate) groups: BTreeMap<GroupId, Coordination<C>>,
+pub struct GroupCoordinator {
+    pub(crate) groups: BTreeMap<GroupId, Coordination>,
     pub(crate) member_ids: MemberIds,
 }
 
-impl<C> Default for GroupCoordinator<C> {
+impl Default for GroupCoordinator {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// Coordinators that hold no call and no deadline yet.
     pub fn new() -> Self {
         Self {
@@ -70,7 +72,7 @@ impl<C> GroupCoordinator<C> {
 
     /// Move the coordinators to `now`: end every wait and every session that is over by then, in the order of their
     /// instants, and answer the calls that waited for them.
-    pub fn advance_to(&mut self, world: &mut World, now: Instant) -> Settled<C> {
+    pub fn advance_to(&mut self, world: &mut World, now: Instant) -> Settled {
         let mut settled = Settled::nothing();
         let timeouts = Timeouts::of(world.configs());
         loop {
@@ -86,13 +88,13 @@ impl<C> GroupCoordinator<C> {
                 self.groups.remove(&id);
                 continue;
             };
-            Step::new(group, run, timeouts, at, &mut settled).expire(deadline);
+            Step::new(&id, group, run, timeouts, at, &mut settled).expire(deadline);
         }
         settled
     }
 
     /// Read what an incident changed in the World at `now`, and answer the calls that it ended.
-    pub fn incident_applied(&mut self, world: &mut World, now: Instant) -> Settled<C> {
+    pub fn incident_applied(&mut self, world: &mut World, now: Instant) -> Settled {
         let mut settled = Settled::nothing();
         let ids: Vec<GroupId> = world.groups().keys().cloned().collect();
         for id in &ids {
@@ -102,20 +104,17 @@ impl<C> GroupCoordinator<C> {
         settled
     }
 
-    /// Forget the call `call`: nobody waits for its answer anymore.
-    /// The member that made it stays in its group, as in Kafka, until it leaves or its session ends.
-    pub fn forget(&mut self, call: &C)
-    where
-        C: PartialEq,
-    {
-        for run in self.groups.values_mut() {
-            run.forget_call(call);
+    /// Forget the waiting calls of `member` of `group`: nobody waits for their answers anymore.
+    /// The member stays in its group, as in Kafka, until it leaves or its session ends.
+    pub fn forget(&mut self, group: &GroupId, member: &MemberId) {
+        if let Some(run) = self.groups.get_mut(group) {
+            run.forget_calls_of(member);
         }
     }
 
     /// Bring the coordination of `id` in line with the World:
     /// a coordinator that moved, went down or came back, and a rebalance that an incident started.
-    pub(crate) fn reconcile(&mut self, world: &mut World, id: &GroupId, now: Instant, settled: &mut Settled<C>) {
+    pub(crate) fn reconcile(&mut self, world: &mut World, id: &GroupId, now: Instant, settled: &mut Settled) {
         let timeouts = Timeouts::of(world.configs());
         let Some(coordinator) = world.group(id).map(gaslightmq_world::Group::coordinator) else {
             return;
@@ -133,24 +132,27 @@ impl<C> GroupCoordinator<C> {
             let syncs = std::mem::take(&mut run.sync_calls);
             if host.is_some() {
                 for waiting in joins {
-                    if let Slot::Later(call) = waiting.call {
-                        let response = join_error(waiting.version, ErrorCode::NOT_COORDINATOR, waiting.member.as_str());
-                        settled.answers.push(crate::Answer::Join { call, response });
-                    }
+                    let response = join_error(waiting.version, ErrorCode::NOT_COORDINATOR, waiting.member.as_str());
+                    settled.answers.push(crate::Answer::Join {
+                        group: id.clone(),
+                        member: waiting.member,
+                        response,
+                    });
                 }
                 for waiting in syncs {
-                    if let Slot::Later(call) = waiting.call {
-                        let response = sync_error(ErrorCode::NOT_COORDINATOR);
-                        settled.answers.push(crate::Answer::Sync { call, response });
-                    }
+                    settled.answers.push(crate::Answer::Sync {
+                        group: id.clone(),
+                        member: waiting.member,
+                        response: sync_error(ErrorCode::NOT_COORDINATOR),
+                    });
                 }
             }
             *run = Coordination::hosted_on(host);
             if host.is_some() {
-                Step::new(group, run, timeouts, now, settled).load();
+                Step::new(id, group, run, timeouts, now, settled).load();
             }
         } else if host.is_some() && group.state == ClassicGroupState::PreparingRebalance && run.join.is_none() {
-            Step::new(group, run, timeouts, now, settled).rebalance_started();
+            Step::new(id, group, run, timeouts, now, settled).rebalance_started();
         }
     }
 }

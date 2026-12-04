@@ -16,13 +16,13 @@ struct Leaving {
     instance: Option<String>,
 }
 
-impl<C> GroupCoordinator<C> {
+impl GroupCoordinator {
     /// `LeaveGroup`: the members leave the group, and the group rebalances without them.
     ///
     /// Up to version 2 one member leaves, by its member ID. From version 3 several leave, and a static member
     /// may leave by its group instance ID alone. A call that a member that left still waits on hears
     /// `UNKNOWN_MEMBER_ID`.
-    pub fn leave(&mut self, world: &mut World, arrived: &Arrived, request: &LeaveGroupRequest) -> Left<C> {
+    pub fn leave(&mut self, world: &mut World, arrived: &Arrived, request: &LeaveGroupRequest) -> Left {
         let version = arrived.version;
         let leaving: Vec<Leaving> = if version <= 2 {
             vec![Leaving {
@@ -74,7 +74,7 @@ impl<C> GroupCoordinator<C> {
         id: &GroupId,
         arrived: &Arrived,
         leaving: &[Leaving],
-        settled: &mut Settled<C>,
+        settled: &mut Settled,
     ) -> Vec<Option<ErrorCode>> {
         self.reconcile(world, id, arrived.at, settled);
         let timeouts = Timeouts::of(world.configs());
@@ -85,7 +85,7 @@ impl<C> GroupCoordinator<C> {
             .groups
             .entry(id.clone())
             .or_insert_with(|| Coordination::hosted_on(Some(arrived.node)));
-        let mut step = Step::new(group, run, timeouts, arrived.at, settled);
+        let mut step = Step::new(id, group, run, timeouts, arrived.at, settled);
         leaving
             .iter()
             .map(|leaving| leave_one(&mut step, leaving).err())
@@ -94,7 +94,7 @@ impl<C> GroupCoordinator<C> {
 }
 
 /// One member leaves: by its member ID, or as a static member by its group instance ID.
-fn leave_one<C>(step: &mut Step<'_, C>, leaving: &Leaving) -> Result<(), ErrorCode> {
+fn leave_one(step: &mut Step<'_>, leaving: &Leaving) -> Result<(), ErrorCode> {
     let member = MemberId::from_wire(&leaving.member).ok().flatten();
     let instance = leaving
         .instance
