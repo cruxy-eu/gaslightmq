@@ -1,7 +1,6 @@
 //! What the registry answers to a request: a status and a body, and the refusals of the registry's interface.
 
-use std::fmt;
-
+use http::StatusCode;
 use serde_json::json;
 
 use crate::configuration::RequestSizeLimit;
@@ -23,7 +22,7 @@ use crate::configuration::RequestSizeLimit;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
-    status: u16,
+    status: StatusCode,
     body: String,
 }
 
@@ -31,8 +30,8 @@ impl Answer {
     /// The content type of every body: the one of the interface of a schema registry.
     pub const CONTENT_TYPE: &'static str = "application/vnd.schemaregistry.v1+json";
 
-    /// The HTTP status: `200`, or the status of a refusal.
-    pub fn status(&self) -> u16 {
+    /// The HTTP status: `200 OK`, or the status of a refusal.
+    pub fn status(&self) -> StatusCode {
         self.status
     }
 
@@ -71,7 +70,7 @@ impl Answer {
     /// A `200` with the JSON value.
     pub(crate) fn found(value: &serde_json::Value) -> Self {
         Self {
-            status: 200,
+            status: StatusCode::OK,
             body: value.to_string(),
         }
     }
@@ -79,7 +78,7 @@ impl Answer {
     /// A `200` with the text as it is: the schema alone, which the interface does not write as a JSON string.
     pub(crate) fn text(text: &str) -> Self {
         Self {
-            status: 200,
+            status: StatusCode::OK,
             body: text.to_owned(),
         }
     }
@@ -115,46 +114,42 @@ pub(crate) enum Refusal {
 
 impl Refusal {
     /// The HTTP status and the error code of the interface.
-    fn codes(&self) -> (u16, u32) {
+    fn codes(&self) -> (StatusCode, u32) {
         match self {
-            Self::SubjectNotFound { .. } => (404, 40401),
-            Self::VersionNotFound { .. } => (404, 40402),
-            Self::SchemaNotFound | Self::SchemaIdNotFound { .. } => (404, 40403),
-            Self::PathNotFound { .. } => (404, 404),
-            Self::MethodNotAllowed { .. } => (405, 405),
-            Self::BodyNotRead { .. } => (413, 413),
-            Self::Unprocessable { .. } => (422, 422),
-            Self::InvalidSchema { .. } => (422, 42201),
-            Self::InvalidVersion { .. } => (422, 42202),
-            Self::ReadOnly => (422, 42205),
+            Self::SubjectNotFound { .. } => (StatusCode::NOT_FOUND, 40401),
+            Self::VersionNotFound { .. } => (StatusCode::NOT_FOUND, 40402),
+            Self::SchemaNotFound | Self::SchemaIdNotFound { .. } => (StatusCode::NOT_FOUND, 40403),
+            Self::PathNotFound { .. } => (StatusCode::NOT_FOUND, 404),
+            Self::MethodNotAllowed { .. } => (StatusCode::METHOD_NOT_ALLOWED, 405),
+            Self::BodyNotRead { .. } => (StatusCode::PAYLOAD_TOO_LARGE, 413),
+            Self::Unprocessable { .. } => (StatusCode::UNPROCESSABLE_ENTITY, 422),
+            Self::InvalidSchema { .. } => (StatusCode::UNPROCESSABLE_ENTITY, 42201),
+            Self::InvalidVersion { .. } => (StatusCode::UNPROCESSABLE_ENTITY, 42202),
+            Self::ReadOnly => (StatusCode::UNPROCESSABLE_ENTITY, 42205),
         }
     }
-}
 
-/// The message of the body, as the interface of a schema registry writes the ones that it has.
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// The message of the body, as the interface of a schema registry writes the ones that it has.
+    fn message(&self) -> String {
         match self {
-            Self::SubjectNotFound { subject } => write!(formatter, "Subject '{subject}' not found."),
-            Self::VersionNotFound { version } => write!(formatter, "Version {version} not found."),
-            Self::SchemaNotFound => formatter.write_str("Schema not found"),
-            Self::SchemaIdNotFound { id } => write!(formatter, "Schema {id} not found"),
-            Self::PathNotFound { path } => write!(formatter, "HTTP 404 Not Found: {path}"),
-            Self::MethodNotAllowed { method } => write!(formatter, "HTTP 405 Method Not Allowed: {method}"),
-            Self::BodyNotRead { limit, reason } => write!(
-                formatter,
-                "the body was not read, and the registry takes at most {limit}: {reason}"
-            ),
-            Self::Unprocessable { reason } => write!(formatter, "the body holds no schema: {reason}"),
-            Self::InvalidSchema { reason } => write!(formatter, "Invalid schema: {reason}"),
-            Self::InvalidVersion { version } => write!(
-                formatter,
+            Self::SubjectNotFound { subject } => format!("Subject '{subject}' not found."),
+            Self::VersionNotFound { version } => format!("Version {version} not found."),
+            Self::SchemaNotFound => "Schema not found".to_owned(),
+            Self::SchemaIdNotFound { id } => format!("Schema {id} not found"),
+            Self::PathNotFound { path } => format!("HTTP 404 Not Found: {path}"),
+            Self::MethodNotAllowed { method } => format!("HTTP 405 Method Not Allowed: {method}"),
+            Self::BodyNotRead { limit, reason } => {
+                format!("the body was not read, and the registry takes at most {limit}: {reason}")
+            }
+            Self::Unprocessable { reason } => format!("the body holds no schema: {reason}"),
+            Self::InvalidSchema { reason } => format!("Invalid schema: {reason}"),
+            Self::InvalidVersion { version } => format!(
                 "The specified version '{version}' is not a valid version id. \
                  Allowed values are between [1, 2^31-1] and the string \"latest\""
             ),
-            Self::ReadOnly => formatter.write_str(
-                "The registry is in read-only mode: its schemas are files of the workspace, and no request changes them",
-            ),
+            Self::ReadOnly => "The registry is in read-only mode: \
+                 its schemas are files of the workspace, and no request changes them"
+                .to_owned(),
         }
     }
 }
@@ -164,7 +159,7 @@ impl From<Refusal> for Answer {
         let (status, code) = refusal.codes();
         Self {
             status,
-            body: json!({ "error_code": code, "message": refusal.to_string() }).to_string(),
+            body: json!({ "error_code": code, "message": refusal.message() }).to_string(),
         }
     }
 }

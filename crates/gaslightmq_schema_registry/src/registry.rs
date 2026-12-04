@@ -1,6 +1,7 @@
 //! The registry without its server: the answer to each request of the interface, from the subjects of a World.
 
 use gaslightmq_schema::{Format, Schema, SchemaError, SchemaId, Subject, SubjectName, Subjects};
+use http::Method;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -42,27 +43,27 @@ pub struct Registry {
 ///
 /// The path is the path of the URL, as the client sent it: a subject in it is percent-encoded, and a query after
 /// it counts for nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryRequest<'a> {
-    method: &'a str,
+    method: Method,
     path: &'a str,
     body: &'a [u8],
 }
 
 impl<'a> RegistryRequest<'a> {
-    /// A request of the method, as HTTP names it, with its path and body.
-    pub fn new(method: &'a str, path: &'a str, body: &'a [u8]) -> Self {
+    /// A request of the method, with its path and body.
+    pub fn new(method: Method, path: &'a str, body: &'a [u8]) -> Self {
         Self { method, path, body }
     }
 
     /// A `GET` of the path, without a body.
     pub fn get(path: &'a str) -> Self {
-        Self::new("GET", path, b"")
+        Self::new(Method::GET, path, b"")
     }
 
     /// A `POST` of the body to the path.
     pub fn post(path: &'a str, body: &'a [u8]) -> Self {
-        Self::new("POST", path, body)
+        Self::new(Method::POST, path, body)
     }
 }
 
@@ -112,7 +113,7 @@ impl Registry {
             .collect::<Option<Vec<String>>>()
             .ok_or_else(not_found)?;
         let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-        match request.method {
+        match request.method.as_str() {
             "GET" | "HEAD" => match segments.as_slice() {
                 ["subjects"] => Ok(Answer::found(&json!(
                     self.subjects

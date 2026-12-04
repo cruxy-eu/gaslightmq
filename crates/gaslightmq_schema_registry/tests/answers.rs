@@ -4,6 +4,7 @@
 
 use gaslightmq_schema::{Schema, SchemaError, SubjectName, Subjects};
 use gaslightmq_schema_registry::prelude::*;
+use http::Method;
 use serde_json::{Value, json};
 
 /// The schema of an order, which `orders.eu` and `orders.us` share.
@@ -51,7 +52,7 @@ fn registry() -> Result<Registry, SchemaError> {
 /// The status and the JSON body of an answer.
 fn read(answer: &Answer) -> (u16, Value) {
     let body = serde_json::from_str(answer.body()).expect("a JSON body");
-    (answer.status(), body)
+    (answer.status().as_u16(), body)
 }
 
 /// The body of a lookup or a registration of the schema.
@@ -341,10 +342,10 @@ fn every_other_change_is_refused_as_read_only() -> anyhow::Result<()> {
     let compatibility = json!({ "compatibility": "BACKWARD" }).to_string();
 
     let requests = [
-        RegistryRequest::new("PUT", "/config", compatibility.as_bytes()),
-        RegistryRequest::new("PUT", "/mode", br#"{"mode": "READWRITE"}"#),
-        RegistryRequest::new("DELETE", "/subjects/orders.eu-value", b""),
-        RegistryRequest::new("DELETE", "/subjects/orders.eu-value/versions/1", b""),
+        RegistryRequest::new(Method::PUT, "/config", compatibility.as_bytes()),
+        RegistryRequest::new(Method::PUT, "/mode", br#"{"mode": "READWRITE"}"#),
+        RegistryRequest::new(Method::DELETE, "/subjects/orders.eu-value", b""),
+        RegistryRequest::new(Method::DELETE, "/subjects/orders.eu-value/versions/1", b""),
         RegistryRequest::post("/compatibility/subjects/orders.eu-value/versions/latest", b"{}"),
     ];
 
@@ -361,7 +362,7 @@ fn every_other_change_is_refused_as_read_only() -> anyhow::Result<()> {
 
 #[test]
 fn a_method_outside_the_interface_is_not_allowed() -> anyhow::Result<()> {
-    let answer = registry()?.answer(&RegistryRequest::new("OPTIONS", "/subjects", b""));
+    let answer = registry()?.answer(&RegistryRequest::new(Method::OPTIONS, "/subjects", b""));
 
     let (status, body) = read(&answer);
     assert_eq!((status, &body["error_code"]), (405, &json!(405)), "{body}");

@@ -154,6 +154,9 @@ getrandom = "0.4"
 # It and `gaslightmq_ui` name `gloo-timers`, for the timers of the browser.
 gloo-net = { version = "0.8", default-features = false, features = ["http", "websocket"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
+# Only `gaslightmq_schema_registry` names it: the method of a request and the status of an answer, in the part
+# that does no IO. It is the crate of the types of HTTP that `axum` re-exports.
+http = "1"
 indexmap = "2"
 # Only `gaslightmq_schema` names it, behind its feature `json`: it checks a value against a JSON Schema. No feature
 # reaches for a schema that another file or a URL holds, because a schema names no other one. It turns on

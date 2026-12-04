@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use gaslightmq_clock::TimeSpan;
 use gaslightmq_schema::Subjects;
@@ -139,12 +139,11 @@ async fn answer(State(shared): State<Shared>, request: Request) -> Response {
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
         Ok(body) => shared
             .registry
-            .answer(&RegistryRequest::new(parts.method.as_str(), parts.uri.path(), &body)),
+            .answer(&RegistryRequest::new(parts.method, parts.uri.path(), &body)),
         Err(error) => Answer::body_not_read(shared.request_limit, &error.to_string()),
     };
-    let status = StatusCode::from_u16(answer.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (
-        status,
+        answer.status(),
         [(header::CONTENT_TYPE, Answer::CONTENT_TYPE)],
         answer.into_body(),
     )
