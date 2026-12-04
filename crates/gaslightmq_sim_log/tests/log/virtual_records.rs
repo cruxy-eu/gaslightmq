@@ -12,7 +12,7 @@ use gaslightmq_virtual_log::Rate;
 use gaslightmq_wire::{Record, RecordBatch};
 use gaslightmq_world::{TopicRecords, TopicStart, World, WorldStart};
 
-use crate::support::{ExampleTwo, PartitionRequests};
+use crate::support::{ExampleTwo, FetchSteps, PartitionRequests};
 
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
@@ -39,8 +39,7 @@ fn a_consumer_reads_the_golden_records_of_example_02_at_offset_thirty_million() 
     let log = ClusterLog::new().with_virtual_topic(ExampleTwo::orders());
 
     // A limit of one byte still takes the first batch: the one that holds offset 30 000 001.
-    let mut fetch = orders_0.fetch_at(30_000_001);
-    fetch.topics[0].partitions[0].partition_max_bytes = 1;
+    let fetch = orders_0.fetch_at(30_000_001).at_most(1);
     let asked = Asked {
         node: broker,
         version: FETCH_V12,
@@ -164,6 +163,10 @@ fn a_consumer_at_the_end_wakes_at_the_tick_at_which_arriving_records_are_there()
     Ok(())
 }
 
+/// world.md § Producing to a topic with virtual records: "A produced batch goes to the end of its partition.
+/// It takes the offsets after every batch that is there at that moment.
+/// The arriving records of the next tick take the offsets after it."
+/// And: "A virtual record keeps its values from its offset, and its time from its arrival."
 #[test]
 fn a_produced_record_lies_between_the_arriving_batches_and_keeps_its_place() -> anyhow::Result<()> {
     let clicks: TopicName = "clicks".parse()?;

@@ -7,7 +7,7 @@ use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
 use gaslightmq_wire::{Record, RecordBatch};
 use gaslightmq_world::{TopicStart, World, WorldStart};
 
-use crate::support::PartitionRequests;
+use crate::support::{FetchSteps, PartitionRequests};
 
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
@@ -154,25 +154,27 @@ fn a_fetch_takes_whole_batches_up_to_its_limits_and_always_the_first_one() -> an
     let cases = [
         (
             "a partition limit of two and a half batches",
-            orders_0.fetch_at(0).with_max_bytes(two_and_a_half * 2),
-            two_and_a_half,
+            orders_0
+                .fetch_at(0)
+                .in_all_at_most(two_and_a_half * 2)
+                .at_most(two_and_a_half),
             2,
         ),
         (
             "a response limit of two and a half batches",
-            orders_0.fetch_at(0).with_max_bytes(two_and_a_half),
-            two_and_a_half * 2,
+            orders_0
+                .fetch_at(0)
+                .in_all_at_most(two_and_a_half)
+                .at_most(two_and_a_half * 2),
             2,
         ),
         (
             "limits of half a batch, which still take the first",
-            orders_0.fetch_at(0).with_max_bytes(half),
-            half,
+            orders_0.fetch_at(0).in_all_at_most(half).at_most(half),
             1,
         ),
     ];
-    for (case, mut fetch, partition_max_bytes, batches) in cases {
-        fetch.topics[0].partitions[0].partition_max_bytes = partition_max_bytes;
+    for (case, fetch, batches) in cases {
         let asked = Asked {
             node: broker,
             version: FETCH_V12,

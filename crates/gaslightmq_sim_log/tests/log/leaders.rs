@@ -9,7 +9,7 @@ use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
 use gaslightmq_wire::{Record, RecordBatch};
 use gaslightmq_world::{TopicStart, World, WorldStart};
 
-use crate::support::PartitionRequests;
+use crate::support::{FetchSteps, PartitionRequests};
 
 const PRODUCE_V11: i16 = 11;
 const FETCH_V16: i16 = 16;
@@ -177,23 +177,20 @@ fn a_fetch_learns_where_its_log_diverges_and_that_its_epoch_is_fenced() -> anyho
 
     // A consumer that read up to offset 4 under epoch 1 learns, from its Fetch, where its log diverges.
     // From version 13 on, a Fetch names a topic by its ID.
-    let mut fetch = orders_0.fetch_by_id_at(orders_id, 4);
-    fetch.topics[0].partitions[0].last_fetched_epoch = 1;
-    fetch.topics[0].partitions[0].current_leader_epoch = 2;
+    let fetch = orders_0.fetch_by_id_at(orders_id, 4).after_epoch(1);
     let asked = Asked {
         node: two,
         version: FETCH_V16,
         at: Instant::ZERO,
     };
-    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, fetch.clone()) else {
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, fetch.clone().knowing_leader_epoch(2)) else {
         anyhow::bail!("a diverging log is answered at once");
     };
     let diverging = &fetched.responses[0].partitions[0].diverging_epoch;
     assert_eq!((diverging.epoch, diverging.end_offset), (0, 1));
 
     // A consumer that still knows epoch 1 is fenced, and told who leads under which epoch.
-    fetch.topics[0].partitions[0].current_leader_epoch = 1;
-    let Fetched::Answer(fenced) = log.fetch(&mut world, asked, fetch) else {
+    let Fetched::Answer(fenced) = log.fetch(&mut world, asked, fetch.knowing_leader_epoch(1)) else {
         anyhow::bail!("an error is answered at once");
     };
     let partition = &fenced.responses[0].partitions[0];

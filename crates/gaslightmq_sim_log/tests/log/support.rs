@@ -118,6 +118,52 @@ impl PartitionRequests for TopicPartition {
     }
 }
 
+/// The steps that make a Fetch read less, or know what the consumer read before.
+pub trait FetchSteps {
+    /// Each partition gives at most `bytes`, its `partition_max_bytes`.
+    #[must_use]
+    fn at_most(self, bytes: i32) -> Self;
+
+    /// The whole response holds at most `bytes`, its `max_bytes`.
+    #[must_use]
+    fn in_all_at_most(self, bytes: i32) -> Self;
+
+    /// The consumer knows that the leader of each partition has the epoch `epoch`.
+    #[must_use]
+    fn knowing_leader_epoch(self, epoch: i32) -> Self;
+
+    /// The consumer read its last record under the leader epoch `epoch`.
+    #[must_use]
+    fn after_epoch(self, epoch: i32) -> Self;
+}
+
+impl FetchSteps for FetchRequest {
+    fn at_most(mut self, bytes: i32) -> Self {
+        for partition in self.topics.iter_mut().flat_map(|topic| &mut topic.partitions) {
+            partition.partition_max_bytes = bytes;
+        }
+        self
+    }
+
+    fn in_all_at_most(self, bytes: i32) -> Self {
+        self.with_max_bytes(bytes)
+    }
+
+    fn knowing_leader_epoch(mut self, epoch: i32) -> Self {
+        for partition in self.topics.iter_mut().flat_map(|topic| &mut topic.partitions) {
+            partition.current_leader_epoch = epoch;
+        }
+        self
+    }
+
+    fn after_epoch(mut self, epoch: i32) -> Self {
+        for partition in self.topics.iter_mut().flat_map(|topic| &mut topic.partitions) {
+            partition.last_fetched_epoch = epoch;
+        }
+        self
+    }
+}
+
 fn fetch(topic: FetchTopic, partition: &TopicPartition, offset: i64) -> FetchRequest {
     let partition = FetchPartition::default()
         .with_partition(partition_index(partition))
