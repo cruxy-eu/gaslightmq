@@ -10,8 +10,8 @@ use gaslightmq_clock::{Instant, UtcInstant};
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClassicGroup, ClassicGroupState, ClassicMember, ConsumerGroup, ConsumerMember, EpochStart, GroupEpoch,
-    GroupMembers, ImpossibleIncident, NodeState, Stretch, TopicRecords, TopicStart, World, WorldStart,
+    ClassicGroup, ClassicGroupState, ClassicMember, CommittedOffset, ConsumerGroup, ConsumerMember, EpochStart,
+    GroupEpoch, GroupMembers, ImpossibleIncident, NodeState, Stretch, TopicRecords, TopicStart, World, WorldStart,
 };
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
@@ -607,8 +607,7 @@ fn a_deleted_topic_takes_its_committed_offsets_and_producer_sequences_along() ->
     for partition in [&orders_0, &clicks_0] {
         world
             .group_or_insert(&payments)
-            .committed_mut()
-            .insert(partition.clone(), Offset::from(3));
+            .commit(partition.clone(), CommittedOffset::new(Offset::from(3)));
         if let Some(producer) = world.producers_mut().get_mut(producer) {
             producer.sequences_mut().insert(partition.clone(), 7);
         }
@@ -618,7 +617,10 @@ fn a_deleted_topic_takes_its_committed_offsets_and_producer_sequences_along() ->
 
     assert!(world.topic(&orders).is_none());
     let group = world.group(&payments).ok_or_else(|| anyhow::anyhow!("payments"))?;
-    assert_eq!(group.committed(), &[(clicks_0.clone(), Offset::from(3))].into());
+    assert_eq!(
+        group.committed(),
+        &[(clicks_0.clone(), CommittedOffset::new(Offset::from(3)))].into()
+    );
     let sequences = world
         .producers()
         .get(producer)
@@ -854,8 +856,7 @@ fn a_committed_offset_reset_sets_the_offset_of_the_group() -> anyhow::Result<()>
     let mut world = three_nodes()?;
     world
         .group_or_insert(&payments)
-        .committed_mut()
-        .insert(orders_0.clone(), Offset::from(90));
+        .commit(orders_0.clone(), CommittedOffset::new(Offset::from(90)));
 
     world.apply(
         Incident::CommittedOffsetReset {
@@ -867,7 +868,10 @@ fn a_committed_offset_reset_sets_the_offset_of_the_group() -> anyhow::Result<()>
     )?;
 
     let group = world.group(&payments).ok_or_else(|| anyhow::anyhow!("payments"))?;
-    assert_eq!(group.committed(), &[(orders_0.clone(), Offset::from(42))].into());
+    assert_eq!(
+        group.committed(),
+        &[(orders_0.clone(), CommittedOffset::new(Offset::from(42)))].into()
+    );
 
     let cases = [
         ("a group that the cluster does not have", "billing".parse()?, orders_0),
