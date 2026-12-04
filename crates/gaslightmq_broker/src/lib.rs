@@ -7,7 +7,7 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`Broker`] | The state machine: the World, the virtual clock, the endpoints of the nodes and the calls that wait. |
-//! | [`Input`] | What happened: a request, a call that nobody waits for any more, a connection that closed. |
+//! | [`Input`] | What happened: a connection that opened, a request, a call that nobody waits for any more, a connection that closed. |
 //! | [`Output`], [`Outputs`] | What should happen: an answer, the endpoints after a change, a change of the World. |
 //! | [`BrokerAddress`] | Where clients reach the listener of an endpoint: a host and a port. |
 //! | [`BrokerConfiguration`] | The properties of a broker of Kafka that its World does not hold. |
@@ -26,7 +26,29 @@
 //! It answers what a client asks about the cluster and its topics: `ApiVersions`, Metadata, `DescribeCluster`,
 //! `DescribeTopicPartitions`, `FindCoordinator`, `CreateTopics`, `DeleteTopics`, `CreatePartitions` and
 //! `DescribeConfigs`. It advertises the versions of the Kafka of this workspace that its codec writes.
-//! The log and the groups follow with the routing of their requests; until then the broker does not advertise them.
+//!
+//! # What the broker routes
+//!
+//! It routes the requests of the log to [`ClusterLog`](gaslightmq_sim_log::ClusterLog): Produce, Fetch,
+//! `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords` and `InitProducerId`. It routes those of the classic groups
+//! to [`GroupCoordinator`](gaslightmq_sim_group::GroupCoordinator): `JoinGroup`, `SyncGroup`, `Heartbeat`,
+//! `LeaveGroup`, `OffsetCommit`, `OffsetFetch`, `DescribeGroups` and `ListGroups`.
+//! The consumer protocol and `DeleteGroups` come later, and until then the broker does not advertise them.
+//!
+//! A call that waits is answered in a later step, under its call ID:
+//!
+//! - **A Fetch** that finds fewer bytes than its minimum waits, for its maximum wait at most.
+//!   A Produce that appends to one of its partitions, a `DeleteRecords` or an incident asks for its records again,
+//!   the clock wakes it at the tick at which virtual records arrive in one of its partitions, and answers it when its
+//!   wait ends. The virtual topics of the World come with [`Broker::with_virtual_topic`], and the virtual records
+//!   that arrived by an incident lie before what it adds. A Fetch that a node which no longer leads answers names the new
+//!   leader, and from version 16 its endpoint at the listener of the node.
+//! - **A `JoinGroup` or a `SyncGroup`** waits for the other members of its group. The broker keeps the latest call
+//!   of each member: an earlier call that the member waited with is dropped without an answer, as Kafka drops it.
+//!   The coordinators of the groups wait for their next deadline on the clock of the broker, so a session ends when
+//!   the clock steps past it, with no real wait.
+//! - **A call that nobody waits for any more** is forgotten, and so are the calls of a connection that closed.
+//!   A node that went unresponsive answers none of the calls that it took.
 //!
 //! # A request and its answer
 //!
@@ -68,6 +90,8 @@ mod broker;
 mod cluster;
 mod configs;
 mod configuration;
+mod groups;
+mod log;
 mod timers;
 mod topics;
 

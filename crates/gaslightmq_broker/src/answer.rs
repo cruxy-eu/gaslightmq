@@ -3,6 +3,18 @@
 use std::fmt::Display;
 
 use gaslightmq_backend::BackendFailure;
+use gaslightmq_wire::Response;
+
+/// What the broker does with a request that it reads.
+#[derive(Debug)]
+pub(crate) enum Reply {
+    /// It answers now, with this response.
+    Now(Response),
+    /// It answers nothing, because the request expects no response: a Produce with `acks=0`.
+    NoResponse,
+    /// It keeps the call, and answers it in a later step.
+    Later,
+}
 
 /// Why the broker answers a request with no response.
 #[derive(Debug)]

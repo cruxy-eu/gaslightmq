@@ -149,6 +149,7 @@ fn one_member_joins_and_syncs() -> anyhow::Result<()> {
             waits_for: WaitsFor::Members {
                 group: payments.clone()
             },
+            member: MemberId::new(member.as_str())?,
             until: over,
         })
     );
@@ -252,6 +253,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
             waits_for: WaitsFor::Members {
                 group: payments.clone()
             },
+            member: MemberId::new(&two)?,
             until: second_comes + REBALANCE_TIMEOUT,
         })
     );
@@ -309,6 +311,7 @@ fn a_second_member_rebalances_the_group() -> anyhow::Result<()> {
                 group: payments.clone(),
                 generation: Generation(2)
             },
+            member: MemberId::new(&two)?,
             until: rejoin.at + REBALANCE_TIMEOUT,
         })
     );
@@ -347,7 +350,11 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
     };
 
     // Two members join within the initial delay, which waits once more for the second.
-    coordinator.join(&mut world, &join_at, &join_request(""));
+    // A member of version 3 gets its ID within its join, and waits as that member.
+    let first = coordinator.join(&mut world, &join_at, &join_request(""));
+    let Reply::Waits(first_waits) = first.reply else {
+        bail!("the first member waits for more: {first:?}");
+    };
     let second_joins = Arrived {
         at: Instant::ZERO + Duration::from_secs(1),
         ..join_at.clone()
@@ -364,6 +371,11 @@ fn a_member_whose_session_ends_leaves_and_the_group_rebalances() -> anyhow::Resu
     else {
         bail!("both members join: {settled:?}");
     };
+    assert_eq!(
+        first_waits.member.as_str(),
+        leader.member_id.as_str(),
+        "the first member waited, and leads"
+    );
     let (leader, other) = (leader.member_id.to_string(), other.member_id.to_string());
     let sync_at = Arrived {
         version: SYNC_VERSION,
@@ -866,14 +878,17 @@ fn a_static_member_that_joins_again_keeps_its_place() -> anyhow::Result<()> {
     };
     let join = join_request("").with_group_instance_id(Some(StrBytes::from_static_str("etl-0")));
 
-    // A static member gets its member ID at once, without MEMBER_ID_REQUIRED.
+    // A static member gets its member ID at once, without MEMBER_ID_REQUIRED, and waits as that member.
     let handled = coordinator.join(&mut world, &join_at, &join);
-    assert!(matches!(handled.reply, Reply::Waits(_)), "{handled:?}");
+    let Reply::Waits(wait) = handled.reply else {
+        bail!("the first member waits for more: {handled:?}");
+    };
     let stable = Instant::ZERO + INITIAL_DELAY;
     let settled = coordinator.advance_to(&mut world, stable);
-    let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
+    let [Answer::Join { member, response, .. }] = settled.answers.as_slice() else {
         bail!("the member joins: {settled:?}");
     };
+    assert_eq!(&wait.member, member, "the answer names the member that waited");
     let old = response.member_id.to_string();
     assert!(old.starts_with("etl-0-"), "{old}");
     let sync_at = Arrived {

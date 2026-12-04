@@ -6,7 +6,8 @@ use gaslightmq_call::CallId;
 use gaslightmq_clock::Instant;
 use gaslightmq_field::ConnectionNumber;
 
-/// The waits of the calls, in the order of their instants.
+/// The waits of the broker, in the order of their instants: those of calls, and those that no call holds, such as
+/// the next deadline of the groups.
 ///
 /// Two waits that end at the same instant end in the order in which they began, so the same inputs end them in the
 /// same order in every run.
@@ -17,18 +18,64 @@ pub(crate) struct Timers<T> {
     began: u64,
 }
 
-/// One wait: the call that waits, on its connection, and what it waits for.
+/// The call that holds a wait, on its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Holder {
+    pub(crate) call: CallId,
+    pub(crate) connection: ConnectionNumber,
+}
+
+/// One wait: the call that holds it, when a call does, and what it waits for.
 #[derive(Debug)]
 pub(crate) struct Timer<T> {
-    call: CallId,
-    connection: ConnectionNumber,
+    holder: Option<Holder>,
     wait: T,
 }
 
 impl<T> Timer<T> {
-    /// What the call waits for.
+    /// What the wait waits for.
     pub(crate) fn into_wait(self) -> T {
         self.wait
+    }
+
+    /// The call that holds the wait, when a call does.
+    pub(crate) fn holder(&self) -> Option<Holder> {
+        self.holder
+    }
+}
+
+/// A wait taken out of the waits, with its place, so that it goes back to the same place.
+#[derive(Debug)]
+pub(crate) struct Taken<T> {
+    key: (Instant, u64),
+    timer: Timer<T>,
+}
+
+impl<T> Taken<T> {
+    /// The instant at which the wait was to end.
+    pub(crate) fn at(&self) -> Instant {
+        self.key.0
+    }
+
+    /// What the wait waits for.
+    pub(crate) fn wait(&self) -> &T {
+        &self.timer.wait
+    }
+
+    /// The call that holds the wait, when a call does.
+    pub(crate) fn holder(&self) -> Option<Holder> {
+        self.timer.holder
+    }
+
+    /// The same wait, in its place, waiting for `wait` now.
+    pub(crate) fn with_wait(self, wait: T) -> Self {
+        Self {
+            key: self.key,
+            timer: Timer {
+                holder: self.timer.holder,
+                wait,
+            },
+        }
     }
 }
 
@@ -40,13 +87,9 @@ impl<T> Timers<T> {
         }
     }
 
-    /// The call of `connection` waits for `wait` until `until`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the log and the groups make calls wait, with their routing")
-    )]
-    pub(crate) fn wait(&mut self, until: Instant, call: CallId, connection: ConnectionNumber, wait: T) {
-        self.waits.insert((until, self.began), Timer { call, connection, wait });
+    /// `holder` waits for `wait` until `until`. A wait without a holder ends at its instant whatever happens to calls.
+    pub(crate) fn wait(&mut self, until: Instant, holder: Option<Holder>, wait: T) {
+        self.waits.insert((until, self.began), Timer { holder, wait });
         self.began = self.began.wrapping_add(1);
     }
 
@@ -65,14 +108,34 @@ impl<T> Timers<T> {
         Some((when, timer))
     }
 
+    /// Take every wait that `wanted` picks out of the waits, in the order of their instants.
+    pub(crate) fn take(&mut self, mut wanted: impl FnMut(&T) -> bool) -> Vec<Taken<T>> {
+        let keys: Vec<(Instant, u64)> = self
+            .waits
+            .iter()
+            .filter(|(_, timer)| wanted(&timer.wait))
+            .map(|(key, _)| *key)
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| self.waits.remove(&key).map(|timer| Taken { key, timer }))
+            .collect()
+    }
+
+    /// Put a wait that was taken back in its place.
+    pub(crate) fn put_back(&mut self, taken: Taken<T>) {
+        self.waits.insert(taken.key, taken.timer);
+    }
+
     /// Forget what `call` waits for.
     pub(crate) fn forget_call(&mut self, call: CallId) {
-        self.waits.retain(|_, timer| timer.call != call);
+        self.waits
+            .retain(|_, timer| timer.holder.is_none_or(|holder| holder.call != call));
     }
 
     /// Forget what every call of `connection` waits for.
     pub(crate) fn forget_connection(&mut self, connection: ConnectionNumber) {
-        self.waits.retain(|_, timer| timer.connection != connection);
+        self.waits
+            .retain(|_, timer| timer.holder.is_none_or(|holder| holder.connection != connection));
     }
 }
 
@@ -89,6 +152,13 @@ mod tests {
 
     fn at(secs: u64) -> Instant {
         Instant::ZERO + Duration::from_secs(secs)
+    }
+
+    fn held(call: u64, connection: ConnectionNumber) -> Holder {
+        Holder {
+            call: CallId::new(call).expect("a call ID is at least one"),
+            connection,
+        }
     }
 
     fn call(id: u64) -> CallId {
@@ -113,9 +183,9 @@ mod tests {
     #[test]
     fn waits_end_in_the_order_of_their_instants() {
         let mut timers = Timers::new();
-        timers.wait(at(30), call(1), ONE, "session timeout");
-        timers.wait(at(5), call(2), ONE, "fetch max wait");
-        timers.wait(at(3), call(3), TWO, "initial rebalance delay");
+        timers.wait(at(30), Some(held(1, ONE)), "session timeout");
+        timers.wait(at(5), Some(held(2, ONE)), "fetch max wait");
+        timers.wait(at(3), Some(held(3, TWO)), "initial rebalance delay");
 
         assert_eq!(timers.next_at(), Some(at(3)));
         let mut clock = VirtualClock::new();
@@ -134,10 +204,10 @@ mod tests {
     #[test]
     fn a_step_ends_every_wait_it_passes_and_no_later_one() {
         let mut timers = Timers::new();
-        timers.wait(at(2), call(1), ONE, "two");
-        timers.wait(at(4), call(2), ONE, "four");
-        timers.wait(at(4), call(3), TWO, "four, later");
-        timers.wait(at(9), call(4), TWO, "nine");
+        timers.wait(at(2), Some(held(1, ONE)), "two");
+        timers.wait(at(4), Some(held(2, ONE)), "four");
+        timers.wait(at(4), Some(held(3, TWO)), "four, later");
+        timers.wait(at(9), Some(held(4, TWO)), "nine");
         let mut clock = VirtualClock::new();
 
         assert_eq!(
@@ -152,10 +222,10 @@ mod tests {
     #[test]
     fn a_dropped_call_and_a_closed_connection_wait_for_nothing() {
         let mut timers = Timers::new();
-        timers.wait(at(1), call(1), ONE, "dropped");
-        timers.wait(at(2), call(2), ONE, "of a closed connection");
-        timers.wait(at(3), call(3), TWO, "stays");
-        timers.wait(at(4), call(4), ONE, "of a closed connection too");
+        timers.wait(at(1), Some(held(1, ONE)), "dropped");
+        timers.wait(at(2), Some(held(2, ONE)), "of a closed connection");
+        timers.wait(at(3), Some(held(3, TWO)), "stays");
+        timers.wait(at(4), Some(held(4, ONE)), "of a closed connection too");
 
         timers.forget_call(call(1));
         timers.forget_connection(ONE);

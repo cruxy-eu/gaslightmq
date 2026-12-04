@@ -135,18 +135,25 @@ impl GroupCoordinator {
             Some(member) => join_known(&mut step, member, &joining),
         };
         let at_hand = now.or(step.join_at_hand.take());
+        let waiting = run
+            .join_calls
+            .iter()
+            .find(|call| call.at_hand)
+            .map(|call| call.member.clone());
         run.end_step();
-        let reply = if let Some(response) = at_hand {
-            Reply::Now(response)
-        } else {
-            let until = run
-                .join
-                .as_ref()
-                .map_or(gaslightmq_clock::Instant::MAX, |phase| phase.deadline);
-            Reply::Waits(Wait {
+        let until = run
+            .join
+            .as_ref()
+            .map_or(gaslightmq_clock::Instant::MAX, |phase| phase.deadline);
+        let reply = match (at_hand, waiting) {
+            (Some(response), _) => Reply::Now(response),
+            (None, Some(member)) => Reply::Waits(Wait {
                 waits_for: WaitsFor::Members { group: id },
+                member,
                 until,
-            })
+            }),
+            // A join that is not answered waits as a member, so this does not happen.
+            (None, None) => Reply::Now(join_error(version, ErrorCode::UNKNOWN_MEMBER_ID, &request.member_id)),
         };
         Handled { reply, settled }
     }

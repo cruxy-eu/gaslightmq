@@ -96,7 +96,7 @@ impl GroupCoordinator {
             ClassicGroupState::CompletingRebalance => {}
         }
         step.heard_from(&member);
-        step.wait_for_assignment(member, version);
+        step.wait_for_assignment(member.clone(), version);
         if leads {
             let assignments: BTreeMap<MemberId, bytes::Bytes> = request
                 .assignments
@@ -119,6 +119,7 @@ impl GroupCoordinator {
                     group: id,
                     generation: generation_now,
                 },
+                member,
                 until: run.sync.as_ref().map_or(Instant::MAX, |sync| sync.deadline),
             })
         };

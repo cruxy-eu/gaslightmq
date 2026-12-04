@@ -1,7 +1,8 @@
 //! The APIs that the broker speaks, with the versions it advertises, and its answer to `ApiVersions`.
 
 use gaslightmq_wire::messages::api_versions_response::ApiVersion;
-use gaslightmq_wire::messages::{ApiKey, ApiVersionsRequest, ApiVersionsResponse};
+use gaslightmq_wire::messages::{self, ApiKey, ApiVersionsRequest, ApiVersionsResponse};
+use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, VersionRange};
 use gaslightmq_wire::{Api, Request, Response, ResponseError};
 
 use crate::answer::Unanswered;
@@ -17,17 +18,6 @@ pub(crate) enum Part {
     Groups,
 }
 
-impl Part {
-    /// Whether the broker answers the APIs of the part yet.
-    ///
-    /// The log and the groups answer once the broker routes their requests. Until then the broker does not advertise
-    /// their APIs, so a client finds no version of them in common, and it ends the connection of a client that sends
-    /// one, as a broker of Kafka does with an API that it did not advertise.
-    const fn is_answered(self) -> bool {
-        matches!(self, Part::Cluster)
-    }
-}
-
 /// An API that the broker speaks: the versions that a broker of the Kafka of this workspace advertises, and the part
 /// of the broker that answers it.
 struct Spoken {
@@ -35,6 +25,10 @@ struct Spoken {
     /// The lowest and the highest version that a broker of Kafka advertises.
     kafka: (i16, i16),
     part: Part,
+    /// Whether the broker answers the API yet. The consumer protocol and `DeleteGroups` come later; until then the
+    /// broker does not advertise them, so a client finds no version of them in common, and it ends the connection of
+    /// a client that sends one, as a broker of Kafka does with an API that it did not advertise.
+    answered: bool,
 }
 
 /// What a broker of Kafka 4.4 advertises for each API that the broker speaks.
@@ -61,13 +55,13 @@ const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::SyncGroup, 0, 5, Part::Groups),
     spoken(ApiKey::Heartbeat, 0, 4, Part::Groups),
     spoken(ApiKey::LeaveGroup, 0, 5, Part::Groups),
-    spoken(ApiKey::ConsumerGroupHeartbeat, 0, 1, Part::Groups),
-    spoken(ApiKey::ConsumerGroupDescribe, 0, 1, Part::Groups),
+    later(ApiKey::ConsumerGroupHeartbeat, 0, 1, Part::Groups),
+    later(ApiKey::ConsumerGroupDescribe, 0, 1, Part::Groups),
     spoken(ApiKey::OffsetCommit, 2, 10, Part::Groups),
     spoken(ApiKey::OffsetFetch, 1, 10, Part::Groups),
     spoken(ApiKey::DescribeGroups, 0, 6, Part::Groups),
     spoken(ApiKey::ListGroups, 0, 5, Part::Groups),
-    spoken(ApiKey::DeleteGroups, 0, 3, Part::Groups),
+    later(ApiKey::DeleteGroups, 0, 3, Part::Groups),
 ];
 
 const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
@@ -75,16 +69,64 @@ const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
         key,
         kafka: (min, max),
         part,
+        answered: true,
+    }
+}
+
+/// An API that the broker speaks once its part answers it.
+const fn later(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
+    Spoken {
+        answered: false,
+        ..spoken(key, min, max, part)
     }
 }
 
 impl Spoken {
     /// The versions that the broker advertises, or `None` when Kafka and the codec have none in common.
     fn advertised(&self) -> Option<(i16, i16)> {
-        let codec = self.key.valid_versions();
+        let codec = codec_versions(self.key);
         let min = self.kafka.0.max(codec.min);
         let max = self.kafka.1.min(codec.max);
         (min <= max).then_some((min, max))
+    }
+}
+
+/// The versions of an API that the codec reads and writes: those of its request and of its response.
+///
+/// The codec's table of API keys names versions that its messages cannot write yet, such as `OffsetCommit` v10,
+/// so the broker asks the messages themselves.
+fn codec_versions(key: ApiKey) -> VersionRange {
+    fn both<R: KafkaRequest>() -> VersionRange {
+        R::VERSIONS.intersect(&<R::Response as Message>::VERSIONS)
+    }
+    match key {
+        ApiKey::Produce => both::<messages::ProduceRequest>(),
+        ApiKey::Fetch => both::<messages::FetchRequest>(),
+        ApiKey::ListOffsets => both::<messages::ListOffsetsRequest>(),
+        ApiKey::Metadata => both::<messages::MetadataRequest>(),
+        ApiKey::OffsetCommit => both::<messages::OffsetCommitRequest>(),
+        ApiKey::OffsetFetch => both::<messages::OffsetFetchRequest>(),
+        ApiKey::FindCoordinator => both::<messages::FindCoordinatorRequest>(),
+        ApiKey::JoinGroup => both::<messages::JoinGroupRequest>(),
+        ApiKey::Heartbeat => both::<messages::HeartbeatRequest>(),
+        ApiKey::LeaveGroup => both::<messages::LeaveGroupRequest>(),
+        ApiKey::SyncGroup => both::<messages::SyncGroupRequest>(),
+        ApiKey::DescribeGroups => both::<messages::DescribeGroupsRequest>(),
+        ApiKey::ListGroups => both::<messages::ListGroupsRequest>(),
+        ApiKey::ApiVersions => both::<messages::ApiVersionsRequest>(),
+        ApiKey::CreateTopics => both::<messages::CreateTopicsRequest>(),
+        ApiKey::DeleteTopics => both::<messages::DeleteTopicsRequest>(),
+        ApiKey::DeleteRecords => both::<messages::DeleteRecordsRequest>(),
+        ApiKey::InitProducerId => both::<messages::InitProducerIdRequest>(),
+        ApiKey::OffsetForLeaderEpoch => both::<messages::OffsetForLeaderEpochRequest>(),
+        ApiKey::DescribeConfigs => both::<messages::DescribeConfigsRequest>(),
+        ApiKey::CreatePartitions => both::<messages::CreatePartitionsRequest>(),
+        ApiKey::DeleteGroups => both::<messages::DeleteGroupsRequest>(),
+        ApiKey::DescribeCluster => both::<messages::DescribeClusterRequest>(),
+        ApiKey::ConsumerGroupHeartbeat => both::<messages::ConsumerGroupHeartbeatRequest>(),
+        ApiKey::ConsumerGroupDescribe => both::<messages::ConsumerGroupDescribeRequest>(),
+        ApiKey::DescribeTopicPartitions => both::<messages::DescribeTopicPartitionsRequest>(),
+        other => other.valid_versions(),
     }
 }
 
@@ -92,7 +134,7 @@ impl Spoken {
 fn advertised() -> Vec<ApiVersion> {
     let mut versions: Vec<ApiVersion> = SPOKEN
         .iter()
-        .filter(|spoken| spoken.part.is_answered())
+        .filter(|spoken| spoken.answered)
         .filter_map(|spoken| {
             let (min, max) = spoken.advertised()?;
             Some(
@@ -112,8 +154,7 @@ pub(crate) fn part_of(api: Api) -> Option<Part> {
     let key = api.known()?;
     let spoken = SPOKEN.iter().find(|spoken| spoken.key == key)?;
     let (min, max) = spoken.advertised()?;
-    let part = spoken.part;
-    (part.is_answered() && (min..=max).contains(&api.version)).then_some(part)
+    (spoken.answered && (min..=max).contains(&api.version)).then_some(spoken.part)
 }
 
 /// The answer to `ApiVersions`.
