@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`GaslightMqContainer`] | GaslightMQ in a container: a proxy in front of a real cluster, and its control plane. It runs until the test stops it. |
 //! | [`GaslightMqContainerConfiguration`] | The image, what the proxy runs in front of, where it listens, the workspace it holds, and how long it gets to start and to stop. |
+//! | [`Reached`] | Where the clients of the proxy reach it: on the machine of the test, or on the network of containers. |
 //! | [`GaslightMqImage`] | The image of GaslightMQ, at the release that this crate belongs to. |
 //! | [`GaslightMqContainerStartError`] | Why it did not start. |
 //! | [`GaslightMqImageError`] | Why a text is no image. |
@@ -64,6 +65,11 @@
 //!   port of the machine, so tests run side by side. Once the container runs, the crate tells the process where its
 //!   brokers are published, and the proxy names them to its clients there, as Kafka's `advertised.listeners` does.
 //!   The proxy gives each broker that it finds in the cluster a listener of its own, so a test names no broker.
+//! - **Or listeners on the network.**
+//!   When the clients under test run in containers of the network, such as the pods of a cluster of containers, the
+//!   test has the proxy [reached on the network](GaslightMqContainerConfiguration::reached_on_network): the container
+//!   takes a hostname as its name there, the proxy names its brokers under that hostname and the ports inside the
+//!   container, and the container publishes its control plane alone, through which the test still arms its rules.
 //! - **The files of a workspace.**
 //!   The files of the [workspace](GaslightMqContainerConfiguration::with_workspace) that a test hands over are copied
 //!   into the container before the process starts. What the process writes, a definition or a recording, stays in
@@ -90,9 +96,9 @@
 //!
 //! - **Brokers.** GaslightMQ runs no broker yet, so a test starts a proxy in front of a real cluster alone.
 //!   A proxy in front of a broker arrives with `gmq start --simulated`.
-//! - **Clients in other containers.** The proxy has one set of listeners, which serves the test through the published
-//!   ports. A client in another container of the network needs a listener that the proxy advertises under the alias of
-//!   the container, and that arrives with a proxy of several listeners.
+//! - **Clients on the machine and on the network at once.** The proxy has one set of listeners, which serves either
+//!   the clients on the machine through the published ports, or those on the network under its hostname. Both at
+//!   once arrives with a proxy of several listeners.
 //! - **The environments of a workspace.** The container runs the proxy that its configuration describes.
 //!   `gmq start <environment>` starts the environments of a workspace by their names, and the crate does not run it
 //!   yet.
@@ -108,7 +114,7 @@ mod error;
 mod image;
 mod instance;
 
-pub use configuration::GaslightMqContainerConfiguration;
+pub use configuration::{GaslightMqContainerConfiguration, Reached};
 pub use error::GaslightMqContainerStartError;
 pub use gaslightmq_control_api::environment::RecordingMode;
 pub use gaslightmq_control_client::{rule, scenario, selector};

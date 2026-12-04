@@ -16,7 +16,7 @@ use gaslightmq_control_client::{
     Scenarios, SelectorToMatch,
 };
 use testcontainers::bollard::Docker;
-use testcontainers::bollard::query_parameters::AttachContainerOptions;
+use testcontainers::bollard::query_parameters::{AttachContainerOptions, InspectContainerOptions};
 use testcontainers::core::IntoContainerPort;
 use testcontainers::core::client::ClientError;
 use testcontainers::runners::AsyncRunner;
@@ -25,7 +25,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::announcement::Announcement;
 use crate::configuration::{BOOTSTRAP_PORT, CONTROL_PLANE_PORT, WORKSPACE_IN_THE_CONTAINER, advertised_listeners};
-use crate::{GaslightMqContainerConfiguration, GaslightMqContainerStartError, GaslightMqImage};
+use crate::{GaslightMqContainerConfiguration, GaslightMqContainerStartError, GaslightMqImage, Reached};
 
 /// The label of every container this crate starts, so the containers of the tests of a machine are found by it.
 const LABEL: &str = "gaslightmq.testcontainers";
@@ -44,6 +44,8 @@ const OWNER_OF_THE_WORKSPACE: &str = "0:0";
 /// said that it is ready and the control plane says that its environment runs.
 /// The container publishes every listener on a free port of the machine, so tests run side by side, and the proxy
 /// names its brokers to its clients under the ports they are published on.
+/// A proxy [reached on the network](GaslightMqContainerConfiguration::reached_on_network) publishes its control plane
+/// alone, and names its brokers under its hostname there.
 ///
 /// The test reaches the proxy through the [control plane](Self::control), as it reaches any other process of
 /// GaslightMQ, and its clients connect to the [bootstrap address](Self::bootstrap) of the proxy.
@@ -52,6 +54,7 @@ pub struct GaslightMqContainer {
     control: ControlClient,
     environment: ControlledEnvironment,
     bootstrap: SocketAddr,
+    bootstrap_servers: String,
     control_plane: SocketAddr,
     run: RunId,
     stop_timeout: TimeSpan,
@@ -67,17 +70,19 @@ impl GaslightMqContainer {
         GaslightMqContainerConfiguration::proxy_in_front_of(cluster)
     }
 
-    /// The address that a client of the test bootstraps from: the bootstrap listener of the proxy, where the
-    /// container publishes it.
+    /// The address that a client bootstraps from: the bootstrap listener of the proxy, where the container publishes
+    /// it, or its address on the network when the proxy is [reached there](Reached::OnTheNetwork).
     ///
-    /// The proxy names its brokers to the client under the ports that they are published on.
+    /// The proxy names its brokers to the client under the ports that they are published on, or under its hostname
+    /// on the network.
     pub fn bootstrap(&self) -> SocketAddr {
         self.bootstrap
     }
 
-    /// The bootstrap address as a client takes it in `bootstrap.servers`: `127.0.0.1:54321`.
+    /// The bootstrap address as a client takes it in `bootstrap.servers`: `127.0.0.1:54321` on the machine, or
+    /// `gaslight:9092` under the hostname of the proxy on the network.
     pub fn bootstrap_servers(&self) -> String {
-        self.bootstrap.to_string()
+        self.bootstrap_servers.clone()
     }
 
     /// The name of the environment that the proxy runs in, which every request about it names.
@@ -192,7 +197,7 @@ impl fmt::Debug for GaslightMqContainer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GaslightMqContainer")
             .field("environment", self.environment.name())
-            .field("bootstrap", &self.bootstrap)
+            .field("bootstrap", &self.bootstrap_servers)
             .field("control_plane", &self.control_plane)
             .field("run", &self.run)
             .finish_non_exhaustive()
@@ -230,6 +235,8 @@ impl GaslightMqContainerConfiguration {
     ///
     /// The container joins the [network](Self::network) that the test names, and publishes the bootstrap listener,
     /// a listener for each of the [brokers](Self::brokers) and the control plane on free ports of the machine.
+    /// A proxy [reached on the network](Reached::OnTheNetwork) publishes its control plane alone, and its container
+    /// takes its hostname as its name.
     /// The files of the workspace are copied into the container before the process starts.
     /// Once the container runs, the process learns where its brokers are published, and names them to its clients
     /// there. It is ready once it said so, and its control plane says that its environment runs.
@@ -240,7 +247,8 @@ impl GaslightMqContainerConfiguration {
     /// - [`GaslightMqContainerStartError::InvalidImage`] when the environment names no image.
     /// - [`GaslightMqContainerStartError::WorkspaceUnreadable`] when the workspace of the test cannot be read.
     /// - [`GaslightMqContainerStartError::ImageMissing`] when the machine does not hold the image, and cannot pull it.
-    /// - [`GaslightMqContainerStartError::ContainerNotStarted`] when no container starts.
+    /// - [`GaslightMqContainerStartError::ContainerNotStarted`] when no container starts, or when the proxy is
+    ///   [reached on the network](Reached::OnTheNetwork) and the configuration names no network.
     /// - [`GaslightMqContainerStartError::NotReady`] when the process in the container does not get ready within the
     ///   start timeout.
     /// - [`GaslightMqContainerStartError::NotPrepared`] when the process did not do what the configuration declared.
@@ -259,6 +267,17 @@ impl GaslightMqContainerConfiguration {
         }
         if let Some(network) = &self.network {
             request = request.with_network(network);
+        }
+        if let Reached::OnTheNetwork { hostname } = &self.reached {
+            if self.network.is_none() {
+                return Err(GaslightMqContainerStartError::ContainerNotStarted {
+                    reason: format!(
+                        "clients reach the proxy under the hostname {hostname} on a network of containers, and the \
+                         configuration names no network"
+                    ),
+                });
+            }
+            request = request.with_container_name(hostname).with_hostname(hostname);
         }
         if let Some(directory) = &self.workspace {
             require_directory(directory).await?;
@@ -289,6 +308,7 @@ impl GaslightMqContainerConfiguration {
             control: ready.control,
             environment: controlled,
             bootstrap: ready.bootstrap,
+            bootstrap_servers: ready.bootstrap_servers,
             control_plane: ready.control_plane,
             run: ready.run,
             stop_timeout: self.stop_timeout,
@@ -310,14 +330,17 @@ impl GaslightMqContainerConfiguration {
             Ok(published) => published,
             Err(reason) => return Err(not_ready(reason, printed).await),
         };
-        let advertised = advertised_listeners(self, &published.host, |port| published.ports.get(&port).copied())
-            .map_err(unpublished);
-        let handed = match advertised {
-            Ok(advertised) => hand_over(container.id(), &advertised).await,
-            Err(reason) => Err(reason),
-        };
-        if let Err(reason) = handed {
-            return Err(not_ready(reason, printed).await);
+        // On the network, the process names its brokers under its hostname, and reads nothing from its input.
+        if self.reached == Reached::OnTheMachine {
+            let advertised = advertised_listeners(self, &published.host, |port| published.ports.get(&port).copied())
+                .map_err(unpublished);
+            let handed = match advertised {
+                Ok(advertised) => hand_over(container.id(), &advertised).await,
+                Err(reason) => Err(reason),
+            };
+            if let Err(reason) = handed {
+                return Err(not_ready(reason, printed).await);
+            }
         }
 
         let mut announcement = Announcement::default();
@@ -351,14 +374,20 @@ impl GaslightMqContainerConfiguration {
                 return Err(not_ready(reason, printed).await);
             }
         };
-        let addresses = match (
-            published.address_of(BOOTSTRAP_PORT).await,
-            published.address_of(CONTROL_PLANE_PORT).await,
-        ) {
+        let bootstrap = match &self.reached {
+            Reached::OnTheMachine => published
+                .address_of(BOOTSTRAP_PORT)
+                .await
+                .map(|address| (address, address.to_string())),
+            Reached::OnTheNetwork { hostname } => address_on_the_network(container.id(), self.network.as_deref())
+                .await
+                .map(|address| (address, format!("{hostname}:{BOOTSTRAP_PORT}"))),
+        };
+        let addresses = match (bootstrap, published.address_of(CONTROL_PLANE_PORT).await) {
             (Ok(bootstrap), Ok(control_plane)) => (bootstrap, control_plane),
             (Err(reason), _) | (_, Err(reason)) => return Err(not_ready(reason, printed).await),
         };
-        let (bootstrap, control_plane) = addresses;
+        let ((bootstrap, bootstrap_servers), control_plane) = addresses;
 
         let mut configuration = ControlClientConfiguration::new(control_plane.into());
         configuration.surface = RequestSurface::Test;
@@ -368,6 +397,7 @@ impl GaslightMqContainerConfiguration {
                 return Ok(Ready {
                     control,
                     bootstrap,
+                    bootstrap_servers,
                     control_plane,
                     run,
                 });
@@ -402,6 +432,7 @@ impl GaslightMqContainerConfiguration {
 struct Ready {
     control: ControlClient,
     bootstrap: SocketAddr,
+    bootstrap_servers: String,
     control_plane: SocketAddr,
     run: RunId,
 }
@@ -424,6 +455,29 @@ async fn published(container: &ContainerAsync<GenericImage>, ports: &[u16]) -> R
         host: host.to_string(),
         ports: published,
     })
+}
+
+/// The bootstrap listener of the container `id` at its address on `network`, as the other containers of the network
+/// reach it.
+async fn address_on_the_network(id: &str, network: Option<&str>) -> Result<SocketAddr, String> {
+    let unknown = |reason: String| format!("the container runtime did not say the address of the container: {reason}");
+    let network = network.ok_or_else(|| unknown("the container joined no network".to_owned()))?;
+    let docker = Docker::connect_with_defaults().map_err(|error| unknown(error.to_string()))?;
+    let inspected = docker
+        .inspect_container(id, None::<InspectContainerOptions>)
+        .await
+        .map_err(|error| unknown(error.to_string()))?;
+    let address = inspected
+        .network_settings
+        .and_then(|settings| settings.networks)
+        .and_then(|mut networks| networks.remove(network))
+        .and_then(|endpoint| endpoint.ip_address)
+        .filter(|address| !address.is_empty())
+        .ok_or_else(|| unknown(format!("it has no address on the network {network}")))?;
+    let ip = address
+        .parse()
+        .map_err(|_| unknown(format!("{address} on the network {network} is no IP address")))?;
+    Ok(SocketAddr::new(ip, BOOTSTRAP_PORT))
 }
 
 /// Write `advertised` as a line to the input of the container `id`, which the process reads before it starts.
