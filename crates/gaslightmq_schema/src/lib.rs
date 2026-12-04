@@ -7,6 +7,7 @@
 //! | [`Number`] | A number of a value, as JSON writes it, so `5.00` keeps its decimals. |
 //! | [`ValuePath`] | Where a value stands in a record, as a JSON pointer. |
 //! | [`Format`] | How a record is written: `json`, and the formats of the features. |
+//! | [`MessagePlace`] | Where a Protobuf message stands in its file, as its frame writes it. |
 //! | [`Schema`] | A schema read from its text: it encodes, decodes, checks and makes up a value. |
 //! | [`Frame`] | The zero byte and the [`SchemaId`] in front of a record with a schema. |
 //! | [`Subjects`] | The subjects of a World, each a [`Subject`] with its schema and the ID of that schema. |
@@ -41,19 +42,25 @@
 //! | Feature | Default | Gives |
 //! |---|---|---|
 //! | `json` | On | [`Schema::json`]: a JSON Schema. |
+//! | `avro` | Off | `Schema::avro`: an Avro schema, and records in Avro's binary encoding. |
+//! | `protobuf` | Off | `Schema::protobuf`: a `.proto` file, `Schema::message` to name the message of a record, and records in Protobuf's encoding. |
 //!
 //! The crate reads no file and asks no registry.
 
+#[cfg(feature = "avro")]
+mod avro;
 mod frame;
 mod json;
 #[cfg(feature = "json")]
 mod json_schema;
 mod made_up;
+#[cfg(feature = "protobuf")]
+mod protobuf;
 mod schema;
 mod subjects;
 mod value;
 
-pub use frame::{Format, FormatError, Frame, FrameError, SchemaId};
+pub use frame::{Format, FormatError, Frame, FrameError, MessagePlace, SchemaId};
 pub use json::{JsonError, JsonLimits};
 pub use made_up::Draws;
 pub use schema::{DecodeError, Misfit, Schema, SchemaError};

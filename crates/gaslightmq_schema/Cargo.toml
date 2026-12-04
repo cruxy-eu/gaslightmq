@@ -11,8 +11,14 @@ workspace = true
 default = ["json"]
 # A schema of JSON Schema. JSON without a schema needs no feature.
 json = ["dep:jsonschema", "dep:serde_json"]
+# A schema of Avro, from the text of an `.avsc` file.
+avro = ["dep:apache-avro"]
+# A message of a `.proto` file.
+protobuf = ["dep:protox"]
 
 [dependencies]
+apache-avro = { workspace = true, optional = true }
+protox = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 thiserror.workspace = true

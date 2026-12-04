@@ -1,6 +1,7 @@
 //! The format `json` with a JSON Schema.
 
 use crate::frame::Format;
+use crate::json;
 use crate::made_up::{self, Draws};
 use crate::schema::{Misfit, ReadSchema, Schema, SchemaError};
 use crate::value::{Number, Value, ValuePath};
@@ -37,7 +38,7 @@ impl Schema {
         }
         let validator =
             jsonschema::validator_for(&to_checked(&document)).map_err(|invalid| error(invalid.to_string()))?;
-        let canonical = sorted(&document).to_json();
+        let canonical = json::sorted(&document).to_json();
         Ok(Self::new(
             text,
             JsonSchema {
@@ -121,22 +122,6 @@ fn to_checked_number(number: &Number) -> serde_json::Value {
         }
     }
     serde_json::Number::from_f64(number.to_f64()).map_or(serde_json::Value::Null, serde_json::Value::Number)
-}
-
-/// The document with the keys of every object in the order of their bytes.
-fn sorted(value: &Value) -> Value {
-    match value {
-        Value::List(items) => Value::List(items.iter().map(sorted).collect()),
-        Value::Object(fields) => {
-            let mut fields: Vec<(String, Value)> = fields
-                .iter()
-                .map(|(name, field)| (name.clone(), sorted(field)))
-                .collect();
-            fields.sort_by(|(left, _), (right, _)| left.cmp(right));
-            Value::Object(fields)
-        }
-        other => other.clone(),
-    }
 }
 
 /// Whether a field may be absent from its object.
