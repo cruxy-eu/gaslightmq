@@ -1,5 +1,8 @@
 //! Topics and their partitions.
 
+use std::num::NonZeroU32;
+
+use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 
 use crate::config::TopicConfigs;
@@ -179,4 +182,62 @@ impl Partition {
                 .collect();
         }
     }
+}
+
+/// Where the replicas of the partitions of a new topic go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    /// Replicas go round the nodes, as at the [start of a World](crate::World::new).
+    /// `None` takes `num.partitions` or `default.replication.factor` of the cluster.
+    RoundRobin {
+        /// How many partitions the topic has.
+        partitions: Option<PartitionCount>,
+        /// How many replicas each partition has.
+        replication: Option<NonZeroU32>,
+    },
+    /// Partition `p` has the replicas at place `p`, the preferred leader first.
+    Assigned(Vec<Vec<BrokerId>>),
+}
+
+/// Why the World creates no topic.
+///
+/// Each variant is an answer of its own to the client that asked: a topic that exists already, partitions that do
+/// not fit, a replication that does not fit, replicas that a client placed where they cannot go, or a name that
+/// clashes with the name of another topic.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TopicCreationError {
+    /// The World has a topic of that name already.
+    #[error("topic {topic} exists already")]
+    Exists { topic: TopicName },
+    /// The name differs from the name of a topic of the World only in a `.` where the other has a `_`, or the
+    /// other way round. Kafka keeps such names apart, because the names of its metrics cannot tell them apart.
+    #[error("topic {topic} collides with the existing topic {existing}")]
+    Collides { topic: TopicName, existing: TopicName },
+    /// The number of partitions does not fit.
+    #[error("topic {topic} cannot have its partitions: {reason}")]
+    InvalidPartitions { topic: TopicName, reason: String },
+    /// The number of replicas does not fit the nodes of the cluster.
+    #[error("topic {topic} cannot have its replicas: {reason}")]
+    InvalidReplication { topic: TopicName, reason: String },
+    /// Replicas that a client placed by hand cannot go where it placed them.
+    #[error("topic {topic} cannot have its replicas where they were placed: {reason}")]
+    InvalidAssignment { topic: TopicName, reason: String },
+}
+
+/// Why the World adds no partitions to a topic.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PartitionCreationError {
+    /// The World has no topic of that name.
+    #[error("the cluster has no topic {topic}")]
+    NoSuchTopic { topic: TopicName },
+    /// The topic would not have more partitions than it has, or more than Kafka numbers.
+    #[error("topic {topic} cannot have {asked} partitions: {reason}")]
+    InvalidPartitions {
+        topic: TopicName,
+        asked: u32,
+        reason: String,
+    },
+    /// Replicas that a client placed by hand cannot go where it placed them.
+    #[error("the new partitions of topic {topic} cannot have their replicas where they were placed: {reason}")]
+    InvalidAssignment { topic: TopicName, reason: String },
 }

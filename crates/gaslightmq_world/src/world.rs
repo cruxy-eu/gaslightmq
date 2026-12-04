@@ -4,16 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use gaslightmq_clock::UtcInstant;
-use gaslightmq_incident::{Coordinator, Topology};
+use gaslightmq_incident::{Coordinator, PartitionCount, Topology};
 use gaslightmq_kernel::prelude::*;
 
 use crate::cluster::{EndpointState, Node};
 use crate::config::ClusterConfigs;
+use crate::config::TopicConfigs;
 use crate::group::{Group, coordinator_by_hash};
 use crate::log::Log;
 use crate::producer::Producers;
 use crate::start::{StoredLog, TopicRecords, TopicStart, WorldStart, WorldStartError};
-use crate::topic::{Partition, RecordSource, Topic};
+use crate::topic::{Partition, PartitionCreationError, Placement, RecordSource, Topic, TopicCreationError};
 
 /// The state of a simulated cluster: its nodes, its topics with their partitions and logs, its groups and its producers.
 ///
@@ -31,6 +32,8 @@ pub struct World {
     configs: ClusterConfigs,
     nodes: Vec<Node>,
     topics: BTreeMap<TopicName, Topic>,
+    /// How many topics of each name the World had, also the ones that are gone.
+    named: BTreeMap<TopicName, u64>,
     groups: BTreeMap<GroupId, Group>,
     producers: Producers,
 }
@@ -75,6 +78,7 @@ impl World {
             configs,
             nodes: ids.into_iter().map(Node::live).collect(),
             topics: BTreeMap::new(),
+            named: BTreeMap::new(),
             groups: BTreeMap::new(),
             producers: Producers::new(),
         };
@@ -85,6 +89,7 @@ impl World {
                 return Err(WorldStartError::DuplicateTopic { topic: name });
             }
             let topic = world.start_topic(topic)?;
+            *world.named.entry(name.clone()).or_default() += 1;
             world.topics.insert(name, topic);
         }
 
@@ -106,6 +111,7 @@ impl World {
             configs: ClusterConfigs::default(),
             nodes: vec![Node::live(node)],
             topics: BTreeMap::new(),
+            named: BTreeMap::new(),
             groups: BTreeMap::new(),
             producers: Producers::new(),
         }
@@ -145,11 +151,7 @@ impl World {
     /// A new partition with the number `partition`, its replicas going round the nodes.
     /// Its in-sync replicas are those on nodes that are not down, and the first of them leads.
     pub(crate) fn place(&self, partition: u32, replication: NonZeroU32, log: Log) -> Partition {
-        let count = self.nodes.len();
-        let replicas: Vec<BrokerId> = (0..replication.get())
-            .filter_map(|replica| usize::try_from(partition.wrapping_add(replica)).ok())
-            .map(|place| self.nodes[place % count].id())
-            .collect();
+        let replicas = self.round_robin(partition, replication);
         let in_sync = replicas
             .iter()
             .copied()
@@ -220,6 +222,257 @@ impl World {
         &mut self.topics
     }
 
+    /// How many topics of this name the World had before, also the ones that are gone since.
+    ///
+    /// The ID of a topic that someone creates follows from it, so the same topic gets the same ID in every run:
+    /// `derive(seed, hash("topic-id"), hash(name), n)`, where `n` is this count.
+    pub fn earlier_topics(&self, topic: &TopicName) -> u64 {
+        self.named.get(topic).copied().unwrap_or(0)
+    }
+
+    /// Whether [`create_topic`](Self::create_topic) would create the topic, without creating it.
+    ///
+    /// # Errors
+    ///
+    /// [`TopicCreationError`] when the World has the topic already, when its name collides with the name of another
+    /// topic, or when its partitions or its replicas do not fit the cluster.
+    pub fn check_topic(&self, topic: &TopicName, placement: &Placement) -> Result<(), TopicCreationError> {
+        self.replicas_of_new_topic(topic, placement).map(|_| ())
+    }
+
+    /// Create a topic with this ID, its replicas placed as `placement` says, and with an empty log on each partition.
+    ///
+    /// Its in-sync replicas are its replicas on nodes that are not down, and the first of them leads, with the
+    /// leader epoch 0.
+    ///
+    /// # Errors
+    ///
+    /// [`TopicCreationError`] when the World has the topic already, when its name collides with the name of another
+    /// topic, or when its partitions or its replicas do not fit the cluster. The World stays as it was.
+    pub fn create_topic(
+        &mut self,
+        topic: TopicName,
+        id: TopicId,
+        configs: TopicConfigs,
+        placement: &Placement,
+    ) -> Result<&Topic, TopicCreationError> {
+        let replicas = self.replicas_of_new_topic(&topic, placement)?;
+        let partitions = replicas
+            .into_iter()
+            .map(|replicas| self.partition_on(replicas))
+            .collect();
+        *self.named.entry(topic.clone()).or_default() += 1;
+        let created = Topic::new(id, configs, RecordSource::Produced, partitions);
+        Ok(self.topics.entry(topic).or_insert(created))
+    }
+
+    /// Delete a topic, with its logs, the offsets that groups committed on it and the sequence numbers of producers on
+    /// it. It returns the topic that is gone, or `None` when the World has no such topic.
+    pub fn delete_topic(&mut self, topic: &TopicName) -> Option<Topic> {
+        let deleted = self.topics.remove(topic)?;
+        for group in self.groups.values_mut() {
+            group.forget_topic(topic);
+        }
+        self.producers.forget_topic(topic);
+        Some(deleted)
+    }
+
+    /// Whether [`add_partitions`](Self::add_partitions) would add them, without adding them.
+    ///
+    /// # Errors
+    ///
+    /// [`PartitionCreationError`] as [`add_partitions`](Self::add_partitions) says.
+    pub fn check_partitions(
+        &self,
+        topic: &TopicName,
+        count: PartitionCount,
+        assigned: Option<&[Vec<BrokerId>]>,
+    ) -> Result<(), PartitionCreationError> {
+        self.replicas_of_new_partitions(topic, count, assigned).map(|_| ())
+    }
+
+    /// Let the topic have `count` partitions in all, each new one empty.
+    ///
+    /// The replicas of the new partitions go round the nodes as at the start of a World, or where `assigned`
+    /// says: one list for each new partition, the preferred leader first, as many replicas as the topic has.
+    ///
+    /// # Errors
+    ///
+    /// [`PartitionCreationError`] when the World has no such topic, when `count` is not more than the topic has,
+    /// or when the assigned replicas do not fit. The World stays as it was.
+    pub fn add_partitions(
+        &mut self,
+        topic: &TopicName,
+        count: PartitionCount,
+        assigned: Option<&[Vec<BrokerId>]>,
+    ) -> Result<(), PartitionCreationError> {
+        let replicas = self.replicas_of_new_partitions(topic, count, assigned)?;
+        let added: Vec<Partition> = replicas
+            .into_iter()
+            .map(|replicas| self.partition_on(replicas))
+            .collect();
+        if let Some(topic) = self.topics.get_mut(topic) {
+            topic.partitions_mut().extend(added);
+        }
+        Ok(())
+    }
+
+    /// A new partition with an empty log on these replicas.
+    /// Its in-sync replicas are those on nodes that are not down, and the first of them leads.
+    fn partition_on(&self, replicas: Vec<BrokerId>) -> Partition {
+        let in_sync = replicas
+            .iter()
+            .copied()
+            .filter(|replica| self.node(*replica).is_some_and(|node| !node.is_down()))
+            .collect();
+        Partition::new(replicas, in_sync, Log::empty())
+    }
+
+    /// The replicas of each partition of a new topic.
+    fn replicas_of_new_topic(
+        &self,
+        topic: &TopicName,
+        placement: &Placement,
+    ) -> Result<Vec<Vec<BrokerId>>, TopicCreationError> {
+        if self.topics.contains_key(topic) {
+            return Err(TopicCreationError::Exists { topic: topic.clone() });
+        }
+        let folded = fold_collision(topic);
+        if let Some(existing) = self.topics.keys().find(|existing| fold_collision(existing) == folded) {
+            return Err(TopicCreationError::Collides {
+                topic: topic.clone(),
+                existing: existing.clone(),
+            });
+        }
+        match placement {
+            Placement::RoundRobin {
+                partitions,
+                replication,
+            } => {
+                let partitions = partitions.unwrap_or(self.configs.num_partitions).value();
+                let replication = replication.unwrap_or(self.configs.default_replication_factor);
+                let nodes = self.nodes.len();
+                if usize::try_from(replication.get()).map_or(true, |replication| replication > nodes) {
+                    return Err(TopicCreationError::InvalidReplication {
+                        topic: topic.clone(),
+                        reason: format!(
+                            "the replication factor of {replication} cannot be reached, because the cluster has \
+                             {nodes} broker nodes"
+                        ),
+                    });
+                }
+                Ok((0..partitions)
+                    .map(|partition| self.round_robin(partition, replication))
+                    .collect())
+            }
+            Placement::Assigned(assigned) => {
+                if assigned.is_empty() {
+                    return Err(TopicCreationError::InvalidPartitions {
+                        topic: topic.clone(),
+                        reason: "it has no partition".to_owned(),
+                    });
+                }
+                if u64::try_from(assigned.len()).map_or(true, |count| count > u64::from(PartitionCount::MAX.value())) {
+                    return Err(TopicCreationError::InvalidPartitions {
+                        topic: topic.clone(),
+                        reason: "Kafka numbers no more partitions".to_owned(),
+                    });
+                }
+                let replication = assigned.first().map_or(0, Vec::len);
+                self.check_assigned(assigned, replication)
+                    .map_err(|reason| TopicCreationError::InvalidAssignment {
+                        topic: topic.clone(),
+                        reason,
+                    })?;
+                Ok(assigned.clone())
+            }
+        }
+    }
+
+    /// The replicas of each partition that a topic gets to have `count` partitions in all.
+    fn replicas_of_new_partitions(
+        &self,
+        topic: &TopicName,
+        count: PartitionCount,
+        assigned: Option<&[Vec<BrokerId>]>,
+    ) -> Result<Vec<Vec<BrokerId>>, PartitionCreationError> {
+        let existing = self
+            .topics
+            .get(topic)
+            .ok_or_else(|| PartitionCreationError::NoSuchTopic { topic: topic.clone() })?;
+        let current = u32::try_from(existing.partitions().len()).unwrap_or(u32::MAX);
+        let asked = count.value();
+        if asked <= current {
+            return Err(PartitionCreationError::InvalidPartitions {
+                topic: topic.clone(),
+                asked,
+                reason: format!("the topic has {current} partitions already"),
+            });
+        }
+        let replication = existing
+            .partitions()
+            .first()
+            .map_or(1, |partition| partition.replicas().len());
+        let Some(assigned) = assigned else {
+            let replication = u32::try_from(replication)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .unwrap_or(NonZeroU32::MIN);
+            return Ok((current..asked)
+                .map(|partition| self.round_robin(partition, replication))
+                .collect());
+        };
+        let added = asked - current;
+        if u32::try_from(assigned.len()).ok() != Some(added) {
+            return Err(PartitionCreationError::InvalidAssignment {
+                topic: topic.clone(),
+                reason: format!("{} replica lists for {added} new partitions", assigned.len()),
+            });
+        }
+        self.check_assigned(assigned, replication)
+            .map_err(|reason| PartitionCreationError::InvalidAssignment {
+                topic: topic.clone(),
+                reason,
+            })?;
+        Ok(assigned.to_vec())
+    }
+
+    /// The replicas of partition `partition`, going round the nodes in the order of their IDs.
+    fn round_robin(&self, partition: u32, replication: NonZeroU32) -> Vec<BrokerId> {
+        let count = self.nodes.len();
+        (0..replication.get())
+            .filter_map(|replica| usize::try_from(partition.wrapping_add(replica)).ok())
+            .map(|place| self.nodes[place % count].id())
+            .collect()
+    }
+
+    /// Why replicas that a client placed cannot go there: each list has `replication` replicas, on nodes of the
+    /// cluster, and none twice.
+    fn check_assigned(&self, assigned: &[Vec<BrokerId>], replication: usize) -> Result<(), String> {
+        for (partition, replicas) in assigned.iter().enumerate() {
+            if replicas.is_empty() {
+                return Err(format!("the partition at place {partition} has no replica"));
+            }
+            if replicas.len() != replication {
+                return Err(format!(
+                    "the partition at place {partition} has {} replicas, and the others have {replication}",
+                    replicas.len()
+                ));
+            }
+            for (place, replica) in replicas.iter().enumerate() {
+                if self.node(*replica).is_none() {
+                    return Err(format!("the cluster has no broker {replica}"));
+                }
+                if replicas[..place].contains(replica) {
+                    return Err(format!(
+                        "the partition at place {partition} names broker {replica} twice"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The partition of a topic.
     pub fn partition(&self, partition: &TopicPartition) -> Option<&Partition> {
         self.topic(partition.topic())?.partition(partition.partition())
@@ -264,10 +517,6 @@ impl World {
             .or_insert_with(|| Group::empty(coordinator))
     }
 
-    pub(crate) fn groups_mut(&mut self) -> &mut BTreeMap<GroupId, Group> {
-        &mut self.groups
-    }
-
     /// The idempotent producers.
     pub fn producers(&self) -> &Producers {
         &self.producers
@@ -303,6 +552,11 @@ impl Topology for World {
             .map(|(id, _)| Coordinator::Group(id.clone()))
             .collect()
     }
+}
+
+/// The name as Kafka compares it with the names of other topics: with every `.` as a `_`.
+fn fold_collision(topic: &TopicName) -> String {
+    topic.as_str().replace('.', "_")
 }
 
 /// The logs of a topic with `existing` virtual records over `count` partitions.

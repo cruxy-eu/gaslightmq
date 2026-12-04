@@ -6,7 +6,7 @@
 //! | [`WorldStart`], [`TopicStart`], [`TopicRecords`], [`StoredLog`] | The start of a World, as its definition gives it. |
 //! | [`Node`], [`NodeState`], [`EndpointState`] | A broker node, whether it is live, unresponsive or down, and whether its endpoint is open. |
 //! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`] | The properties of the cluster and of a topic, as Kafka names them. |
-//! | [`Topic`], [`RecordSource`] | A topic, and where its records come from. |
+//! | [`Topic`], [`RecordSource`], [`Placement`] | A topic, where its records come from, and where the replicas of a new topic go. |
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
 //! | [`Log`], [`Stretch`], [`StoredBatch`] | The log of a partition: its start, its end, and where its records lie. |
 //! | [`Group`], [`GroupMembers`], [`ClassicGroup`], [`ConsumerGroup`] | A consumer group: coordinator, members, generation or epoch, committed offsets. |
@@ -16,6 +16,8 @@
 //! |---|---|
 //! | [`WorldStartError`] | Why a [`WorldStart`] does not start a World. |
 //! | [`ImpossibleIncident`] | Why an incident cannot happen in the World as it is. |
+//! | [`TopicCreationError`] | Why the World creates no topic. |
+//! | [`PartitionCreationError`] | Why the World adds no partitions to a topic. |
 //!
 //! The message of every error is complete, so no error has a [`source`](std::error::Error::source).
 //!
@@ -67,5 +69,5 @@ pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};
 pub use producer::{Producer, Producers};
 pub use start::{StoredLog, TopicRecords, TopicStart, WorldStart, WorldStartError};
-pub use topic::{Partition, RecordSource, Topic};
+pub use topic::{Partition, PartitionCreationError, Placement, RecordSource, Topic, TopicCreationError};
 pub use world::World;
