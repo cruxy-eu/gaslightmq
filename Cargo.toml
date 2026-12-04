@@ -179,6 +179,9 @@ protox = { version = "0.10", default-features = false }
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 # Only tests name it: the codec of recordings checks that whatever it packs unpacks to the same bytes.
 proptest = "1"
+# Only `gaslightmq_sim_group` names it: the topics that a member of the consumer protocol subscribes to with a regular
+# expression, which a broker of Kafka matches as RE2 does. This crate speaks the syntax of RE2.
+regex = "1"
 # Only `gaslightmq_recording` names it: a message of a recording is the archive of a stored type, read in place.
 # The features say the bytes that a recording holds: the lowest byte first, references of 32 bits, and every value at
 # the address that its type asks for. Another set of them is another version of the encoding.

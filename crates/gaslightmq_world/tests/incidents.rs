@@ -411,6 +411,7 @@ fn a_rebalance_asks_classic_members_to_join_again_and_bumps_the_epoch_of_the_con
             GroupMembers::Consumer(ConsumerGroup {
                 epoch: GroupEpoch(4),
                 members: consumer_members,
+                ..ConsumerGroup::default()
             }),
             ClassicGroupState::Stable,
             GroupEpoch(5),

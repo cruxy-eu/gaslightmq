@@ -9,7 +9,7 @@
 //! | [`Topic`], [`RecordSource`], [`Placement`] | A topic, where its records come from, and where the replicas of a new topic go. |
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
 //! | [`Log`], [`Stretch`], [`StoredBatch`] | The log of a partition: its start, its end, and where its records lie. |
-//! | [`Group`], [`GroupMembers`], [`ClassicGroup`], [`ConsumerGroup`] | A consumer group: coordinator, members, generation or epoch, committed offsets. |
+//! | [`Group`], [`GroupMembers`], [`ClassicGroup`], [`ConsumerGroup`], [`ConsumerMember`], [`Assignment`] | A consumer group: coordinator, members, generation or epoch, target and current assignments, committed offsets. |
 //! | [`Producers`], [`Producer`], [`ProducerBatch`] | The idempotent producers, with their epochs, their sequence numbers and their last batches. |
 //!
 //! | Error | Says |
@@ -60,10 +60,11 @@ mod topic;
 mod world;
 
 pub use cluster::{EndpointState, Node, NodeState};
-pub use config::{ClusterConfigs, TimestampType, TopicConfigs};
+pub use config::{ClusterConfigs, ConsumerAssignor, TimestampType, TopicConfigs};
 pub use group::{
-    ClassicGroup, ClassicGroupState, ClassicMember, ClassicProtocol, CommittedOffset, ConsumerGroup, ConsumerMember,
-    Generation, Group, GroupEpoch, GroupMembers, MemberEpoch,
+    Assignment, ClassicGroup, ClassicGroupState, ClassicMember, ClassicProtocol, CommittedOffset, ConsumerGroup,
+    ConsumerGroupState, ConsumerMember, Generation, Group, GroupEpoch, GroupMembers, MemberEpoch, MemberState,
+    SubscribedTopic,
 };
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};

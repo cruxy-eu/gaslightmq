@@ -86,10 +86,13 @@ fn the_empty_world_advertises_what_it_speaks_and_names_its_one_node() -> anyhow:
             (ApiKey::OffsetForLeaderEpoch as i16, 2, 4),
             (ApiKey::DescribeConfigs as i16, 1, 4),
             (ApiKey::CreatePartitions as i16, 0, 3),
+            (ApiKey::DeleteGroups as i16, 0, 2),
             (ApiKey::DescribeCluster as i16, 0, 2),
+            (ApiKey::ConsumerGroupHeartbeat as i16, 0, 1),
+            (ApiKey::ConsumerGroupDescribe as i16, 0, 1),
             (ApiKey::DescribeTopicPartitions as i16, 0, 0),
         ],
-        "the APIs of the cluster, the log and the classic groups, in the order of their keys"
+        "the APIs of the cluster, the log and the groups of both protocols, in the order of their keys"
     );
 
     // Then it asks for the metadata of every topic.
@@ -427,12 +430,12 @@ fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<(
     assert_eq!(versions.error_code, ResponseError::UnsupportedVersion.code());
     assert_ne!(versions.api_keys.len(), 0);
 
-    // The consumer protocol is not advertised until the broker coordinates its groups.
+    // Transactions are not advertised: the broker ends the connection of a client that ends one.
     let heartbeat = Request::new(
-        1,
+        4,
         2,
         Some("orders"),
-        &gaslightmq_wire::messages::ConsumerGroupHeartbeatRequest::default(),
+        &gaslightmq_wire::messages::EndTxnRequest::default(),
     )?;
     let call = CallId::FIRST.next();
     let outputs = broker.handle(Input::Request(BackendRequest::new(
@@ -453,7 +456,7 @@ fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<(
     assert_eq!(
         failure.to_string(),
         "the connection to the cluster ended before the answer arrived: \
-         the broker closed the connection: the broker does not speak ConsumerGroupHeartbeat v1"
+         the broker closed the connection: the broker does not speak EndTxn v4"
     );
     Ok(())
 }

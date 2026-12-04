@@ -25,12 +25,55 @@ impl MemberIds {
             }
         }
     }
+
+    /// The next member ID that is a UUID as Kafka writes its own: 22 characters of URL-safe base64, as a coordinator
+    /// of the consumer protocol makes up for a member of version 0 that brings none.
+    /// Kafka takes no UUID whose text starts with a dash, and this takes none either.
+    pub(crate) fn next_uuid(&mut self, taken: impl Fn(&MemberId) -> bool) -> MemberId {
+        loop {
+            self.made = self.made.wrapping_add(1);
+            let (high, low) = bits(self.made);
+            let mut bytes = [0; 16];
+            bytes[..8].copy_from_slice(&high.to_be_bytes());
+            bytes[8..].copy_from_slice(&low.to_be_bytes());
+            let text = base64_url(&bytes);
+            if text.starts_with('-') {
+                continue;
+            }
+            if let Ok(id) = MemberId::new(text)
+                && !taken(&id)
+            {
+                return id;
+            }
+        }
+    }
+}
+
+/// The 128 bits of a UUID made from `seed`, as two halves.
+fn bits(seed: u64) -> (u64, u64) {
+    let high = mix(seed);
+    (high, mix(high ^ seed))
+}
+
+/// Bytes in URL-safe base64 without padding, as Kafka writes a UUID.
+fn base64_url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = chunk.iter().enumerate().fold(0u32, |word, (index, byte)| {
+            word | (u32::from(*byte) << (16 - 8 * index))
+        });
+        for index in 0..=chunk.len() {
+            let sextet = (word >> (18 - 6 * index)) & 0x3F;
+            text.push(char::from(ALPHABET[sextet as usize]));
+        }
+    }
+    text
 }
 
 /// A UUID of version 4 in the text form of Java's `UUID.toString`, made from `seed`.
 fn uuid(seed: u64) -> String {
-    let high = mix(seed);
-    let low = mix(high ^ seed);
+    let (high, low) = bits(seed);
     let high = (high & !0xF000) | 0x4000;
     let low = (low & !(0b11 << 62)) | (0b10 << 62);
     format!(
@@ -73,6 +116,20 @@ mod tests {
         let one = first.next("", |_| false);
         assert_eq!(one, second.next("", |_| false));
         assert_ne!(one, first.next("", |_| false));
+    }
+
+    #[test]
+    fn a_uuid_member_id_is_22_characters_of_url_safe_base64() {
+        let mut ids = MemberIds::default();
+        let id = ids.next_uuid(|_| false);
+        assert_eq!(id.as_str().len(), 22);
+        assert!(
+            id.as_str()
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+            "{id}"
+        );
+        assert_eq!(base64_url(b"foobarbazqux1234"), "Zm9vYmFyYmF6cXV4MTIzNA");
     }
 
     #[test]

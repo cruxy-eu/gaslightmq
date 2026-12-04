@@ -15,17 +15,16 @@ use crate::response::{code, text};
 
 /// The operations that a client may do on a group of a cluster without an authorizer: `READ`, `DELETE` and
 /// `DESCRIBE`, as the bits of Kafka's `AclOperation` codes 3, 6 and 8.
-const GROUP_OPERATIONS: i32 = (1 << 3) | (1 << 6) | (1 << 8);
+pub(crate) const GROUP_OPERATIONS: i32 = (1 << 3) | (1 << 6) | (1 << 8);
 
 /// What `DescribeGroups` writes when nobody asked for the authorized operations: Kafka's `Integer.MIN_VALUE`.
-const OPERATIONS_NOT_ASKED: i32 = i32::MIN;
+pub(crate) const OPERATIONS_NOT_ASKED: i32 = i32::MIN;
 
 /// The state of a group, as Kafka names it.
 fn state(group: &Group) -> &'static str {
     match group.members() {
         Some(GroupMembers::Classic(classic)) => classic_state(classic),
-        Some(GroupMembers::Consumer(consumer)) if consumer.members.is_empty() => "Empty",
-        Some(GroupMembers::Consumer(_)) => "Stable",
+        Some(GroupMembers::Consumer(consumer)) => consumer.state().name(),
         None => "Empty",
     }
 }

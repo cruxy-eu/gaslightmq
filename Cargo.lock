@@ -2580,6 +2580,7 @@ dependencies = [
  "gaslightmq_kernel",
  "gaslightmq_wire",
  "gaslightmq_world",
+ "regex",
 ]
 
 [[package]]

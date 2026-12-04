@@ -33,6 +33,9 @@ pub struct ClusterConfigs {
     pub group_consumer_session_timeout: Duration,
     /// `group.consumer.heartbeat.interval.ms`: how often a member of the consumer protocol sends a heartbeat.
     pub group_consumer_heartbeat_interval: Duration,
+    /// `group.consumer.assignors`: the assignors that a member of the consumer protocol may ask for.
+    /// The first one assigns the partitions of a group whose members ask for none.
+    pub group_consumer_assignors: Vec<ConsumerAssignor>,
 }
 
 impl Default for ClusterConfigs {
@@ -48,7 +51,37 @@ impl Default for ClusterConfigs {
             group_max_session_timeout: Duration::from_mins(30),
             group_consumer_session_timeout: Duration::from_secs(45),
             group_consumer_heartbeat_interval: Duration::from_secs(5),
+            group_consumer_assignors: vec![ConsumerAssignor::Uniform, ConsumerAssignor::Range],
         }
+    }
+}
+
+/// An assignor that a broker of Kafka has built in for the consumer protocol, as `group.consumer.assignors` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ConsumerAssignor {
+    /// `uniform`: every member gets as many partitions as the others, give or take one,
+    /// and keeps as many of those it had as it can.
+    Uniform,
+    /// `range`: each member gets a range of the partitions of each topic that it subscribes to,
+    /// and keeps as many of those it had as it can.
+    Range,
+}
+
+impl ConsumerAssignor {
+    /// Every assignor that Kafka has built in.
+    pub const ALL: [ConsumerAssignor; 2] = [ConsumerAssignor::Uniform, ConsumerAssignor::Range];
+
+    /// The name of the assignor, as a member asks for it and as `group.consumer.assignors` lists it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Uniform => "uniform",
+            Self::Range => "range",
+        }
+    }
+
+    /// The assignor that Kafka has built in under `name`, if there is one.
+    pub fn named(name: &str) -> Option<ConsumerAssignor> {
+        Self::ALL.into_iter().find(|assignor| assignor.name() == name)
     }
 }
 

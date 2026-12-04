@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_world::{ClassicGroupState, Node, World};
+use gaslightmq_world::{ClassicGroupState, Group, MemberState, Node, World};
 
 use crate::answer::Settled;
-use crate::coordination::{Coordination, Step, Timeouts};
+use crate::consumer::{ConsumerCoordination, ConsumerDeadline, fence, topics_of};
+use crate::coordination::{Coordination, Deadline, Step, Timeouts};
 use crate::member_id::MemberIds;
 use crate::response::join_error;
 use crate::response::sync_error;
@@ -33,8 +34,18 @@ use crate::response::sync_error;
 ///   and a group that an incident rebalances waits for its members to join again.
 #[derive(Debug, Clone)]
 pub struct GroupCoordinator {
+    /// The groups of the classic protocol.
     pub(crate) groups: BTreeMap<GroupId, Coordination>,
+    /// The groups of the consumer protocol.
+    pub(crate) consumers: BTreeMap<GroupId, ConsumerCoordination>,
     pub(crate) member_ids: MemberIds,
+}
+
+/// A deadline of a group of either protocol.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Due {
+    Classic(Deadline),
+    Consumer(ConsumerDeadline),
 }
 
 impl Default for GroupCoordinator {
@@ -48,6 +59,7 @@ impl GroupCoordinator {
     pub fn new() -> Self {
         Self {
             groups: BTreeMap::new(),
+            consumers: BTreeMap::new(),
             member_ids: MemberIds::default(),
         }
     }
@@ -63,11 +75,20 @@ impl GroupCoordinator {
 
     /// The next instant at which a wait or a session ends, or `None` when nothing waits.
     pub fn waits_until(&self) -> Option<Instant> {
-        self.groups
-            .values()
-            .filter_map(Coordination::next_deadline)
-            .map(|(at, _)| at)
-            .min()
+        self.next_due().map(|(at, _, _)| at)
+    }
+
+    /// Every deadline of every group, the first one first: by its instant, then by its group.
+    fn next_due(&self) -> Option<(Instant, GroupId, Due)> {
+        let classic = self.groups.iter().filter_map(|(id, run)| {
+            run.next_deadline()
+                .map(|(at, deadline)| (at, id.clone(), Due::Classic(deadline)))
+        });
+        let consumer = self.consumers.iter().filter_map(|(id, run)| {
+            run.next_deadline()
+                .map(|(at, deadline)| (at, id.clone(), Due::Consumer(deadline)))
+        });
+        classic.chain(consumer).min()
     }
 
     /// Move the coordinators to `now`: end every wait and every session that is over by then, in the order of their
@@ -75,22 +96,48 @@ impl GroupCoordinator {
     pub fn advance_to(&mut self, world: &mut World, now: Instant) -> Settled {
         let mut settled = Settled::nothing();
         let timeouts = Timeouts::of(world.configs());
-        loop {
-            let next = self
-                .groups
-                .iter()
-                .filter_map(|(id, run)| run.next_deadline().map(|(at, deadline)| (at, id.clone(), deadline)))
-                .filter(|(at, _, _)| *at <= now)
-                .min();
-            let Some((at, id, deadline)) = next else { break };
-            let Some(run) = self.groups.get_mut(&id) else { break };
-            let Some(group) = world.group_mut(&id).and_then(|group| group.classic_mut()) else {
-                self.groups.remove(&id);
-                continue;
-            };
-            Step::new(&id, group, run, timeouts, at, &mut settled).expire(deadline);
+        while let Some((at, id, due)) = self.next_due().filter(|(at, _, _)| *at <= now) {
+            match due {
+                Due::Classic(deadline) => {
+                    let Some(run) = self.groups.get_mut(&id) else { break };
+                    let Some(group) = world.group_mut(&id).and_then(|group| group.classic_mut()) else {
+                        self.groups.remove(&id);
+                        continue;
+                    };
+                    Step::new(&id, group, run, timeouts, at, &mut settled).expire(deadline);
+                }
+                Due::Consumer(deadline) => self.expire_consumer(world, &id, deadline, &mut settled),
+            }
         }
         settled
+    }
+
+    /// What happens when a deadline of a group of the consumer protocol comes: the member is fenced.
+    fn expire_consumer(&mut self, world: &mut World, id: &GroupId, deadline: ConsumerDeadline, settled: &mut Settled) {
+        let topics = topics_of(world);
+        let Some(run) = self.consumers.get_mut(id) else { return };
+        let Some(group) = world.group_mut(id).and_then(Group::consumer_mut) else {
+            self.consumers.remove(id);
+            return;
+        };
+        let member = match deadline {
+            ConsumerDeadline::Session(member) => {
+                run.sessions.remove(&member);
+                Some(member).filter(|member| group.members.contains_key(member))
+            }
+            ConsumerDeadline::Revocation(member) => {
+                let revocation = run.revocations.remove(&member);
+                let late = group.members.get(&member).is_some_and(|known| {
+                    known.state == MemberState::UnrevokedPartitions
+                        && revocation.is_some_and(|revocation| revocation.epoch == known.epoch)
+                });
+                late.then_some(member)
+            }
+        };
+        if let Some(member) = member {
+            fence(group, run, &member, &topics);
+            settled.groups_changed = true;
+        }
     }
 
     /// Read what an incident changed in the World at `now`, and answer the calls that it ended.
@@ -100,7 +147,10 @@ impl GroupCoordinator {
         for id in &ids {
             self.reconcile(world, id, now, &mut settled);
         }
-        self.groups.retain(|id, _| world.group(id).is_some());
+        self.groups
+            .retain(|id, _| world.group(id).is_some_and(|group| group.consumer().is_none()));
+        self.consumers
+            .retain(|id, _| world.group(id).is_some_and(|group| group.consumer().is_some()));
         settled
     }
 
@@ -120,6 +170,20 @@ impl GroupCoordinator {
             return;
         };
         let host = world.node(coordinator).filter(|node| !node.is_down()).map(Node::id);
+        if let Some(group) = world.group(id).and_then(Group::consumer) {
+            let session_timeout = world.configs().group_consumer_session_timeout;
+            let run = self
+                .consumers
+                .entry(id.clone())
+                .or_insert_with(|| ConsumerCoordination::hosted_on(None));
+            if run.hosted_on != host {
+                *run = ConsumerCoordination::hosted_on(host);
+                if host.is_some() {
+                    run.load(group, session_timeout, now);
+                }
+            }
+            return;
+        }
         let Some(group) = world.group_mut(id).and_then(|group| group.classic_mut()) else {
             return;
         };

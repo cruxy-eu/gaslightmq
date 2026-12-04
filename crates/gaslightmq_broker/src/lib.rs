@@ -30,10 +30,10 @@
 //! # What the broker routes
 //!
 //! It routes the requests of the log to [`ClusterLog`](gaslightmq_sim_log::ClusterLog): Produce, Fetch,
-//! `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords` and `InitProducerId`. It routes those of the classic groups
-//! to [`GroupCoordinator`](gaslightmq_sim_group::GroupCoordinator): `JoinGroup`, `SyncGroup`, `Heartbeat`,
-//! `LeaveGroup`, `OffsetCommit`, `OffsetFetch`, `DescribeGroups` and `ListGroups`.
-//! The consumer protocol and `DeleteGroups` come later, and until then the broker does not advertise them.
+//! `ListOffsets`, `OffsetForLeaderEpoch`, `DeleteRecords` and `InitProducerId`. It routes those of the groups of both
+//! protocols to [`GroupCoordinator`](gaslightmq_sim_group::GroupCoordinator): `JoinGroup`, `SyncGroup`, `Heartbeat`,
+//! `LeaveGroup`, `ConsumerGroupHeartbeat`, `ConsumerGroupDescribe`, `OffsetCommit`, `OffsetFetch`, `DescribeGroups`,
+//! `ListGroups` and `DeleteGroups`.
 //!
 //! A call that waits is answered in a later step, under its call ID:
 //!

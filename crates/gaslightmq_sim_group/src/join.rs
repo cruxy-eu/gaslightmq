@@ -119,13 +119,19 @@ impl GroupCoordinator {
         };
 
         let Some(group) = world.group_mut(&id).and_then(|group| group.classic_or_insert()) else {
-            // A group of the consumer protocol takes no member of the classic protocol.
+            // A group of the consumer protocol with members takes no member of the classic protocol.
             return refuse(ErrorCode::INCONSISTENT_GROUP_PROTOCOL);
         };
         if !speaks(group, &joining) {
             return refuse(ErrorCode::INCONSISTENT_GROUP_PROTOCOL);
         }
-        let Self { groups, member_ids } = self;
+        let Self {
+            groups,
+            consumers,
+            member_ids,
+        } = self;
+        // A group of the consumer protocol without members became this group.
+        consumers.remove(&id);
         let run = groups
             .entry(id.clone())
             .or_insert_with(|| Coordination::hosted_on(Some(node)));
