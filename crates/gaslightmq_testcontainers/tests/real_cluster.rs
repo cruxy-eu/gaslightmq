@@ -21,7 +21,7 @@ use gaslightmq_control_api::selector::{Condition, Conditions};
 use gaslightmq_kafka_client_api::ClientError;
 use gaslightmq_kafka_client_native::{KafkaProducer, ProducerConfiguration};
 use gaslightmq_test_kafka::{ContainerNetwork, KafkaCluster, NetworkListener, NewTopic};
-use gaslightmq_testcontainers::{GaslightMqContainer, GaslightMqContainerStartError, GaslightMqImage};
+use gaslightmq_testcontainers::{GaslightMqContainer, GaslightMqContainerStartError, GaslightMqImage, Reached, rule};
 use gaslightmq_wire::{Offset, Partition, Record, ResponseError};
 
 /// Example 09: a rule that loses one in ten acknowledgements of the order topics.
@@ -212,6 +212,73 @@ async fn a_container_in_front_of_several_brokers_runs_its_environment_in_the_run
     assert_eq!(written, [Ok(Offset::new(0)), Ok(Offset::new(0)), Ok(Offset::new(0))]);
     stream.close().await;
     gaslight.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_proxy_reached_on_the_network_names_its_brokers_to_a_client_in_another_container_of_it() -> anyhow::Result<()>
+{
+    let network = ContainerNetwork::unique("restore-test");
+    // The containers of the network reach broker 1 of the cluster under its alias, and the others on the next ports.
+    let kafka = NetworkListener::unique("kafka", PORT_ON_THE_NETWORK);
+    let cluster = KafkaCluster::plaintext()
+        .with_network(&network, kafka.clone())
+        .start()
+        .await?;
+    let orders = cluster.topics().create("orders").await?;
+    // The name of a container is unique on the machine, as the name of the network is.
+    let hostname = format!("gaslight-{}", network.name());
+    let gaslight = GaslightMqContainer::proxy_in_front_of(kafka.to_string().parse()?)
+        .reached_on_network(network.name(), &hostname)
+        .start()
+        .await?;
+    // The client in another container of the network is a second proxy, which the test reaches on the machine.
+    // It follows the brokers that the first one names to it under its hostname.
+    let client = GaslightMqContainer::proxy_in_front_of(gaslight.bootstrap_servers().parse()?)
+        .with_network(network.name())
+        .start()
+        .await?;
+    let producer = KafkaProducer::from(client.bootstrap());
+    let placed = Record::new("placed").with_key("o-1").with_timestamp(PLACED_AT);
+
+    // The proxy on the network refuses every Produce, through its control plane, which the container publishes.
+    gaslight
+        .rules()
+        .arm(rule! { selector: { api: Produce }, action: { lie: refusal, error: TOPIC_AUTHORIZATION_FAILED } })
+        .await?;
+    let refused = producer
+        .send(orders.name().as_str(), Partition::new(0), std::slice::from_ref(&placed))
+        .await;
+
+    assert_eq!(gaslight.bootstrap_servers(), format!("{hostname}:9092"));
+    assert_eq!(
+        refused,
+        Err(ClientError::Refused {
+            error: ResponseError::TopicAuthorizationFailed
+        })
+    );
+    assert_eq!(orders.partition(0).records().await?, []);
+    client.stop().await;
+    gaslight.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_proxy_reached_on_a_network_that_the_configuration_does_not_name_starts_no_container() -> anyhow::Result<()> {
+    let mut configuration = GaslightMqContainer::proxy_in_front_of(NO_CLUSTER.parse()?);
+    configuration.reached = Reached::OnTheNetwork {
+        hostname: "gaslight".to_owned(),
+    };
+
+    // The configuration is checked before any container starts, so this needs no image either.
+    let started = configuration.start().await;
+
+    match started {
+        Err(GaslightMqContainerStartError::ContainerNotStarted { reason }) => {
+            assert!(reason.contains("names no network"), "{reason}");
+        }
+        other => anyhow::bail!("a proxy reached on no network started: {other:?}"),
+    }
     Ok(())
 }
 

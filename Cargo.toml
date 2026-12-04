@@ -208,7 +208,9 @@ tempfile = "3"
 thiserror = "2"
 # Only `gaslightmq_testcontainers` names it: it starts the image of GaslightMQ next to a test, and nothing of it is in
 # the API of the crate. No TLS: it reaches the container runtime of the machine on its socket.
-testcontainers = { version = "0.28", default-features = false }
+# Both 0.27 and 0.28: a project that holds testcontainers-modules is on 0.27, and one lockfile holds one bollard.
+# This lockfile holds 0.27 and the one of example 13 holds 0.28, so CI builds against both.
+testcontainers = { version = ">=0.27, <0.29", default-features = false }
 tokio = "1"
 # Only `gaslightmq_control_client` names it, for the WebSocket from a native target. Plain `ws`: no TLS.
 tokio-tungstenite = "0.30"
