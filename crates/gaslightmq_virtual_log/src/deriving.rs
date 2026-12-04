@@ -11,13 +11,7 @@ use gaslightmq_schema::ValuePath;
 /// One step of the `SplitMix64` generator: `mix(x)` of the deriving function.
 ///
 /// Every sum and product wraps around.
-///
-/// ```
-/// use gaslightmq_virtual_log::deriving::mix;
-///
-/// assert_eq!(mix(0), 0xe220_a839_7b1d_cdaf);
-/// ```
-pub const fn mix(x: u64) -> u64 {
+pub(crate) const fn mix(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -25,14 +19,7 @@ pub const fn mix(x: u64) -> u64 {
 }
 
 /// FNV-1a at 64 bits over the bytes of the text in UTF-8: `hash(text)` of the deriving function.
-///
-/// ```
-/// use gaslightmq_virtual_log::deriving::hash;
-///
-/// assert_eq!(hash(""), 0xcbf2_9ce4_8422_2325);
-/// assert_eq!(hash("orders"), 0x0012_5d92_50be_8b4c);
-/// ```
-pub fn hash(text: &str) -> u64 {
+pub(crate) fn hash(text: &str) -> u64 {
     text.bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
     })
@@ -40,14 +27,7 @@ pub fn hash(text: &str) -> u64 {
 
 /// `derive(a, b, c, …)` of the deriving function: `mix` of the first number, and then `mix` of the result xor each
 /// next one.
-///
-/// ```
-/// use gaslightmq_virtual_log::deriving::{derive, mix};
-///
-/// assert_eq!(derive(7, &[]), mix(7));
-/// assert_eq!(derive(7, &[2]), mix(mix(7) ^ 2));
-/// ```
-pub fn derive(first: u64, rest: &[u64]) -> u64 {
+pub(crate) fn derive(first: u64, rest: &[u64]) -> u64 {
     rest.iter().fold(mix(first), |derived, next| mix(derived ^ next))
 }
 
@@ -97,12 +77,15 @@ impl Seed {
         TopicId::from_wire(uuid_bytes(draw))
     }
 
-    /// The sixteen bytes of the ID of the cluster of the world of that name, or of a world without a name:
+    /// The ID of the cluster of the world of that name, or of a world without a name:
     /// `derive(seed, hash("cluster-id"), hash(name))`, as `{{uuid}}` writes them, with the empty text for no name.
     ///
     /// Kafka writes them in base64 for URLs, without padding.
-    pub fn cluster_id(self, world: Option<&str>) -> [u8; 16] {
-        uuid_bytes(derive(self.0, &[hash("cluster-id"), hash(world.unwrap_or(""))]))
+    pub fn cluster_id(self, world: Option<&str>) -> ClusterId {
+        ClusterId::from_bytes(uuid_bytes(derive(
+            self.0,
+            &[hash("cluster-id"), hash(world.unwrap_or(""))],
+        )))
     }
 }
 
@@ -164,3 +147,32 @@ pub(crate) fn uuid_text(draw: u64) -> String {
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The golden vectors of `mix` and `hash` in `world.md` § Golden vectors.
+    #[test]
+    fn mix_and_hash_give_their_golden_values() {
+        assert_eq!(mix(0), 0xe220_a839_7b1d_cdaf);
+        assert_eq!(mix(7), 0x63cb_e1e4_5932_0dd7);
+        assert_eq!(hash(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(hash("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(hash("orders"), 0x0012_5d92_50be_8b4c);
+        assert_eq!(hash("/customer"), 0x6928_8b51_82c7_d486);
+        assert_eq!(hash("/amount"), 0x50fa_8430_56a7_cde2);
+        assert_eq!(hash("key"), 0x3dc9_4a19_365b_10ec);
+        assert_eq!(
+            mix(0x1348_35d8_ae1b_e024),
+            0x8013_15df_79dd_153b,
+            "mix of the draw of `/ref`"
+        );
+    }
+
+    #[test]
+    fn derive_mixes_each_next_number_in() {
+        assert_eq!(derive(7, &[]), mix(7));
+        assert_eq!(derive(7, &[2, 3]), mix(mix(mix(7) ^ 2) ^ 3));
+    }
+}

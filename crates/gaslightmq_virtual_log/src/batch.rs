@@ -75,12 +75,13 @@ impl VirtualBatch {
     }
 
     /// The batch as Kafka writes one: the current format of a record batch, no compression, the timestamps of its
-    /// records as create times, no producer and no sequence.
+    /// records as create times, no producer and no sequence, and the leader epoch that the partition had at its
+    /// first offset.
     ///
     /// # Errors
     ///
     /// An [`UnwritableBatch`] when a record is too large for the format of a record batch.
-    pub fn encode(&self) -> Result<Bytes, UnwritableBatch> {
+    pub fn encode(&self, leader_epoch: LeaderEpoch) -> Result<Bytes, UnwritableBatch> {
         let records: Vec<Record> = self
             .records
             .iter()
@@ -94,9 +95,11 @@ impl VirtualBatch {
                 }
             })
             .collect();
-        RecordBatch::new(records).encode().map_err(|error| UnwritableBatch {
-            reason: error.to_string(),
-        })
+        RecordBatch::new(records)
+            .encode_as_leader(LeaderEpoch::to_wire(Some(leader_epoch)))
+            .map_err(|error| UnwritableBatch {
+                reason: error.to_string(),
+            })
     }
 }
 

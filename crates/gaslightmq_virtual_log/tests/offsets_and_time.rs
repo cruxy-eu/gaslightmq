@@ -159,8 +159,10 @@ fn a_batch_is_written_as_kafka_writes_one() {
         .expect("records")
         .expect("a batch");
 
-    let bytes = batch.encode().expect("a batch that fits");
+    let bytes = batch.encode(LeaderEpoch::from(3)).expect("a batch that fits");
 
+    assert_eq!(&bytes[12..16], &3_i32.to_be_bytes(), "the leader epoch");
+    assert_eq!(&bytes[53..57], &(-1_i32).to_be_bytes(), "no sequence");
     let decoded = RecordBatch::decode_all(&bytes).expect("a record batch");
     assert_eq!(decoded.len(), 1);
     let records = &decoded[0].records;

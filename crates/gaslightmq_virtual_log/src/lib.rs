@@ -12,7 +12,7 @@
 //! | [`TemplateSource`], [`SchemaSource`], [`FilePath`] | A template or a schema: the path of its file, or itself. |
 //! | [`Template`], [`TemplateText`], [`Placeholder`] | A template, read from its text; one string of it; one placeholder. |
 //! | [`Lists`], [`List`], [`ListName`] | The named lists of a world definition, which `{{pick}}` takes from. |
-//! | [`Seed`], [`RecordNumber`], [`deriving`] | The deriving function, from which every value that looks random comes. |
+//! | [`Seed`], [`RecordNumber`] | The deriving function, from which every value that looks random comes, and the IDs that the World derives with it. |
 //! | [`VirtualTopic`] | The virtual records of one topic: where they lie, when they arrive, their batches and their values. |
 //! | [`VirtualBatch`], [`VirtualRecord`] | A batch of virtual records, and the bytes a Fetch answers with. |
 //!
@@ -21,9 +21,8 @@
 //!
 //! The crate reads no file: a world names the files of its templates and schemas, and hands over their texts.
 
-pub mod deriving;
-
 mod batch;
+mod deriving;
 mod lists;
 mod placeholder;
 mod records;

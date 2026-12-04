@@ -9,7 +9,6 @@ use std::num::NonZeroU32;
 use gaslightmq_clock::{Instant, UtcInstant};
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_schema::{Value, ValuePath};
-use gaslightmq_virtual_log::deriving::{hash, mix};
 use gaslightmq_virtual_log::{
     BatchSize, List, ListName, Lists, RecordValues, Seed, Template, TemplateText, VirtualRecords, VirtualTopic,
     WorldTopic,
@@ -54,18 +53,6 @@ fn example_02() -> VirtualTopic {
         &lists,
     )
     .expect("the topic of example 02")
-}
-
-#[test]
-fn mix_and_hash_give_their_golden_values() {
-    assert_eq!(mix(0), 0xe220_a839_7b1d_cdaf);
-    assert_eq!(mix(7), 0x63cb_e1e4_5932_0dd7);
-    assert_eq!(hash(""), 0xcbf2_9ce4_8422_2325);
-    assert_eq!(hash("a"), 0xaf63_dc4c_8601_ec8c);
-    assert_eq!(hash("orders"), 0x0012_5d92_50be_8b4c);
-    assert_eq!(hash("/customer"), 0x6928_8b51_82c7_d486);
-    assert_eq!(hash("/amount"), 0x50fa_8430_56a7_cde2);
-    assert_eq!(hash("key"), 0x3dc9_4a19_365b_10ec);
 }
 
 /// One row of the table of example 02: a record of partition 0.
@@ -166,9 +153,8 @@ fn the_record_at_offset_41_of_partition_2_draws_its_golden_values() {
     let record = Seed::new(7).record(&orders(), PartitionNumber::from(2), Offset::from(41));
     assert_eq!(record.value(), 0xb9cd_cf03_fe79_08fc);
 
-    let reference = record.draw(&ValuePath::from_pointer("/ref"), 0);
-    assert_eq!(reference, 0x1348_35d8_ae1b_e024);
-    assert_eq!(mix(reference), 0x8013_15df_79dd_153b);
+    // `mix` of the draw of `/ref` is `801315df79dd153b`: the second half of the UUID of the test below.
+    assert_eq!(record.draw(&ValuePath::from_pointer("/ref"), 0), 0x1348_35d8_ae1b_e024);
 
     assert_eq!(
         record.draw(&ValuePath::from_pointer("/price"), 0),
@@ -219,13 +205,10 @@ fn the_ids_of_the_world_are_the_golden_ones() {
     assert_eq!(uuid(topic_id.as_bytes()), "208470bc-41d6-4a79-8ea1-340327529937");
 
     assert_eq!(
-        base64_for_urls(&Seed::new(7).cluster_id(Some("orders-world"))),
+        Seed::new(7).cluster_id(Some("orders-world")).to_string(),
         "BdoTmaWXRK-i_lgFwYKMMg"
     );
-    assert_eq!(
-        base64_for_urls(&Seed::default().cluster_id(None)),
-        "vXQGyqEpR0eMWuddtPYgIw"
-    );
+    assert_eq!(Seed::default().cluster_id(None).to_string(), "vXQGyqEpR0eMWuddtPYgIw");
 }
 
 /// The made-up values of the first two records of example 06, which the schema makes from these draws.
@@ -288,19 +271,4 @@ fn uuid(bytes: &[u8; 16]) -> String {
         &hex[16..20],
         &hex[20..]
     )
-}
-
-/// Base64 for URLs without padding, as Kafka writes a cluster ID.
-fn base64_for_urls(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut text = String::new();
-    for chunk in bytes.chunks(3) {
-        let bits = chunk.iter().enumerate().fold(0_u32, |bits, (index, byte)| {
-            bits | (u32::from(*byte) << (16 - 8 * index))
-        });
-        for index in 0..=chunk.len() {
-            text.push(char::from(ALPHABET[(bits >> (18 - 6 * index) & 0x3f) as usize]));
-        }
-    }
-    text
 }

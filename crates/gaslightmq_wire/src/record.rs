@@ -2,7 +2,7 @@ use bytes::{Bytes, BytesMut};
 use indexmap::IndexMap;
 use kafka_protocol::protocol::StrBytes;
 use kafka_protocol::records::{
-    Compression, NO_PARTITION_LEADER_EPOCH, NO_PRODUCER_EPOCH, NO_PRODUCER_ID, Record as KafkaRecord,
+    Compression, NO_PARTITION_LEADER_EPOCH, NO_PRODUCER_EPOCH, NO_PRODUCER_ID, NO_SEQUENCE, Record as KafkaRecord,
     RecordBatchDecoder, RecordBatchEncoder, RecordEncodeOptions, TimestampType,
 };
 
@@ -118,6 +118,26 @@ impl RecordBatch {
     /// An [`EncodeError`] when a record is too large for the format, or
     /// compressing the batch fails.
     pub fn encode(&self) -> Result<Bytes, EncodeError> {
+        self.encode_with(NO_PARTITION_LEADER_EPOCH, 0)
+    }
+
+    /// Encode as one batch of the current format, version 2, as the leader of a partition keeps it in its log and
+    /// a Fetch answers with it: with the leader epoch that the partition had at the batch's first offset, and,
+    /// since no producer wrote it, no sequence.
+    ///
+    /// Offsets and timestamps are as for [`encode`](Self::encode).
+    ///
+    /// # Errors
+    ///
+    /// An [`EncodeError`] when a record is too large for the format, or
+    /// compressing the batch fails.
+    pub fn encode_as_leader(&self, leader_epoch: i32) -> Result<Bytes, EncodeError> {
+        self.encode_with(leader_epoch, NO_SEQUENCE)
+    }
+
+    /// Encode with that leader epoch, the first record at the sequence `base_sequence` and each next one at the
+    /// next sequence.
+    fn encode_with(&self, leader_epoch: i32, base_sequence: i32) -> Result<Bytes, EncodeError> {
         if self.records.is_empty() {
             return Ok(Bytes::new());
         }
@@ -126,7 +146,14 @@ impl RecordBatch {
             .records
             .iter()
             .zip(0i32..)
-            .map(|(record, sequence)| to_kafka(record, base + i64::from(sequence), sequence))
+            .map(|(record, index)| {
+                to_kafka(
+                    record,
+                    base + i64::from(index),
+                    leader_epoch,
+                    base_sequence.wrapping_add(index),
+                )
+            })
             .collect();
         let options = RecordEncodeOptions {
             version: 2,
@@ -178,7 +205,7 @@ impl FromIterator<Record> for RecordBatch {
     }
 }
 
-fn to_kafka(record: &Record, next_offset: i64, sequence: i32) -> KafkaRecord {
+fn to_kafka(record: &Record, next_offset: i64, leader_epoch: i32, sequence: i32) -> KafkaRecord {
     let mut headers = IndexMap::new();
     for header in &record.headers {
         headers.insert(StrBytes::from_string(header.key.clone()), header.value.clone());
@@ -186,7 +213,7 @@ fn to_kafka(record: &Record, next_offset: i64, sequence: i32) -> KafkaRecord {
     KafkaRecord {
         transactional: false,
         control: false,
-        partition_leader_epoch: NO_PARTITION_LEADER_EPOCH,
+        partition_leader_epoch: leader_epoch,
         producer_id: NO_PRODUCER_ID,
         producer_epoch: NO_PRODUCER_EPOCH,
         timestamp_type: TimestampType::Creation,
@@ -406,6 +433,39 @@ mod tests {
 
         let error = RecordBatch::decode_all(&bytes.freeze()).unwrap_err();
         assert!(error.to_string().starts_with("cannot decode record batch: "), "{error}");
+    }
+
+    /// The batch header of the current format: the leader epoch at byte 12, the base sequence at byte 53.
+    fn leader_epoch_and_base_sequence(batch: &[u8]) -> (i32, i32) {
+        let int = |at: usize| i32::from_be_bytes(batch[at..at + 4].try_into().expect("four bytes"));
+        (int(12), int(53))
+    }
+
+    #[test]
+    fn a_batch_encodes_without_a_leader_epoch_and_numbers_its_records_from_zero() {
+        let bytes = RecordBatch::new(orders()).encode().unwrap();
+
+        assert_eq!(leader_epoch_and_base_sequence(&bytes), (NO_PARTITION_LEADER_EPOCH, 0));
+    }
+
+    #[test]
+    fn a_batch_as_a_leader_keeps_it_has_its_leader_epoch_and_no_sequence() {
+        let batch = RecordBatch::new(vec![
+            Record::new("a").with_offset(40u64).with_timestamp(1_000),
+            Record::new("b").with_timestamp(1_001),
+        ]);
+
+        let bytes = batch.encode_as_leader(7).unwrap();
+
+        assert_eq!(leader_epoch_and_base_sequence(&bytes), (7, NO_SEQUENCE));
+        let decoded = RecordBatch::decode_all(&bytes).unwrap();
+        assert_eq!(decoded.len(), 1, "one batch");
+        let offsets: Vec<u64> = decoded[0].records.iter().map(|r| r.offset.unwrap().value()).collect();
+        assert_eq!(offsets, [40, 41]);
+        let mut plain = BytesMut::from(&batch.encode().unwrap()[..]);
+        plain[12..16].copy_from_slice(&7_i32.to_be_bytes());
+        assert_ne!(&bytes[..], &plain[..], "the base sequence differs, under the checksum");
+        assert_eq!(bytes.len(), plain.len());
     }
 
     #[test]
