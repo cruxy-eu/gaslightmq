@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 
 use bytes::Bytes;
 use gaslightmq_clock::{Duration, Instant, UtcInstant};
-use gaslightmq_incident::PartitionCount;
+use gaslightmq_incident::{Incident, PartitionCount, RecordCount};
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
 use gaslightmq_virtual_log::Rate;
@@ -17,6 +17,9 @@ use crate::support::{ExampleTwo, PartitionRequests};
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
 const LIST_OFFSETS_V9: i16 = 9;
+
+/// A record as a consumer reads it: its offset, its timestamp and its value.
+type ReadRecord = (Option<u64>, Option<i64>, Option<Bytes>);
 
 #[test]
 fn a_consumer_reads_the_golden_records_of_example_02_at_offset_thirty_million() -> anyhow::Result<()> {
@@ -218,5 +221,91 @@ fn a_produced_record_lies_between_the_arriving_batches_and_keeps_its_place() -> 
     let listed = log.list_offsets(&mut world, asked, &clicks_0.list_offsets(&[start + 110]));
     let partition = &listed.topics[0].partitions[0];
     assert_eq!((partition.offset, partition.timestamp), (6, start + 120));
+    Ok(())
+}
+
+#[test]
+fn records_that_an_incident_appends_form_one_batch_and_a_truncated_log_takes_the_next_arriving_ones()
+-> anyhow::Result<()> {
+    let clicks: TopicName = "clicks".parse()?;
+    let clicks_0 = clicks.partition(PartitionNumber::from(0));
+    let broker = BrokerId::from(1);
+    let fifty_a_second = Rate::per_second(NonZeroU64::new(50).ok_or_else(|| anyhow::anyhow!("fifty"))?);
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16]))
+            .starting_at(UtcInstant::new(ExampleTwo::START)?)
+            .with_topic(
+                TopicStart::new(clicks, TopicId::new([2; 16])?).with_records(TopicRecords::Virtual { existing: 0 }),
+            ),
+    )?;
+    let log = ClusterLog::new().with_virtual_topic(ExampleTwo::clicks(fifty_a_second));
+    let start = i64::try_from(ExampleTwo::START)?;
+    let at = |millis: u64| Instant::ZERO + Duration::from_millis(millis);
+
+    // At 250 ms, ten records are there. Twenty more arrive at once, at offsets 10 to 29, with the time of the incident.
+    log.arrive(&mut world, at(250));
+    let twenty = Incident::RecordsAppended {
+        partition: clicks_0.clone(),
+        count: RecordCount::new(20)?,
+    };
+    world.apply(twenty, at(250))?;
+    // At 700 ms, the clock catches up with them: the records after them arrive at offsets 30 to 34.
+    // Then the log loses offset 12 on, and the records of the next tick take the offsets from 12 on.
+    log.arrive(&mut world, at(700));
+    world.apply(
+        Incident::LogTruncated {
+            partition: clicks_0.clone(),
+            to: Offset::from(12),
+        },
+        at(700),
+    )?;
+
+    let asked = Asked {
+        node: broker,
+        version: FETCH_V12,
+        at: at(800),
+    };
+    let Fetched::Answer(fetched) = log.fetch(&mut world, asked, clicks_0.fetch_at(10)) else {
+        anyhow::bail!("a Fetch that waits for no time does not wait");
+    };
+    let batches = RecordBatch::decode_all(&fetched.responses[0].partitions[0].records.clone().unwrap_or_default())?;
+    let read: Vec<Vec<ReadRecord>> = batches
+        .into_iter()
+        .map(|batch| {
+            batch
+                .records
+                .into_iter()
+                .map(|record| {
+                    (
+                        record.offset.map(|offset| offset.value()),
+                        record.timestamp,
+                        record.value,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let click = |offset: u64, after: i64| {
+        (
+            Some(offset),
+            Some(start + after),
+            Some(Bytes::from(format!(r#"{{"id":"click-{offset}"}}"#))),
+        )
+    };
+    assert_eq!(
+        read,
+        [
+            // What is left of the batch of the incident.
+            vec![click(10, 250), click(11, 250)],
+            // Arriving records 35 to 39 of the partition, at the values of offsets 12 to 16 and their own times.
+            vec![
+                click(12, 720),
+                click(13, 740),
+                click(14, 760),
+                click(15, 780),
+                click(16, 800)
+            ],
+        ]
+    );
     Ok(())
 }

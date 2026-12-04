@@ -154,6 +154,15 @@ impl ClusterLog {
         self
     }
 
+    /// Bring the virtual records that arrived by `now` into the logs of the World: the batches that are there at the
+    /// last tick of the clock of the World.
+    ///
+    /// Every call of the log does this first. Whoever changes the World otherwise, as an incident does, does it
+    /// before, so that records that arrived by then lie before what the incident adds.
+    pub fn arrive(&self, world: &mut World, now: Instant) {
+        self.topics.arrive(world, now);
+    }
+
     /// Append the batch of each partition of a Produce to its log, after the virtual records that arrived by then.
     pub fn produce(&self, world: &mut World, asked: Asked, request: &ProduceRequest) -> ProduceResponse {
         self.topics.arrive(world, asked.at);
