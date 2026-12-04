@@ -172,7 +172,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
         Request::new(HEARTBEAT_V1, 2, Some("consumer-1"), &join(FIRST_MEMBER))?,
     );
     let joined: ConsumerGroupHeartbeatResponse = response_of(&outputs, first_join)?.body()?;
-    assert_eq!(joined.error_code, 0, "{joined:?}");
+    assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
     assert_eq!(joined.member_epoch, 1);
     assert_eq!(assigned(&joined), Some(vec![0, 1, 2, 3]));
     assert!(changed(&outputs), "the group changed: {outputs:?}");
@@ -220,7 +220,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
         Request::new(HEARTBEAT_V1, 5, Some("consumer-1"), &beat(FIRST_MEMBER, 2, &[0, 1])?)?,
     );
     let first: ConsumerGroupHeartbeatResponse = response_of(&outputs, alive)?.body()?;
-    assert_eq!(first.error_code, 0);
+    assert_eq!(first.error_code, ErrorCode::to_wire(None));
     let outputs = broker.step(Duration::from_secs(5));
     assert!(changed(&outputs), "the second member left: {outputs:?}");
 
@@ -256,7 +256,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
         Request::new(HEARTBEAT_V1, 7, Some("consumer-1"), &beat(FIRST_MEMBER, -1, &[])?)?,
     );
     let left: ConsumerGroupHeartbeatResponse = response_of(&outputs, leave)?.body()?;
-    assert_eq!((left.error_code, left.member_epoch), (0, -1));
+    assert_eq!((left.error_code, left.member_epoch), (ErrorCode::to_wire(None), -1));
     let (delete, outputs) = ask(
         &mut broker,
         FIRST_CONSUMER,
@@ -268,7 +268,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
         )?,
     );
     let deleted: DeleteGroupsResponse = response_of(&outputs, delete)?.body()?;
-    assert_eq!(deleted.results[0].error_code, 0);
+    assert_eq!(deleted.results[0].error_code, ErrorCode::to_wire(None));
     assert!(changed(&outputs));
     Ok(())
 }

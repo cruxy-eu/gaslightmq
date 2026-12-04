@@ -128,7 +128,7 @@ fn one_member_joins_and_gets_every_partition() -> anyhow::Result<()> {
     let joined = coordinator.consumer_group_heartbeat(&mut world, &arrived_at(Instant::ZERO)?, &join(FIRST_MEMBER));
 
     let response = joined.response;
-    assert_eq!(response.error_code, 0, "{response:?}");
+    assert_eq!(response.error_code, ErrorCode::to_wire(None), "{response:?}");
     assert_eq!(response.member_id.as_deref(), Some(FIRST_MEMBER));
     assert_eq!(response.member_epoch, 1);
     assert_eq!(response.heartbeat_interval_ms, HEARTBEAT_INTERVAL_MS);
@@ -151,7 +151,7 @@ fn a_member_gives_up_partitions_before_another_takes_them() -> anyhow::Result<()
         let response = coordinator
             .consumer_group_heartbeat(world, &arrived_at(seconds(at))?, request)
             .response;
-        assert_eq!(response.error_code, 0, "{response:?}");
+        assert_eq!(response.error_code, ErrorCode::to_wire(None), "{response:?}");
         anyhow::Ok(response)
     };
     heartbeat(&mut world, 0, &join(FIRST_MEMBER))?;
@@ -227,7 +227,7 @@ fn a_member_that_leaves_frees_its_partitions() -> anyhow::Result<()> {
     coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 1, &[0, 1])?);
 
     let left = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, -1, &[])?);
-    assert_eq!(left.response.error_code, 0);
+    assert_eq!(left.response.error_code, ErrorCode::to_wire(None));
     assert_eq!(left.response.member_epoch, -1);
     assert!(left.settled.groups_changed);
     assert_eq!(consumer_group(&world)?.epoch, GroupEpoch(3));
@@ -301,14 +301,24 @@ fn a_static_member_leaves_for_now_and_comes_back_with_its_partitions() -> anyhow
     // The member leaves for now, with the epoch -2.
     let away = beat(FIRST_MEMBER, -2, &[])?.with_instance_id(Some(text(STATIC_INSTANCE)));
     let left = coordinator.consumer_group_heartbeat(&mut world, &start, &away);
-    assert_eq!(left.response.error_code, 0, "{:?}", left.response);
+    assert_eq!(
+        left.response.error_code,
+        ErrorCode::to_wire(None),
+        "{:?}",
+        left.response
+    );
     assert_eq!(left.response.member_epoch, -2);
     let group = consumer_group(&world)?;
     assert_eq!(group.epoch, GroupEpoch(1), "the group keeps its epoch");
 
     // It comes back under a new member ID, and takes its place and its partitions in the same epoch.
     let back = coordinator.consumer_group_heartbeat(&mut world, &start, &join_static(SECOND_MEMBER));
-    assert_eq!(back.response.error_code, 0, "{:?}", back.response);
+    assert_eq!(
+        back.response.error_code,
+        ErrorCode::to_wire(None),
+        "{:?}",
+        back.response
+    );
     assert_eq!(back.response.member_epoch, 1);
     assert_eq!(assigned(&back.response), Some(vec![0, 1, 2, 3]));
     let group = consumer_group(&world)?;
@@ -344,7 +354,7 @@ fn describe_tells_the_epochs_the_assignor_and_the_assignments() -> anyhow::Resul
     let [payments, refunds] = described.groups.as_slice() else {
         anyhow::bail!("two groups: {described:?}");
     };
-    assert_eq!(payments.error_code, 0);
+    assert_eq!(payments.error_code, ErrorCode::to_wire(None));
     assert_eq!(payments.group_state.as_str(), "Reconciling");
     assert_eq!(payments.group_epoch, 2);
     assert_eq!(payments.assignment_epoch, 2);
@@ -385,7 +395,7 @@ fn a_heartbeat_after_the_coordinator_moved_is_not_coordinator() -> anyhow::Resul
         ..arrived_at(Instant::ZERO)?
     };
     let joined = coordinator.consumer_group_heartbeat(&mut world, &on_third, &join(FIRST_MEMBER));
-    assert_eq!(joined.response.error_code, 0);
+    assert_eq!(joined.response.error_code, ErrorCode::to_wire(None));
 
     let moved_at = seconds(10);
     world.apply(
@@ -418,7 +428,7 @@ fn a_heartbeat_after_the_coordinator_moved_is_not_coordinator() -> anyhow::Resul
         },
         &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
     );
-    assert_eq!(new.response.error_code, 0, "{:?}", new.response);
+    assert_eq!(new.response.error_code, ErrorCode::to_wire(None), "{:?}", new.response);
     assert_eq!(new.response.member_epoch, 1);
     Ok(())
 }
@@ -471,7 +481,7 @@ fn delete_groups_deletes_a_group_without_members() -> anyhow::Result<()> {
 
     coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, -1, &[])?);
     let deleted = coordinator.delete_groups(&mut world, &deleting, &delete);
-    assert_eq!(deleted.response.results[0].error_code, 0);
+    assert_eq!(deleted.response.results[0].error_code, ErrorCode::to_wire(None));
     assert!(deleted.settled.groups_changed);
     assert!(
         world
@@ -559,6 +569,6 @@ fn a_member_commits_offsets_in_its_own_epoch() -> anyhow::Result<()> {
         ErrorCode::STALE_MEMBER_EPOCH.value()
     );
     let committed = coordinator.commit_offsets(&mut world, &committing, &commit(1));
-    assert_eq!(committed.topics[0].partitions[0].error_code, 0);
+    assert_eq!(committed.topics[0].partitions[0].error_code, ErrorCode::to_wire(None));
     Ok(())
 }

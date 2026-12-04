@@ -29,6 +29,14 @@
 //!
 //! A group speaks one protocol. A group without members takes a member of either, and a group with members refuses
 //! one of the other protocol, as Kafka does when `group.consumer.migration.policy` allows no migration.
+//! That is not Kafka's default yet: Kafka's default, `bidirectional`, takes a member of the other protocol into a
+//! group with members and migrates the group online. It comes with the second part of this work.
+//!
+//! A member that subscribes with a regular expression subscribes to every topic whose whole name it matches, as
+//! Kafka matches with RE2/J. This crate matches with the same syntax of RE2, with one difference that the coordinator
+//! knows of: RE2/J takes `\Q...\E` for literal text and this does not, so such an expression is
+//! `INVALID_REGULAR_EXPRESSION` here. Classes such as `\d` match Unicode here and ASCII in RE2/J, which makes no
+//! difference on topic names, whose characters are ASCII.
 //!
 //! # A call that waits
 //!

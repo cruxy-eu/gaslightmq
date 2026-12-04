@@ -285,7 +285,7 @@ impl GroupCoordinator {
                 }
                 if request.member_epoch == LEAVE_STATIC_EPOCH {
                     if let Some(member) = group.members.get_mut(&known) {
-                        member.away = true;
+                        member.left_temporarily = true;
                         member.pending_revocation = Assignment::new();
                     }
                     run.revocations.remove(&known);
@@ -342,7 +342,7 @@ fn existing_member(
         let Some(member) = group.members.get(&known) else {
             return Ok(Existing::New);
         };
-        if !member.away {
+        if !member.left_temporarily {
             return Err(Refusal::with(
                 ErrorCode::UNRELEASED_INSTANCE_ID,
                 format!(
@@ -354,7 +354,7 @@ fn existing_member(
         let mut member = member.clone();
         member.epoch = gaslightmq_world::MemberEpoch(0);
         member.previous_epoch = gaslightmq_world::MemberEpoch(0);
-        member.away = false;
+        member.left_temporarily = false;
         if known == *member_id {
             return Ok(Existing::Known(member));
         }
@@ -480,7 +480,7 @@ pub(crate) fn preferred_assignor(group: &ConsumerGroup, assignors: &[ConsumerAss
 
 /// The epoch of a member as the protocol writes it: `-2` for a static member that left for now.
 pub(crate) fn wire_epoch(member: &ConsumerMember) -> i32 {
-    if member.away {
+    if member.left_temporarily {
         LEAVE_STATIC_EPOCH
     } else {
         i32::try_from(member.epoch.0).unwrap_or(i32::MAX)

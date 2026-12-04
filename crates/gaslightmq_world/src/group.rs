@@ -318,7 +318,7 @@ pub struct ConsumerMember {
     pub state: MemberState,
     /// Whether the member is a static member that left for now, with the epoch `-2`.
     /// It keeps its place and its partitions until its instance comes back or its session ends.
-    pub away: bool,
+    pub left_temporarily: bool,
     /// The `group.instance.id` of a static member.
     pub instance: Option<GroupInstanceId>,
     /// The `client.rack` of the member.
@@ -346,7 +346,7 @@ pub struct ConsumerMember {
 impl ConsumerMember {
     /// Whether the member has every partition of the target assignment of `epoch`, in that epoch.
     pub fn reconciled_to(&self, epoch: GroupEpoch) -> bool {
-        self.state == MemberState::Stable && !self.away && self.epoch == MemberEpoch(epoch.0)
+        self.state == MemberState::Stable && !self.left_temporarily && self.epoch == MemberEpoch(epoch.0)
     }
 }
 
