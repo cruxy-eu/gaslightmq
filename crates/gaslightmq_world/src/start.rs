@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use gaslightmq_clock::UtcInstant;
+use gaslightmq_clock::{UtcInstant, UtcInstantError};
 use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_virtual_log::Seed;
@@ -13,6 +13,24 @@ use crate::log::StoredBatch;
 
 /// The instant at which the clock of a World starts when its definition names none: `2026-01-01T00:00:00Z`.
 const DEFAULT_START_MILLIS: u64 = 1_767_225_600_000;
+
+/// The instant at which the clock of a World starts when its definition names none.
+pub(crate) fn default_start() -> UtcInstant {
+    UtcInstant::new(DEFAULT_START_MILLIS).unwrap_or(UtcInstant::LAST)
+}
+
+/// Reads an instant as a world writes it: in UTC, to the millisecond, as `2026-01-01T00:00:00.000Z`, or to the
+/// second, as `2026-01-01T00:00:00Z`.
+pub(crate) fn instant_of(text: &str) -> Result<UtcInstant, UtcInstantError> {
+    match text.strip_suffix('Z') {
+        Some(seconds) if !seconds.contains('.') => format!("{seconds}.000Z").parse().map_err(|error| match error {
+            UtcInstantError::NotAnInstant { .. } => UtcInstantError::NotAnInstant { input: text.to_owned() },
+            UtcInstantError::BeforeTheEpoch { .. } => UtcInstantError::BeforeTheEpoch { input: text.to_owned() },
+            other @ UtcInstantError::AfterYear9999 { .. } => other,
+        }),
+        _ => text.parse(),
+    }
+}
 
 /// The start of a World: the broker nodes, the topics and the groups that are there when it starts.
 ///
@@ -60,7 +78,7 @@ impl WorldStart {
         Self {
             cluster_id,
             seed: Seed::default(),
-            start: UtcInstant::new(DEFAULT_START_MILLIS).unwrap_or(UtcInstant::LAST),
+            start: default_start(),
             nodes: vec![BrokerId::from(1)],
             configs: ClusterConfigs::default(),
             topics: Vec::new(),

@@ -1,0 +1,313 @@
+//! A world definition as the file of a world writes it: every key, with its default, and the worlds of the examples.
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use gaslightmq_definition_text::DefinitionText;
+use gaslightmq_incident::PartitionCount;
+use gaslightmq_kernel::prelude::*;
+use gaslightmq_schema::{Format, Value};
+use gaslightmq_virtual_log::{
+    FilePath, List, ListName, Lists, Rate, Records, SchemaSource, Seed, Source, TemplateSource, TemplateText,
+    VirtualRecords,
+};
+use gaslightmq_world::prelude::*;
+use gaslightmq_world::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+use serde_json::json;
+
+/// The world of example 11, as the definition holds it.
+fn orders_world() -> WorldDefinition {
+    let text = |items: &[&str]| List::new(items.iter().map(|item| Value::from(*item))).expect("a list");
+    let lists = Lists::new([
+        (
+            ListName::new("customers").expect("a list name"),
+            text(&["acme", "globex", "initech", "umbrella", "hooli"]),
+        ),
+        (
+            ListName::new("currencies").expect("a list name"),
+            text(&["EUR", "USD", "GBP"]),
+        ),
+    ])
+    .expect("lists of their own names");
+    let order_schema = || Some(SchemaSource::File(FilePath::new("schemas/order.avsc")));
+    let eu = VirtualRecords::new(100_000_000, Some(Rate::per_second(50.try_into().expect("fifty"))))
+        .expect("existing and arriving records")
+        .with_template(TemplateSource::File(FilePath::new("templates/order.json")))
+        .with_key(TemplateText::new("order-{{seq}}").expect("a key"));
+    let us = VirtualRecords::new(5_000_000, None).expect("existing records");
+    let six = PartitionCount::new(6).expect("six");
+    let three = NonZeroU32::new(3).expect("three");
+    WorldDefinition::new(WorldName::new("orders-world").expect("a world name"))
+        .with_seed(Seed::new(7))
+        .starting_at("2026-01-01T00:00:00.000Z".parse().expect("an instant"))
+        .with_brokers(Brokers::count(3).expect("three broker nodes"))
+        .with_lists(lists)
+        .with_topic(
+            TopicDefinition::new(TopicName::new("orders.eu").expect("a topic name"))
+                .with_partitions(six)
+                .with_replication(three)
+                .with_records(
+                    Records::with_schema_of(Source::Virtual(eu), Format::Avro, order_schema(), None)
+                        .expect("records with a schema"),
+                ),
+        )
+        .with_topic(
+            TopicDefinition::new(TopicName::new("orders.us").expect("a topic name"))
+                .with_partitions(six)
+                .with_replication(three)
+                .with_records(
+                    Records::with_schema_of(Source::Virtual(us), Format::Avro, order_schema(), None)
+                        .expect("records with a schema"),
+                ),
+        )
+        .with_topic(
+            TopicDefinition::new(TopicName::new("payments.settled").expect("a topic name"))
+                .with_partitions(PartitionCount::new(3).expect("three"))
+                .with_records(Records::new(Source::File(FilePath::new("data/payments.jsonl"))).expect("a data file")),
+        )
+        .with_topic(
+            TopicDefinition::new(TopicName::new("audit.log").expect("a topic name"))
+                .with_partitions(PartitionCount::ONE),
+        )
+        .with_group(GroupId::new("analytics-etl").expect("a group ID"))
+}
+
+#[test]
+fn the_world_of_example_11_reads_as_the_definition_that_it_writes() {
+    let file = include_str!("../../../examples/11-complete-orders-setup/gaslight/worlds/orders-world.yaml");
+
+    let world: WorldDefinition = DefinitionText::new(file).read().expect("the world of example 11 reads");
+
+    assert_eq!(world, orders_world());
+}
+
+#[test]
+fn every_example_world_reads() {
+    let files = [
+        include_str!("../../../examples/01-fixed-records/worlds/payments-world.yaml"),
+        include_str!("../../../examples/02-virtual-records/worlds/orders-world.yaml"),
+        include_str!("../../../examples/03-live-traffic/worlds/orders-world.yaml"),
+        include_str!("../../../examples/04-errors-on-a-topic/worlds/orders-world.yaml"),
+        include_str!("../../../examples/05-delays-for-one-client/worlds/orders-world.yaml"),
+        include_str!("../../../examples/06-avro-and-schema-registry/worlds/orders-world.yaml"),
+        include_str!("../../../examples/07-scenario-step-by-step/worlds/orders-world.yaml"),
+        include_str!("../../../examples/08-broker-node-goes-down/worlds/orders-world.yaml"),
+        include_str!("../../../examples/10-several-environments/worlds/orders-world.yaml"),
+        include_str!("../../../examples/11-complete-orders-setup/gaslight/worlds/orders-world.yaml"),
+    ];
+
+    for file in files {
+        let read: Result<WorldDefinition, _> = DefinitionText::new(file).read();
+        assert!(read.is_ok(), "{file}\n{read:?}");
+    }
+}
+
+#[test]
+fn a_world_with_a_name_alone_has_every_default() {
+    let world: WorldDefinition = serde_json::from_value(json!({ "name": "empty" })).expect("a world reads");
+
+    assert_eq!(
+        world,
+        WorldDefinition::new(WorldName::new("empty").expect("a world name"))
+    );
+    assert_eq!(world.seed(), Seed::new(0));
+    assert_eq!(world.start().to_string(), "2026-01-01T00:00:00.000Z");
+    assert_eq!(world.brokers().ids(), [BrokerId::from(1)]);
+    assert_eq!(*world.configs(), ClusterConfigs::default());
+    assert!(world.lists().is_empty() && world.topics().is_empty() && world.groups().is_empty());
+}
+
+#[test]
+fn a_world_writes_its_keys_in_the_order_of_the_table_and_reads_back_as_itself() {
+    let configs = ClusterConfigs {
+        auto_create_topics_enable: false,
+        num_partitions: PartitionCount::new(3).expect("three"),
+        group_consumer_session_timeout: Duration::from_secs(10),
+        group_consumer_migration_policy: MigrationPolicy::Upgrade,
+        ..ClusterConfigs::default()
+    };
+    let topic_configs = TopicConfigs {
+        max_message_bytes: Some(4096),
+        message_timestamp_type: TimestampType::LogAppendTime,
+        ..TopicConfigs::default()
+    };
+    let world = WorldDefinition::new(WorldName::new("orders-world").expect("a world name"))
+        .with_title(WorldTitle::new("The order cluster").expect("a world title"))
+        .with_seed(Seed::new(7))
+        .with_brokers(Brokers::list([BrokerId::from(0), BrokerId::from(1)]).expect("two IDs"))
+        .with_configs(configs)
+        .with_topic(
+            TopicDefinition::new(TopicName::new("audit.log").expect("a topic name")).with_configs(topic_configs),
+        )
+        .with_group(GroupId::new("analytics-etl").expect("a group ID"));
+
+    let written = serde_json::to_value(&world).expect("a world writes");
+
+    assert_eq!(
+        written,
+        json!({
+            "name": "orders-world",
+            "title": "The order cluster",
+            "seed": 7,
+            "start": "2026-01-01T00:00:00.000Z",
+            "brokers": [0, 1],
+            "configs": {
+                "auto.create.topics.enable": false,
+                "num.partitions": 3,
+                "group.consumer.session.timeout.ms": 10000,
+                "group.consumer.migration.policy": "upgrade",
+            },
+            "topics": [{
+                "name": "audit.log",
+                "configs": { "max.message.bytes": 4096, "message.timestamp.type": "LogAppendTime" },
+            }],
+            "groups": [{ "name": "analytics-etl" }],
+        })
+    );
+    let text = serde_json::to_string(&world).expect("a world writes");
+    let places: Vec<usize> = [
+        "name", "title", "seed", "start", "brokers", "configs", "topics", "groups",
+    ]
+    .iter()
+    .map(|key| text.find(&format!("\"{key}\":")).expect("the key is written"))
+    .collect();
+    assert!(places.is_sorted(), "{text}");
+    assert_eq!(
+        serde_json::from_value::<WorldDefinition>(written).expect("a world reads"),
+        world
+    );
+}
+
+#[test]
+fn every_property_of_the_cluster_reads_by_its_name_in_kafka() {
+    let world: WorldDefinition = serde_json::from_value(json!({
+        "name": "tuned",
+        "configs": {
+            "auto.create.topics.enable": "false",
+            "num.partitions": 6,
+            "default.replication.factor": 3,
+            "message.max.bytes": 2048,
+            "min.insync.replicas": 2,
+            "group.initial.rebalance.delay.ms": 0,
+            "group.min.session.timeout.ms": 1000,
+            "group.max.session.timeout.ms": "60000",
+            "group.consumer.session.timeout.ms": 30000,
+            "group.consumer.heartbeat.interval.ms": 1000,
+            "group.consumer.assignors": "range, uniform",
+            "group.consumer.migration.policy": "DISABLED",
+        },
+    }))
+    .expect("a world reads");
+
+    assert_eq!(
+        *world.configs(),
+        ClusterConfigs {
+            auto_create_topics_enable: false,
+            num_partitions: PartitionCount::new(6).expect("six"),
+            default_replication_factor: NonZeroU32::new(3).expect("three"),
+            message_max_bytes: 2048,
+            min_insync_replicas: NonZeroU32::new(2).expect("two"),
+            group_initial_rebalance_delay: Duration::ZERO,
+            group_min_session_timeout: Duration::from_secs(1),
+            group_max_session_timeout: Duration::from_mins(1),
+            group_consumer_session_timeout: Duration::from_secs(30),
+            group_consumer_heartbeat_interval: Duration::from_secs(1),
+            group_consumer_assignors: vec![ConsumerAssignor::Range, ConsumerAssignor::Uniform],
+            group_consumer_migration_policy: MigrationPolicy::Disabled,
+        }
+    );
+}
+
+#[test]
+fn a_key_or_a_property_that_the_tables_do_not_have_is_a_reading_error() {
+    let read = |world: serde_json::Value| {
+        DefinitionText::<WorldDefinition>::new(world.to_string())
+            .read()
+            .expect_err("a reading error")
+            .to_string()
+    };
+
+    assert_eq!(
+        read(json!({ "name": "w", "clock": "fast" })),
+        "clock: unknown field `clock`, expected one of name, title, seed, start, brokers, configs, lists, topics, \
+         groups at line 1, column 2"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "configs": { "log.retention.ms": 1000 } })),
+        "configs: `log.retention.ms` is no property of the cluster that the broker acts on"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "cleanup.policy": "compact" } }] })),
+        "topics[0].configs: `cleanup.policy` is no property of a topic that the broker acts on"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "topics": [{ "name": "t", "retention": 3 }] })),
+        "topics[0].retention: unknown field `retention`, expected one of name, partitions, replication, configs, \
+         records at line 1, column 35"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "brokers": [1, 1] })),
+        "brokers: broker 1 is named twice"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "brokers": 0 })),
+        "brokers: a world has at least one broker node"
+    );
+    assert_eq!(
+        read(json!({ "name": "W" })),
+        "name: world name \"W\" holds 'W' at position 0, which is no lowercase letter, digit or hyphen"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "configs": { "num.partitions": -1 } })),
+        "configs: `num.partitions` is a whole number of at least 0, and not -1"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "groups": [{ "id": "g" }] })),
+        "groups[0].id: unknown field `id`, expected one of name at line 1, column 13"
+    );
+}
+
+#[test]
+fn a_topic_with_a_property_that_the_broker_only_keeps_cannot_be_written() {
+    let mut configs = TopicConfigs::default();
+    configs.others.insert("cleanup.policy".to_owned(), "compact".to_owned());
+    let world = WorldDefinition::new(WorldName::new("w").expect("a world name"))
+        .with_topic(TopicDefinition::new(TopicName::new("t").expect("a topic name")).with_configs(configs));
+
+    assert_eq!(
+        serde_json::to_value(&world).expect_err("an error").to_string(),
+        "`cleanup.policy` is no property of a topic that the broker acts on, so a world cannot hold it"
+    );
+}
+
+#[test]
+fn a_template_and_a_schema_can_stand_in_the_world_itself() {
+    let world: WorldDefinition = DefinitionText::new(
+        "name: inline\n\
+         topics:\n  \
+           - name: orders\n    \
+             records:\n      \
+               schema: { type: object, properties: { id: { type: string } } }\n      \
+               template:\n        \
+                 id: \"order-{{seq}}\"\n      \
+               existing: 1000\n",
+    )
+    .read()
+    .expect("a world reads");
+
+    assert_eq!(world.files(), Vec::<FilePath>::new());
+    let records = world.topics()[0].records().expect("records");
+    assert!(matches!(records.schema(), Some(SchemaSource::Inline(_))));
+}
+
+#[test]
+fn a_world_names_each_file_of_its_topics_once() {
+    assert_eq!(
+        orders_world().files(),
+        [
+            FilePath::new("data/payments.jsonl"),
+            FilePath::new("schemas/order.avsc"),
+            FilePath::new("templates/order.json"),
+        ]
+    );
+}

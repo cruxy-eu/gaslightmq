@@ -58,6 +58,7 @@ members = [
     "crates/gaslightmq_workspace",
     "crates/gaslightmq_workspace_fs",
     "crates/gaslightmq_world",
+    "crates/gaslightmq_world/conformance",
     "crates/gaslightmq_definition/*",
     "crates/gaslightmq_kafka_client/*",
     "crates/gmq",
@@ -132,6 +133,7 @@ gaslightmq_wire_edit = { path = "crates/gaslightmq_wire_edit" }
 gaslightmq_workspace = { path = "crates/gaslightmq_workspace" }
 gaslightmq_workspace_fs = { path = "crates/gaslightmq_workspace_fs" }
 gaslightmq_world = { path = "crates/gaslightmq_world" }
+gaslightmq_world_conformance = { path = "crates/gaslightmq_world/conformance" }
 # Only tests and examples use it: they return `anyhow::Result<()>`. No crate names it in its API or outside them.
 anyhow = "1"
 arc-swap = "1"

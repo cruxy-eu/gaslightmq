@@ -418,6 +418,8 @@ Consumers find the schema in a [schema registry](../architecture/backends.md#sch
   The types of a template are known without making a record: each placeholder has its type, and the rest is JSON.
   The validation checks that every record of the template fits the schema, and names the field that does not.
   A whole number fits a field that holds decimals.
+  `{{offset}}`, `{{seq}}` and `{{timestamp}}` are whole numbers from 0 up to the highest offset, 2⁶³ − 1, so none of them fits a field of 32 bits.
+  `{{number}}` is a number from its low bound to its high one, `{{pick}}` is one of the items of its list, and a string with more than a placeholder is text of its form.
 - **Only the value has a schema.**
   The key of a record is text.
 

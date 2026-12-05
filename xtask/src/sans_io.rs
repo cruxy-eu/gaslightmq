@@ -140,7 +140,7 @@ const PATHS: [(&[&str], Reach); 6] = [
 /// The segment layout awaits its backing in the same way, in two modules: `storage` hands bytes to the backing and
 /// takes bytes from it, and `memory` is the backing in memory. Its framing, its order of writing, its recovery and its
 /// budgets are held to the rule of every sans-IO crate. The check of a backing is a crate of its own.
-const AWAITS_STORES: [(&str, &[&str]); 16] = [
+const AWAITS_STORES: [(&str, &[&str]); 18] = [
     ("gaslightmq_definition_api", &["store"]),
     ("gaslightmq_definition_conformance", &[]),
     ("gaslightmq_definition_memory", &[]),
@@ -157,6 +157,8 @@ const AWAITS_STORES: [(&str, &[&str]); 16] = [
     ("gaslightmq_surface", &["store"]),
     ("gaslightmq_surface_conformance", &[]),
     ("gaslightmq_workspace", &[]),
+    ("gaslightmq_world", &["store"]),
+    ("gaslightmq_world_conformance", &[]),
 ];
 
 /// Whether a file of a sans-IO crate is code that awaits a store of definitions.

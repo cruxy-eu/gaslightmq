@@ -7,13 +7,35 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The store of the worlds in memory, with the files that it was handed.
+memory = ["dep:gaslightmq_definition_memory"]
+# The written form of a world definition, as the file of a world holds it.
+serde = ["dep:serde", "gaslightmq_clock/serde", "gaslightmq_incident/serde", "gaslightmq_kernel/serde"]
+
 [dependencies]
 bytes.workspace = true
 gaslightmq_clock.workspace = true
+gaslightmq_definition_api.workspace = true
+gaslightmq_definition_memory = { workspace = true, optional = true }
 gaslightmq_incident.workspace = true
 gaslightmq_kernel.workspace = true
+gaslightmq_resource.workspace = true
+# A world reads the schemas of every format that a topic can name.
+gaslightmq_schema = { workspace = true, features = ["json", "avro", "protobuf"] }
 gaslightmq_virtual_log.workspace = true
+# The record batches of a data file, as the World stores them.
+gaslightmq_wire.workspace = true
+serde = { workspace = true, optional = true }
+# The lines of a data file: a JSON value keeps its text.
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+# The executor that drives the store in the tests and the examples. The crate itself needs no runtime.
+futures.workspace = true
+# The files of the examples, read as the files of a workspace are read.
+gaslightmq_definition_text.workspace = true
+gaslightmq_world = { workspace = true, features = ["memory", "serde"] }
+serde_json.workspace = true
