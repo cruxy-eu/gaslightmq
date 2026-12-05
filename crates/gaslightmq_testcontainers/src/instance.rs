@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
 use gaslightmq_control_api::clock::TimeSpan;
@@ -206,23 +206,30 @@ impl fmt::Debug for GaslightMqContainer {
 
 /// Where a container publishes its ports, as the test reaches them.
 struct Published {
-    /// The host of the machine that runs the containers, as the test reaches it: `localhost`, for one.
-    host: String,
-    /// The port of the machine for each port of the container.
+    /// The IPv4 address of the machine that runs the containers, as the test reaches it: `127.0.0.1`, for one.
+    ///
+    /// The ports are the ones that the container runtime publishes on IPv4, so the address is one of IPv4 too: the
+    /// runtime may publish a port of the container on another port for IPv6, and `localhost` may resolve to `::1`
+    /// first.
+    host: Ipv4Addr,
+    /// The port of the machine for each port of the container, on IPv4.
     ports: BTreeMap<u16, u16>,
 }
 
 impl Published {
     /// The address under which the test reaches `port` of the container.
-    async fn address_of(&self, port: u16) -> Result<SocketAddr, String> {
+    fn address_of(&self, port: u16) -> Result<SocketAddr, String> {
         let published = self.ports.get(&port).copied().ok_or_else(|| unpublished(port))?;
-        let mut addresses = tokio::net::lookup_host((self.host.as_str(), published))
-            .await
-            .map_err(|error| format!("the host {} of the containers does not resolve: {error}", self.host))?;
-        addresses
-            .next()
-            .ok_or_else(|| format!("the host {} of the containers names no address", self.host))
+        Ok(SocketAddr::new(IpAddr::V4(self.host), published))
     }
+}
+
+/// The first IPv4 address of `addresses`, which the host of the containers resolves to.
+fn first_ipv4(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<Ipv4Addr> {
+    addresses.into_iter().find_map(|address| match address.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(ip) => ip.to_ipv4_mapped(),
+    })
 }
 
 /// The text of a port of the container that was not published.
@@ -332,8 +339,9 @@ impl GaslightMqContainerConfiguration {
         };
         // On the network, the process names its brokers under its hostname, and reads nothing from its input.
         if self.reached == Reached::OnTheMachine {
-            let advertised = advertised_listeners(self, &published.host, |port| published.ports.get(&port).copied())
-                .map_err(unpublished);
+            let host = published.host.to_string();
+            let advertised =
+                advertised_listeners(self, &host, |port| published.ports.get(&port).copied()).map_err(unpublished);
             let handed = match advertised {
                 Ok(advertised) => hand_over(container.id(), &advertised).await,
                 Err(reason) => Err(reason),
@@ -377,13 +385,12 @@ impl GaslightMqContainerConfiguration {
         let bootstrap = match &self.reached {
             Reached::OnTheMachine => published
                 .address_of(BOOTSTRAP_PORT)
-                .await
                 .map(|address| (address, address.to_string())),
             Reached::OnTheNetwork { hostname } => address_on_the_network(container.id(), self.network.as_deref())
                 .await
                 .map(|address| (address, format!("{hostname}:{BOOTSTRAP_PORT}"))),
         };
-        let addresses = match (bootstrap, published.address_of(CONTROL_PLANE_PORT).await) {
+        let addresses = match (bootstrap, published.address_of(CONTROL_PLANE_PORT)) {
             (Ok(bootstrap), Ok(control_plane)) => (bootstrap, control_plane),
             (Err(reason), _) | (_, Err(reason)) => return Err(not_ready(reason, printed).await),
         };
@@ -451,10 +458,14 @@ async fn published(container: &ContainerAsync<GenericImage>, ports: &[u16]) -> R
             .map_err(|_| unpublished(*port))?;
         published.insert(*port, outside);
     }
-    Ok(Published {
-        host: host.to_string(),
-        ports: published,
-    })
+    let host = host.to_string();
+    let addresses = tokio::net::lookup_host((host.as_str(), 0))
+        .await
+        .map_err(|error| format!("the host {host} of the containers does not resolve: {error}"))?;
+    let host = first_ipv4(addresses).ok_or_else(|| {
+        format!("the host {host} of the containers has no IPv4 address, where its ports are published")
+    })?;
+    Ok(Published { host, ports: published })
 }
 
 /// The bootstrap listener of the container `id` at its address on `network`, as the other containers of the network
@@ -562,5 +573,34 @@ fn image_of_the_environment() -> Result<GaslightMqImage, GaslightMqContainerStar
             .parse()
             .map_err(|error| GaslightMqContainerStartError::InvalidImage { error }),
         _ => Ok(GaslightMqImage::default()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_test_dials_an_ipv4_address_where_localhost_resolves_to_ipv6_first() {
+        // `localhost` on a machine whose Docker publishes a port on `0.0.0.0:32899` and on `[::]:32895`.
+        let localhost: [SocketAddr; 2] = ["[::1]:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()];
+        let published = Published {
+            host: first_ipv4(localhost).unwrap(),
+            ports: BTreeMap::from([(CONTROL_PLANE_PORT, 32_899)]),
+        };
+
+        assert_eq!(
+            published.address_of(CONTROL_PLANE_PORT),
+            Ok("127.0.0.1:32899".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_host_of_ipv6_alone_has_no_address_for_the_ports_of_ipv4() {
+        assert_eq!(first_ipv4(["[::1]:0".parse().unwrap()]), None);
+        assert_eq!(
+            first_ipv4(["[::ffff:10.0.0.7]:0".parse().unwrap()]),
+            Some(Ipv4Addr::new(10, 0, 0, 7))
+        );
     }
 }
