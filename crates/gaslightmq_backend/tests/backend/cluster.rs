@@ -210,7 +210,7 @@ impl Backend for Cluster {
     }
 
     fn incident_support(&self) -> IncidentSupport {
-        IncidentSupport::none().emulates([
+        IncidentSupport::none().applies([
             IncidentKind::BrokerGoesDown,
             IncidentKind::BrokerGoesUnresponsive,
             IncidentKind::BrokerComesBack,

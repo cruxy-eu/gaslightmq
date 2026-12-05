@@ -29,14 +29,16 @@ use gaslightmq_lie::prelude::*;
 use gaslightmq_lie_api::prelude::*;
 use gaslightmq_recording::RecordedBackend;
 use gaslightmq_rule::prelude::*;
+use gaslightmq_schema::Value;
 use gaslightmq_schema_registry::RegistryServerConfiguration;
 use gaslightmq_selector::prelude::*;
+use gaslightmq_trigger::prelude::*;
 use gaslightmq_virtual_log::FilePath;
 use gaslightmq_wire::messages::{DescribeGroupsRequest, GroupId as WireGroupId};
-use gaslightmq_wire::{Offset, Partition, Record, ResponseError};
+use gaslightmq_wire::{Offset as WireOffset, Partition, Record, ResponseError};
 use gaslightmq_workspace::prelude::*;
-use gaslightmq_world::ClusterConfigs;
 use gaslightmq_world::prelude::*;
+use gaslightmq_world::{ClusterConfigs, RecordSource};
 
 /// The world of example 11: three broker nodes, two topics of virtual orders, a topic of payments from a file, and
 /// a topic that holds what clients produce.
@@ -70,6 +72,17 @@ const ORDERS_EU: &str = "orders.eu";
 /// The key of the first order of `orders.eu/0`. The world of example 11 gives that topic the key `order-{{seq}}`,
 /// and the first record of a partition has the sequence number 0.
 const FIRST_ORDER_KEY: &[u8] = b"order-0";
+
+/// The ID of the first order of `orders.eu/0`, which the template of example 11 makes from its sequence number too.
+const FIRST_ORDER_ID: &str = "order-0";
+
+/// Where the log of `orders.eu/0` ends when the World of example 11 starts: a hundred million orders fill the six
+/// partitions of the topic in turn, 16 666 666 each, and one more in each of the first four.
+const EXISTING_IN_ORDERS_EU_0: u32 = 16_666_667;
+
+/// The topic of the world of example 11 whose records are the lines of `data/payments.jsonl`, and its partitions.
+const PAYMENTS_SETTLED: &str = "payments.settled";
+const PAYMENTS_SETTLED_PARTITIONS: u16 = 3;
 
 /// The subjects of the world of example 11: both topics of virtual orders have the schema of `schemas/order.avsc`.
 const ORDER_SUBJECTS: &str = r#"["orders.eu-value","orders.us-value"]"#;
@@ -128,6 +141,11 @@ const TEN_TIMES: Speed = Speed::times(10);
 const SLOW_PRODUCE: TimeSpan = TimeSpan::from_secs(600);
 const SIX_HUNDRED_TIMES: Speed = Speed::times(600);
 
+/// How many records the host of a test gives in one preview, when the test sets it, and how many a test asks for
+/// that wants more than that.
+const THREE_RECORDS: u32 = 3;
+const TEN_RECORDS: u32 = 10;
+
 /// How long a test waits for something that happens at once, before it fails.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -175,16 +193,16 @@ async fn a_client_produces_and_fetches_through_the_proxy_into_the_broker_of_a_wo
         .send(AUDIT_LOG, Partition::new(0), std::slice::from_ref(&audited))
         .await;
     let consumer = KafkaConsumer::from(bootstrap);
-    let read = consumer.fetch(AUDIT_LOG, Partition::new(0), Offset::new(0)).await?;
-    let made_up = consumer.fetch(ORDERS_EU, Partition::new(0), Offset::new(0)).await?;
+    let read = consumer.fetch(AUDIT_LOG, Partition::new(0), WireOffset::new(0)).await?;
+    let made_up = consumer.fetch(ORDERS_EU, Partition::new(0), WireOffset::new(0)).await?;
 
-    assert_eq!(written, Ok(Offset::new(0)));
-    assert_eq!(read, [audited.with_offset(Offset::new(0))]);
+    assert_eq!(written, Ok(WireOffset::new(0)));
+    assert_eq!(read, [audited.with_offset(WireOffset::new(0))]);
     // The broker makes up the orders of the World when a consumer asks for them.
     let first = made_up
         .first()
         .context("orders.eu/0 holds records when the World starts")?;
-    assert_eq!(first.offset, Some(Offset::new(0)));
+    assert_eq!(first.offset, Some(WireOffset::new(0)));
     assert_eq!(first.key.as_deref(), Some(FIRST_ORDER_KEY));
 
     host.stop_all().await;
@@ -229,11 +247,11 @@ async fn a_client_creates_its_topic_in_the_empty_world() -> anyhow::Result<()> {
         .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&payment))
         .await;
     let read = KafkaConsumer::from(bootstrap)
-        .fetch(PAYMENTS, Partition::new(0), Offset::new(0))
+        .fetch(PAYMENTS, Partition::new(0), WireOffset::new(0))
         .await?;
 
-    assert_eq!(written, Ok(Offset::new(0)));
-    assert_eq!(read, [payment.with_offset(Offset::new(0))]);
+    assert_eq!(written, Ok(WireOffset::new(0)));
+    assert_eq!(read, [payment.with_offset(WireOffset::new(0))]);
     host.stop_all().await;
     Ok(())
 }
@@ -291,14 +309,17 @@ async fn an_incident_by_hand_moves_a_leader_and_the_client_follows_it() -> anyho
         .await;
 
     assert_eq!(applied.incident(), &to_broker_2);
-    assert_eq!(before, Ok(Offset::new(0)));
-    assert_eq!(after, Ok(Offset::new(1)));
+    assert_eq!(before, Ok(WireOffset::new(0)));
+    assert_eq!(after, Ok(WireOffset::new(1)));
     let read = KafkaConsumer::from(bootstrap)
-        .fetch(ORDERS, Partition::new(0), Offset::new(0))
+        .fetch(ORDERS, Partition::new(0), WireOffset::new(0))
         .await?;
     assert_eq!(
         read,
-        [placed.with_offset(Offset::new(0)), shipped.with_offset(Offset::new(1))]
+        [
+            placed.with_offset(WireOffset::new(0)),
+            shipped.with_offset(WireOffset::new(1))
+        ]
     );
     // The journal records what the broker applied, with the surface of the request and no revision.
     let journal = host.journal(orders_sim.name(), None)?;
@@ -450,7 +471,7 @@ async fn a_delay_of_a_lie_ends_when_the_clock_of_the_broker_reaches_it() -> anyh
         .set_clock_speed(orders_sim.name(), Speed::REAL_TIME, ChangeSurface::Test)
         .await?;
 
-    assert_eq!(written, Ok(Offset::new(0)));
+    assert_eq!(written, Ok(WireOffset::new(0)));
     assert!(after.at >= before.at + SLOW_PRODUCE.duration(), "{before:?} {after:?}");
     assert!(
         started.elapsed() < SLOW_PRODUCE.duration(),
@@ -625,7 +646,7 @@ async fn a_clock_that_starts_paused_stands_at_the_start_of_its_world_until_someo
         .step_clock(orders_sim.name(), PAST_THE_SESSION, ChangeSurface::Test)
         .await?;
 
-    assert_eq!(written, Ok(Offset::new(0)));
+    assert_eq!(written, Ok(WireOffset::new(0)));
     // The clock stood at the start of the empty World, and stands one step after it.
     assert_eq!(
         stepped,
@@ -906,5 +927,428 @@ async fn an_environment_whose_world_names_files_that_are_not_there_does_not_star
     }
     assert!(reason.starts_with("topics[0].records."), "{reason}");
     assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_of_a_world_is_read_through_the_host() -> anyhow::Result<()> {
+    let files = WorldFiles::new()
+        .with(FilePath::new(ORDER_TEMPLATE.0), ORDER_TEMPLATE.1)
+        .with(FilePath::new(ORDER_SCHEMA.0), ORDER_SCHEMA.1)
+        .with(FilePath::new(SETTLED_PAYMENTS.0), SETTLED_PAYMENTS.1);
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::over(MemoryStores::holding(files)),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
+    host.create(orders_world.clone(), ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    );
+    // The clock stands still, so no order arrives while the test reads.
+    let mut configuration = EnvironmentConfiguration::new(&orders_sim)?;
+    let BackendConfiguration::Simulated(simulated) = &mut configuration.backend else {
+        anyhow::bail!("the environment runs a broker");
+    };
+    simulated.clock_speed = Speed::PAUSED;
+    host.start(configuration).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let orders_eu_0 = TopicPartition::new(ORDERS_EU.parse()?, PartitionNumber::from(0));
+    let audit_log_0 = TopicPartition::new(AUDIT_LOG.parse()?, PartitionNumber::from(0));
+    let audited = Record::new("order o-1 placed")
+        .with_key("o-1")
+        .with_timestamp(PLACED_AT);
+
+    let started = host.world(orders_sim.name()).await?;
+    KafkaProducer::from(bootstrap)
+        .send(AUDIT_LOG, Partition::new(0), std::slice::from_ref(&audited))
+        .await?;
+    host.step_clock(orders_sim.name(), PAST_THE_SESSION, ChangeSurface::Test)
+        .await?;
+    let later = host.world(orders_sim.name()).await?;
+
+    // The World is as its definition starts it, and the host hands the definition out with it.
+    assert_eq!(started.definition.as_deref(), Some(&orders_world));
+    assert_eq!(started.clock.at, Instant::ZERO);
+    assert_eq!(started.clock.speed, Speed::PAUSED);
+    let topics: Vec<&str> = started.world.topics().keys().map(TopicName::as_str).collect();
+    assert_eq!(topics, [AUDIT_LOG, ORDERS_EU, "orders.us", PAYMENTS_SETTLED]);
+    let end_of = |state: &WorldState, partition: &TopicPartition| {
+        state
+            .world
+            .partition(partition)
+            .map(|found| found.log().high_watermark())
+    };
+    assert_eq!(
+        end_of(&started, &orders_eu_0),
+        Some(Offset::from(EXISTING_IN_ORDERS_EU_0))
+    );
+    assert_eq!(end_of(&started, &audit_log_0), Some(Offset::from(0)));
+    assert!(started.world.groups().contains_key(ANALYTICS_ETL));
+    // What a client produced is there, and so are the orders that arrived while the clock stepped.
+    assert_eq!(later.clock.at, Instant::ZERO + PAST_THE_SESSION.duration());
+    assert_eq!(end_of(&later, &audit_log_0), Some(Offset::from(1)));
+    assert!(
+        end_of(&later, &orders_eu_0) > Some(Offset::from(EXISTING_IN_ORDERS_EU_0)),
+        "{:?}",
+        end_of(&later, &orders_eu_0)
+    );
+    let source_of = |topic: &str| later.world.topics().get(topic).map(gaslightmq_world::Topic::source);
+    assert_eq!(source_of(AUDIT_LOG), Some(RecordSource::Produced));
+    assert_eq!(source_of(ORDERS_EU), Some(RecordSource::Virtual));
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_preview_reads_the_records_of_a_partition_and_decodes_what_its_topic_says_how() -> anyhow::Result<()> {
+    let files = WorldFiles::new()
+        .with(FilePath::new(ORDER_TEMPLATE.0), ORDER_TEMPLATE.1)
+        .with(FilePath::new(ORDER_SCHEMA.0), ORDER_SCHEMA.1)
+        .with(FilePath::new(SETTLED_PAYMENTS.0), SETTLED_PAYMENTS.1);
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::over(MemoryStores::holding(files)),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
+    host.create(orders_world, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    );
+    let mut configuration = EnvironmentConfiguration::new(&orders_sim)?;
+    let BackendConfiguration::Simulated(simulated) = &mut configuration.backend else {
+        anyhow::bail!("the environment runs a broker");
+    };
+    simulated.clock_speed = Speed::PAUSED;
+    host.start(configuration).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let audited = Record::new("order o-1 placed")
+        .with_key("o-1")
+        .with_timestamp(PLACED_AT);
+    KafkaProducer::from(bootstrap)
+        .send(AUDIT_LOG, Partition::new(0), std::slice::from_ref(&audited))
+        .await?;
+    let orders_eu_0 = TopicPartition::new(ORDERS_EU.parse()?, PartitionNumber::from(0));
+    let audit_log_0 = TopicPartition::new(AUDIT_LOG.parse()?, PartitionNumber::from(0));
+
+    let orders = host
+        .preview_records(orders_sim.name(), &orders_eu_0, Offset::from(0), 2)
+        .await?;
+    let audit = host
+        .preview_records(orders_sim.name(), &audit_log_0, Offset::from(0), TEN_RECORDS)
+        .await?;
+    let mut payments = Vec::new();
+    for partition in 0..PAYMENTS_SETTLED_PARTITIONS {
+        let settled = TopicPartition::new(PAYMENTS_SETTLED.parse()?, PartitionNumber::from(partition));
+        let preview = host
+            .preview_records(orders_sim.name(), &settled, Offset::from(0), TEN_RECORDS)
+            .await?;
+        payments.extend(preview.records);
+    }
+
+    // The broker makes the orders up, and the schema of their topic decodes them.
+    assert_eq!(
+        (orders.log_start, orders.end),
+        (Offset::from(0), Offset::from(EXISTING_IN_ORDERS_EU_0))
+    );
+    let offsets: Vec<Option<WireOffset>> = orders.records.iter().map(|order| order.record.offset).collect();
+    assert_eq!(offsets, [Some(WireOffset::new(0)), Some(WireOffset::new(1))]);
+    let first = &orders.records[0];
+    assert!(first.made_up);
+    assert_eq!(first.record.key.as_deref(), Some(FIRST_ORDER_KEY));
+    let id = first.decoded.as_ref().and_then(|order| order.field("id"));
+    assert_eq!(id, Some(&Value::from(FIRST_ORDER_ID)));
+    // The broker holds what a client produced. Its topic has no format, so its value has its bytes alone.
+    assert_eq!((audit.log_start, audit.end), (Offset::from(0), Offset::from(1)));
+    let [produced] = audit.records.as_slice() else {
+        anyhow::bail!("audit.log/0 holds one record: {audit:?}");
+    };
+    assert_eq!(produced.record, audited.with_offset(WireOffset::new(0)));
+    assert!(!produced.made_up);
+    assert_eq!(produced.decoded, None);
+    // The lines of a data file are records that the broker holds, and JSON decodes them.
+    assert_eq!(payments.len(), SETTLED_PAYMENTS.1.lines().count());
+    for payment in &payments {
+        assert!(!payment.made_up);
+        let status = payment.decoded.as_ref().and_then(|settled| settled.field("status"));
+        assert!(status.is_some(), "{payment:?}");
+    }
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_preview_holds_as_many_records_as_the_host_gives_and_none_outside_the_log() -> anyhow::Result<()> {
+    let mut of_the_host = HostConfiguration::default();
+    of_the_host.preview_records = PreviewLimit::new(THREE_RECORDS)?;
+    let host = Host::new(of_the_host, MemoryContext::new(), Lies::of_every_build(), RUN);
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    // Five payments, each a batch of its own.
+    let producer = KafkaProducer::from(bootstrap);
+    for payment in ["p-1", "p-2", "p-3", "p-4", "p-5"] {
+        let settled = Record::new("settled").with_key(payment).with_timestamp(PLACED_AT);
+        producer.send(PAYMENTS, Partition::new(0), &[settled]).await?;
+    }
+    let payments_0 = TopicPartition::new(PAYMENTS.parse()?, PartitionNumber::from(0));
+    let payments_9 = TopicPartition::new(PAYMENTS.parse()?, PartitionNumber::from(9));
+
+    let from_the_second = host
+        .preview_records(orders_sim.name(), &payments_0, Offset::from(1), TEN_RECORDS)
+        .await?;
+    let at_the_end = host
+        .preview_records(orders_sim.name(), &payments_0, Offset::from(5), TEN_RECORDS)
+        .await?;
+    let unknown = host
+        .preview_records(orders_sim.name(), &payments_9, Offset::from(0), TEN_RECORDS)
+        .await;
+
+    // The test asked for ten records, and the host gives three in one answer.
+    let keys: Vec<Option<&[u8]>> = from_the_second
+        .records
+        .iter()
+        .map(|payment| payment.record.key.as_deref())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            Some(b"p-2".as_slice()),
+            Some(b"p-3".as_slice()),
+            Some(b"p-4".as_slice())
+        ]
+    );
+    // An offset outside the log gives no record, and the answer still says where the log starts and ends.
+    assert_eq!(
+        at_the_end,
+        PreviewedRecords {
+            log_start: Offset::from(0),
+            end: Offset::from(5),
+            records: Vec::new(),
+        }
+    );
+    assert_eq!(
+        unknown,
+        Err(PreviewRecordsError::UnknownPartition {
+            environment: orders_sim.name().clone(),
+            partition: payments_9,
+        })
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_incident_that_a_rule_fires_on_a_call_reaches_the_broker() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // Two broker nodes, and one partition on both of them, which broker 1 leads.
+    let two = NonZeroU32::new(2).context("two is no zero")?;
+    let orders = TopicDefinition::new(ORDERS.parse()?).with_replication(two);
+    let pair = WorldDefinition::new(PAIR_WORLD.parse()?)
+        .with_brokers(Brokers::count(2)?)
+        .with_topic(orders);
+    host.create(pair, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(PAIR_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let orders_0 = TopicPartition::new(ORDERS.parse()?, PartitionNumber::from(0));
+    // "The first Produce moves the leader of its partition to broker 2."
+    let election = Rule::new(
+        "election-on-produce".parse()?,
+        Conditions::from(Condition::is(ApiKey::PRODUCE)),
+        IncidentDefinition::LeaderMoves {
+            partition: None,
+            to: Some(BrokerId::from(2)),
+        },
+    )
+    .with_lifetime(Lifetime::Firings(Count::ONE));
+    host.create_live_rule_armed(orders_sim.name(), election, ChangeSurface::Test)
+        .await?;
+    let placed = Record::new("placed").with_key("o-1").with_timestamp(PLACED_AT);
+
+    // The client finds that broker 1 no longer leads, learns the new leader, and sends again there.
+    let written = KafkaProducer::from(bootstrap)
+        .send(ORDERS, Partition::new(0), std::slice::from_ref(&placed))
+        .await;
+    let world = host.world(orders_sim.name()).await?.world;
+
+    assert_eq!(written, Ok(WireOffset::new(0)));
+    let leader = world.partition(&orders_0).and_then(gaslightmq_world::Partition::leader);
+    assert_eq!(leader, Some(BrokerId::from(2)));
+    // The journal records what the broker applied. No request asked for it, so its surface is `step`.
+    let journal = host.journal(orders_sim.name(), None)?;
+    let applied: Vec<(&Incident, ChangeSource, Option<gaslightmq_journal::Revision>)> = journal
+        .iter()
+        .filter_map(|entry| match &entry.change {
+            Change::IncidentApplied { incident } => Some((incident.incident(), entry.from, entry.revision)),
+            _ => None,
+        })
+        .collect();
+    let to_broker_2 = Incident::LeaderMoves {
+        partition: orders_0,
+        to: Some(BrokerId::from(2)),
+    };
+    assert_eq!(applied, [(&to_broker_2, ChangeSource::from(ChangeSurface::Step), None)]);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_that_someone_fires_by_hand_hands_its_incident_to_the_broker() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // Two broker nodes, and one partition on both of them, which broker 1 leads.
+    let two = NonZeroU32::new(2).context("two is no zero")?;
+    let orders = TopicDefinition::new(ORDERS.parse()?).with_replication(two);
+    let pair = WorldDefinition::new(PAIR_WORLD.parse()?)
+        .with_brokers(Brokers::count(2)?)
+        .with_topic(orders);
+    host.create(pair, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(PAIR_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let orders_0 = TopicPartition::new(ORDERS.parse()?, PartitionNumber::from(0));
+    // A pad that moves the leader of the first partition of the orders to broker 2.
+    let election = Rule::new(
+        "leader-election".parse()?,
+        Conditions::new(),
+        IncidentDefinition::LeaderMoves {
+            partition: Some(orders_0.clone()),
+            to: Some(BrokerId::from(2)),
+        },
+    )
+    .with_trigger(Trigger::Manual);
+
+    // A broker applies incidents, so the rule arms, and its firing by hand moves the leader.
+    host.arm(orders_sim.name(), &election, None, ChangeSurface::Test)
+        .await?;
+    host.fire(orders_sim.name(), election.name(), ChangeSurface::Pad)
+        .await?;
+    let world = host.world(orders_sim.name()).await?.world;
+
+    let leader = world.partition(&orders_0).and_then(gaslightmq_world::Partition::leader);
+    assert_eq!(leader, Some(BrokerId::from(2)));
+    // The journal records the arming, what the broker applied, and then the firing, each with its surface.
+    let journal = host.journal(orders_sim.name(), None)?;
+    let to_broker_2 = Incident::LeaderMoves {
+        partition: orders_0,
+        to: Some(BrokerId::from(2)),
+    };
+    let [armed, applied, fired] = journal.as_slice() else {
+        anyhow::bail!("the journal holds three entries: {journal:?}");
+    };
+    assert!(matches!(armed.change, Change::RuleArmed { .. }), "{armed:?}");
+    let Change::IncidentApplied { incident } = &applied.change else {
+        anyhow::bail!("the second entry is the incident: {applied:?}");
+    };
+    assert_eq!(incident.incident(), &to_broker_2);
+    assert_eq!(
+        (applied.from, applied.revision),
+        (ChangeSource::from(ChangeSurface::Pad), None)
+    );
+    assert_eq!(
+        fired.change,
+        Change::RuleFiredByHand {
+            rule: election.name().as_str().parse()?
+        }
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_worlds_of_the_workspace_are_listed_through_the_host_with_their_revisions() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let pair = WorldDefinition::new(PAIR_WORLD.parse()?).with_brokers(Brokers::count(2)?);
+    let groups = WorldDefinition::new(GROUPS_WORLD.parse()?);
+
+    let pair_created = host.create(pair.clone(), ChangeSurface::Test).await?;
+    let groups_created = host.create(groups.clone(), ChangeSurface::Test).await?;
+
+    // A world is a definition like every other: the workspace of the host lists it, and says its revision.
+    let workspace = host.workspace().await;
+    let worlds = workspace.stores().worlds().list().await?;
+    let revisions: Vec<gaslightmq_workspace::Revision> = worlds
+        .iter()
+        .map(|world| workspace.revision(world.name().clone()))
+        .collect();
+    assert_eq!(worlds, [groups, pair]);
+    assert_eq!(revisions, [groups_created, pair_created]);
     Ok(())
 }

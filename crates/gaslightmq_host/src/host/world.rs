@@ -19,6 +19,8 @@ use gaslightmq_environment::WorldName;
 use gaslightmq_incident::{ExpandedIncident, Incident};
 use gaslightmq_journal::{Change, ChangeSource};
 #[cfg(feature = "simulated")]
+use gaslightmq_kernel::{Offset, TopicPartition};
+#[cfg(feature = "simulated")]
 use gaslightmq_schema::Subjects;
 #[cfg(feature = "simulated")]
 use gaslightmq_schema_registry::RegistryServer;
@@ -37,9 +39,14 @@ use super::proxy::Proxy;
 use super::simulated::{self, BrokerTask, PacedClock};
 #[cfg(feature = "simulated")]
 use super::unread;
+#[cfg(feature = "simulated")]
+use crate::world::ValueFormats;
 use crate::{ApplyIncidentError, NotRunningError};
 #[cfg(feature = "simulated")]
-use crate::{ClockState, EnvironmentStartError, HostChange, SimulatedBackendConfiguration, WorldError};
+use crate::{
+    ClockState, EnvironmentStartError, HostChange, PreviewRecordsError, PreviewedRecords,
+    SimulatedBackendConfiguration, WorldError, WorldState,
+};
 
 impl<C: WorkspaceContext> Host<C> {
     /// Hands one incident to the backend of an environment, by hand, and returns what the backend applied: the
@@ -148,6 +155,81 @@ impl<C: WorkspaceContext> Host<C> {
         Ok(clock)
     }
 
+    /// The World of an environment with a broker, at this instant of its clock: the definition that it started from,
+    /// its state as the crate of the World has it, and where its clock stands.
+    ///
+    /// The virtual records that arrived by now lie in the logs of the World, so the end of a log is where the next
+    /// Fetch of a client finds it. Reading changes nothing, and it waits for no call of a client.
+    /// The brokers of the cluster are the endpoints of the environment: see [`endpoints`](Self::endpoints).
+    ///
+    /// Whoever saves the World as a world definition starts from this: the World as it stands, with the definition
+    /// that says where the records of its topics come from. [`create`](Self::create) takes the definition.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_clock_speed`](Self::set_clock_speed).
+    #[cfg(feature = "simulated")]
+    pub async fn world(&self, environment: &EnvironmentName) -> Result<WorldState, WorldError> {
+        self.with_broker(environment, BrokerTask::world)?
+            .await
+            .ok_or_else(|| WorldError::BrokerStopped {
+                environment: environment.clone(),
+            })
+    }
+
+    /// The records of a partition of the World of an environment from `offset` on, with where the log of the
+    /// partition starts and ends.
+    ///
+    /// A preview reads the log as a consumer would, without being one: no call happens, no session opens, and no
+    /// recording and no journal holds it. A partition without a leader reads too.
+    ///
+    /// - **It holds `count` records at most**, and never more than
+    ///   [`preview_records`](crate::HostConfiguration::preview_records) of the host.
+    /// - **An offset outside the log gives no record**, and the answer still says where the log starts and ends.
+    /// - **A value is decoded when its topic says how**: a topic with a format in the world definition gives the
+    ///   value as the tree that every format shares. A record of a topic without one, and a value that does not
+    ///   decode, has its bytes alone.
+    ///
+    /// # Errors
+    ///
+    /// - [`PreviewRecordsError::NotRunning`] when no environment of that name runs.
+    /// - [`PreviewRecordsError::NoBroker`] when the environment stands in front of a real cluster.
+    /// - [`PreviewRecordsError::BrokerStopped`] when the broker of the environment failed.
+    /// - [`PreviewRecordsError::UnknownPartition`] when the World has no such topic, or the topic no such partition.
+    #[cfg(feature = "simulated")]
+    pub async fn preview_records(
+        &self,
+        environment: &EnvironmentName,
+        partition: &TopicPartition,
+        offset: Offset,
+        count: u32,
+    ) -> Result<PreviewedRecords, PreviewRecordsError> {
+        let count = usize::try_from(count.min(self.preview_records.records())).unwrap_or(usize::MAX);
+        let asked = self.with_running(environment, |running| {
+            let broker = running.proxy.broker()?;
+            Some(broker.records(partition.clone(), offset, count))
+        });
+        let reading = match asked {
+            Ok(Some(reading)) => reading,
+            Ok(None) => {
+                return Err(PreviewRecordsError::NoBroker {
+                    environment: environment.clone(),
+                });
+            }
+            Err(NotRunningError { name }) => return Err(PreviewRecordsError::NotRunning { environment: name }),
+        };
+        match reading.await {
+            Some(Some(records)) => Ok(records),
+            Some(None) => Err(PreviewRecordsError::UnknownPartition {
+                environment: environment.clone(),
+                partition: partition.clone(),
+            }),
+            None => Err(PreviewRecordsError::BrokerStopped {
+                environment: environment.clone(),
+            }),
+        }
+    }
+
     /// The address on which the built-in schema registry of an environment answers, or `None` for an environment
     /// without one.
     ///
@@ -206,16 +288,23 @@ impl<C: WorkspaceContext> Host<C> {
             clock_speed,
             schema_registry,
         } = simulated;
-        let (world, virtual_topics, subjects) = match world {
+        let WorldRead {
+            definition,
+            world,
+            virtual_topics,
+            subjects,
+        } = match world {
             Some(world) => self.read_world(name, &world).await?,
             // The empty World needs no file and no workspace. The ID of its cluster follows from the seed of a world
             // and the empty text.
-            None => (
-                World::empty(Seed::default().cluster_id(None)),
-                Vec::new(),
-                Subjects::default(),
-            ),
+            None => WorldRead {
+                definition: None,
+                world: World::empty(Seed::default().cluster_id(None)),
+                virtual_topics: Vec::new(),
+                subjects: Subjects::default(),
+            },
         };
+        let formats = ValueFormats::new(definition, subjects.clone());
         let mut broker = virtual_topics
             .into_iter()
             .fold(Broker::start(world, broker), Broker::with_virtual_topic);
@@ -233,21 +322,20 @@ impl<C: WorkspaceContext> Host<C> {
             None => None,
         };
         let clock = PacedClock::new(clock_speed);
-        let listeners = &engine.listeners;
         let (backend, task) = simulated::start(
             broker,
             clock.clone(),
-            listeners.advertised_host().clone(),
-            listeners.advertised_listeners().clone(),
+            &engine.listeners,
             name.clone(),
             self.changes.clone(),
+            formats,
         );
         let lies = Arc::clone(&self.lies);
         match Engine::start(engine, Arc::new(backend), clock, lies, self.recordings.clone()).await {
             Ok(engine) => {
                 // The events first, and the open sessions after them, so no session is in neither.
                 let events = engine.every_event();
-                task.follow(events, engine.sessions());
+                task.follow(events, engine.sessions(), engine.journal().clone());
                 Ok(Proxy::InFrontOfBroker {
                     engine,
                     broker: task,
@@ -270,11 +358,7 @@ impl<C: WorkspaceContext> Host<C> {
     /// The world of that name from the workspace, read with its files into the start of a World, its virtual topics
     /// and its subjects.
     #[cfg(feature = "simulated")]
-    async fn read_world(
-        &self,
-        name: &EnvironmentName,
-        world: &WorldName,
-    ) -> Result<(World, Vec<VirtualTopic>, Subjects), EnvironmentStartError> {
+    async fn read_world(&self, name: &EnvironmentName, world: &WorldName) -> Result<WorldRead, EnvironmentStartError> {
         let store_failed = |error| EnvironmentStartError::WorldStoreFailed {
             name: name.clone(),
             world: world.clone(),
@@ -310,6 +394,21 @@ impl<C: WorkspaceContext> Host<C> {
         })?;
         let (start, virtual_topics, subjects) = read.into_parts();
         let world = World::new(start).map_err(|error| does_not_fit(error.to_string()))?;
-        Ok((world, virtual_topics, subjects))
+        Ok(WorldRead {
+            definition: Some(Arc::new(definition)),
+            world,
+            virtual_topics,
+            subjects,
+        })
     }
+}
+
+/// What a broker starts from: the World, the virtual records of its topics and its subjects, and the definition
+/// that they were read from, or none for the empty World.
+#[cfg(feature = "simulated")]
+struct WorldRead {
+    definition: Option<Arc<WorldDefinition>>,
+    world: World,
+    virtual_topics: Vec<VirtualTopic>,
+    subjects: Subjects,
 }

@@ -195,7 +195,8 @@ The [Upstream backend](../architecture/backends.md#upstream) cannot change a rea
 Incidents need a broker.
 A proxy in front of a real cluster lies about calls, and that is all it does:
 its backend rejects every incident, and the UI does not offer one there.
-A backend rejects an incident that it cannot apply when someone activates the scenario that uses it.
+A backend rejects an incident that it cannot apply when someone activates the scenario that uses it,
+and when someone arms a rule that fires it.
 
 ### A lie or an incident?
 

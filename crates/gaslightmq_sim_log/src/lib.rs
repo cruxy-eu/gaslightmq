@@ -97,6 +97,7 @@ mod records;
 
 pub use fetch::{FetchWait, Fetched};
 
+use bytes::Bytes;
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_virtual_log::VirtualTopic;
@@ -185,6 +186,31 @@ impl ClusterLog {
     pub fn fetch_again(&self, world: &mut World, wait: FetchWait, now: Instant) -> Fetched {
         self.topics.arrive(world, now);
         fetch::fetch_again(&self.topics, world, wait, now)
+    }
+
+    /// The whole batch that holds the record at `offset` of a partition, as a Fetch answers with it, at `now`.
+    ///
+    /// It is for whoever reads a log without being a client: no node is asked, so a partition without a leader reads
+    /// too, and nothing waits. A record that is gone has no batch, and the read moves on to the first batch after
+    /// it. The batch is empty when the log holds no record at `offset` or after it.
+    ///
+    /// `None` for a partition that the World does not have, and for a log that cannot be read there: virtual records
+    /// that cannot be made, which a Fetch answers with `KAFKA_STORAGE_ERROR`.
+    pub fn batch_at(
+        &self,
+        world: &mut World,
+        partition: &TopicPartition,
+        offset: Offset,
+        now: Instant,
+    ) -> Option<Bytes> {
+        /// No more than the one batch that a read always takes.
+        const ONE_BATCH: usize = 0;
+
+        self.topics.arrive(world, now);
+        self.topics
+            .records(world, partition)?
+            .read(offset, ONE_BATCH, true)
+            .ok()
     }
 
     /// Find the offsets that a `ListOffsets` asks for: the log start, the end, or the first offset at a time.

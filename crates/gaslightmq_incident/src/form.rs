@@ -67,8 +67,8 @@ impl Serialize for Support {
 
 impl<'de> Deserialize<'de> for Support {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        const ALL: [Support; 3] = [Support::Applied, Support::Emulated, Support::Unsupported];
-        const NAMES: &[&str] = &[ALL[0].name(), ALL[1].name(), ALL[2].name()];
+        const ALL: [Support; 2] = [Support::Applied, Support::Unsupported];
+        const NAMES: &[&str] = &[ALL[0].name(), ALL[1].name()];
 
         let name = String::deserialize(deserializer)?;
         ALL.into_iter()
@@ -532,7 +532,7 @@ impl<'de> Deserialize<'de> for IncidentSupport {
             type Value = IncidentSupport;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a map of incident kinds to `applied`, `emulated` or `unsupported`")
+                f.write_str("a map of incident kinds to `applied` or `unsupported`")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<IncidentSupport, A::Error> {

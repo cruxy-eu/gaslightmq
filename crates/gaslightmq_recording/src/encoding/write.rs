@@ -560,9 +560,6 @@ fn change(change: &Change) -> stored::Change {
         Change::IncidentApplied { incident } => stored::Change::IncidentApplied {
             incident: expanded(incident),
         },
-        Change::IncidentEmulated { incident } => stored::Change::IncidentEmulated {
-            incident: expanded(incident),
-        },
         Change::RecordingStopped { why } => stored::Change::RecordingStopped {
             why: match why {
                 RecordingStopCause::FellBehind => stored::RecordingStopCause::FellBehind,

@@ -15,7 +15,7 @@ use crate::cluster::Cluster;
 fn a_backend_declares_the_incidents_it_can_do() {
     let support = Cluster::default().incident_support();
 
-    assert_eq!(support.support(IncidentKind::BrokerGoesDown), Support::Emulated);
+    assert_eq!(support.support(IncidentKind::BrokerGoesDown), Support::Applied);
     assert_eq!(support.support(IncidentKind::LeaderMoves), Support::Unsupported);
 
     // The engine checks a scenario when it loads.
@@ -72,10 +72,7 @@ fn a_backend_rejects_an_incident_it_cannot_do_and_changes_nothing() {
         matches!(rejection, IncidentRejection::Unsupported { .. }),
         "{rejection:?}"
     );
-    assert_eq!(
-        rejection.to_string(),
-        "the backend cannot apply or emulate: leader-moves"
-    );
+    assert_eq!(rejection.to_string(), "the backend cannot apply: leader-moves");
 
     // The backend can take the broker down, and it cannot do what a failover brings about.
     let failover = Incident::BrokerGoesDown {
@@ -84,7 +81,7 @@ fn a_backend_rejects_an_incident_it_cannot_do_and_changes_nothing() {
     };
     assert_eq!(
         block_on(cluster.apply(failover)).unwrap_err().to_string(),
-        "the backend cannot apply or emulate: leader-moves (a consequence of broker-goes-down), \
+        "the backend cannot apply: leader-moves (a consequence of broker-goes-down), \
          coordinator-moves (a consequence of broker-goes-down)"
     );
 

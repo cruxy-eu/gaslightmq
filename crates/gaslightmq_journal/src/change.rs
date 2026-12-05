@@ -17,7 +17,7 @@ use crate::{RecordedDefinition, RecordedName};
 /// | [`LiveRuleMade`](Self::LiveRuleMade), [`LiveRuleChanged`](Self::LiveRuleChanged), [`LiveRuleKept`](Self::LiveRuleKept), [`LiveRuleDeleted`](Self::LiveRuleDeleted) | The live rule. |
 /// | [`DefinitionCreated`](Self::DefinitionCreated), [`DefinitionChanged`](Self::DefinitionChanged), [`DefinitionDeleted`](Self::DefinitionDeleted) | The definition of the workspace, and its kind. |
 /// | [`ScenarioActivated`](Self::ScenarioActivated), [`ScenarioDeactivated`](Self::ScenarioDeactivated), [`StepAdvanced`](Self::StepAdvanced) | The scenario, and the step by its name. |
-/// | [`IncidentApplied`](Self::IncidentApplied), [`IncidentEmulated`](Self::IncidentEmulated) | The incident and its consequences. |
+/// | [`IncidentApplied`](Self::IncidentApplied) | The incident and its consequences. |
 /// | [`RecordingStopped`](Self::RecordingStopped) | Why the recording of the environment stopped by itself. |
 /// | [`CaptureStarted`](Self::CaptureStarted), [`CaptureStopped`](Self::CaptureStopped) | Nothing more: a capture of the environment started or stopped. |
 /// | [`ClockSpeedSet`](Self::ClockSpeedSet) | How fast the clock of the broker runs from here on. |
@@ -107,12 +107,9 @@ pub enum Change {
         #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
         step: Option<RecordedName>,
     },
-    /// The backend applied the incident: it really happened, with these consequences.
+    /// The broker applied the incident: it really happened, with these consequences.
     /// What happened is no change of what someone set, so the entry holds no revision.
     IncidentApplied { incident: ExpandedIncident },
-    /// The backend emulated the incident: the clients that go through GaslightMQ cannot tell,
-    /// and the rest of the cluster did not change.
-    IncidentEmulated { incident: ExpandedIncident },
     /// The recording of the environment stopped, and nobody stopped it.
     /// When the recorder fell behind, this is the last entry of the recording, so the file says why it ends.
     /// A stop is what happens, and no change of what someone set, so the entry holds no revision.

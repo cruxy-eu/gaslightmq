@@ -962,7 +962,8 @@ fn a_client_without_a_client_id_and_without_a_session_leaves_those_keys_out() {
 
 #[test]
 fn a_backend_names_each_endpoint_with_the_address_of_its_listener() -> anyhow::Result<()> {
-    let incidents = IncidentSupport::none().emulates([IncidentKind::BrokerGoesDown]);
+    // Incidents need a broker: a backend in front of a real cluster applies none.
+    let incidents = IncidentSupport::none();
     let backend = BackendStatus {
         kind: BackendKind::Upstream,
         endpoints: BTreeMap::from([

@@ -8,41 +8,38 @@ use crate::{IncidentKind, Requirement, Requirements};
 pub enum Support {
     /// The backend applies the incident: it really happens, and everything stays consistent.
     Applied,
-    /// The backend emulates the incident.
-    /// Clients that go through GaslightMQ cannot tell, and the rest of the cluster does not change.
-    Emulated,
-    /// The backend can do neither.
+    /// The backend cannot apply the incident, and rejects it.
     Unsupported,
 }
 
 impl Support {
-    /// The name a file uses: `applied`, `emulated` or `unsupported`.
+    /// The name a file uses: `applied` or `unsupported`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Applied => "applied",
-            Self::Emulated => "emulated",
             Self::Unsupported => "unsupported",
         }
     }
 
-    /// Whether the backend applies or emulates the incident.
+    /// Whether the backend applies the incident.
     pub const fn is_supported(self) -> bool {
         !matches!(self, Self::Unsupported)
     }
 }
 
-/// Writes the name a file uses, such as `emulated`.
+/// Writes the name a file uses, such as `applied`.
 impl fmt::Display for Support {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(self.name())
     }
 }
 
-/// The support a backend has for every kind of incident:
-/// the kinds it applies, the kinds it can only emulate, and so the kinds it cannot do.
+/// The support a backend has for every kind of incident: the kinds it applies, and so the kinds it cannot do.
 ///
 /// A backend declares its support once.
 /// A kind it does not mention is unsupported.
+/// A broker applies incidents to its World, and a backend in front of a real cluster applies none:
+/// nothing emulates an incident.
 ///
 /// It covers incidents alone.
 /// What else a backend can do, such as run a virtual clock, is not part of it.
@@ -55,11 +52,13 @@ impl fmt::Display for Support {
 /// ```
 /// use gaslightmq_incident::prelude::*;
 ///
-/// let backend = IncidentSupport::none()
-///     .applies([IncidentKind::RecordsAppended])
-///     .emulates([IncidentKind::BrokerGoesDown, IncidentKind::BrokerComesBack]);
+/// let backend = IncidentSupport::none().applies([
+///     IncidentKind::RecordsAppended,
+///     IncidentKind::BrokerGoesDown,
+///     IncidentKind::BrokerComesBack,
+/// ]);
 ///
-/// assert_eq!(backend.support(IncidentKind::BrokerGoesDown), Support::Emulated);
+/// assert_eq!(backend.support(IncidentKind::BrokerGoesDown), Support::Applied);
 /// assert_eq!(backend.support(IncidentKind::LeaderMoves), Support::Unsupported);
 ///
 /// // The scenario loads when the backend can do every incident it needs.
@@ -71,7 +70,7 @@ impl fmt::Display for Support {
 /// let unsupported = backend.check(&Requirements::from(&failover)).unwrap_err();
 /// assert_eq!(
 ///     unsupported.to_string(),
-///     "the backend cannot apply or emulate: leader-moves (a consequence of broker-goes-down), \
+///     "the backend cannot apply: leader-moves (a consequence of broker-goes-down), \
 ///      coordinator-moves (a consequence of broker-goes-down)",
 /// );
 /// ```
@@ -89,24 +88,16 @@ impl IncidentSupport {
     }
 
     /// Declare the kinds of incidents the backend applies.
-    /// The last declaration of a kind stands.
     #[must_use]
     pub fn applies(self, kinds: impl IntoIterator<Item = IncidentKind>) -> Self {
         self.declare(kinds, Support::Applied)
-    }
-
-    /// Declare the kinds of incidents the backend can only emulate.
-    /// The last declaration of a kind stands.
-    #[must_use]
-    pub fn emulates(self, kinds: impl IntoIterator<Item = IncidentKind>) -> Self {
-        self.declare(kinds, Support::Emulated)
     }
 
     pub(crate) fn declare(mut self, kinds: impl IntoIterator<Item = IncidentKind>, support: Support) -> Self {
         for kind in kinds {
             match support {
                 Support::Unsupported => self.supported.remove(&kind),
-                supported => self.supported.insert(kind, supported),
+                Support::Applied => self.supported.insert(kind, support),
             };
         }
         self
@@ -122,14 +113,14 @@ impl IncidentSupport {
         IncidentKind::ALL.into_iter().map(|kind| (kind, self.support(kind)))
     }
 
-    /// Check that the backend applies or emulates every incident the requirements name.
+    /// Check that the backend applies every incident the requirements name.
     ///
     /// The requirements include the consequences of each incident,
     /// so the result also names a kind that only a consequence needs.
     ///
     /// # Errors
     ///
-    /// [`UnsupportedIncidents`] with every requirement the backend can neither apply nor emulate.
+    /// [`UnsupportedIncidents`] with every requirement the backend cannot apply.
     pub fn check(&self, requirements: &Requirements) -> Result<(), UnsupportedIncidents> {
         let incidents: Vec<Requirement> = requirements
             .iter()
@@ -143,11 +134,11 @@ impl IncidentSupport {
     }
 }
 
-/// The incidents a scenario needs and its backend can neither apply nor emulate.
+/// The incidents a scenario needs and its backend cannot apply.
 ///
 /// It names at least one incident.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the backend cannot apply or emulate: {}", listed(.incidents))]
+#[error("the backend cannot apply: {}", listed(.incidents))]
 pub struct UnsupportedIncidents {
     incidents: Vec<Requirement>,
 }
@@ -173,9 +164,9 @@ mod tests {
     use super::*;
     use crate::{Incident, IncidentDefinition};
 
-    /// The Upstream column of the capabilities table.
-    fn upstream() -> IncidentSupport {
-        IncidentSupport::none().emulates([
+    /// A backend that moves no leader and no coordinator, and applies what needs neither.
+    fn without_elections() -> IncidentSupport {
+        IncidentSupport::none().applies([
             IncidentKind::BrokerGoesDown,
             IncidentKind::BrokerGoesUnresponsive,
             IncidentKind::BrokerComesBack,
@@ -225,26 +216,26 @@ mod tests {
     }
 
     #[test]
-    fn the_upstream_backend_emulates_what_its_overlay_can_hold() {
+    fn a_backend_says_what_it_does_with_every_kind_in_their_order() {
         use IncidentKind::*;
         use Support::*;
-        let table: Vec<(IncidentKind, Support)> = upstream().iter().collect();
+        let table: Vec<(IncidentKind, Support)> = without_elections().iter().collect();
         assert_eq!(
             table,
             [
                 (LeaderMoves, Unsupported),
-                (BrokerGoesDown, Emulated),
-                (BrokerGoesUnresponsive, Emulated),
-                (BrokerComesBack, Emulated),
-                (Rebalance, Emulated),
+                (BrokerGoesDown, Applied),
+                (BrokerGoesUnresponsive, Applied),
+                (BrokerComesBack, Applied),
+                (Rebalance, Applied),
                 (CoordinatorMoves, Unsupported),
                 (PartitionAdded, Unsupported),
                 (TopicDeleted, Unsupported),
                 (RecordsAppended, Unsupported),
-                (RecordsExpired, Emulated),
+                (RecordsExpired, Applied),
                 (LogTruncated, Unsupported),
-                (CommittedOffsetReset, Emulated),
-                (ProducerFenced, Emulated),
+                (CommittedOffsetReset, Applied),
+                (ProducerFenced, Applied),
             ]
         );
     }
@@ -262,39 +253,42 @@ mod tests {
     }
 
     #[test]
-    fn the_last_declaration_of_a_kind_stands() {
+    fn a_kind_that_is_declared_twice_is_applied_once() {
         let backend = IncidentSupport::none()
             .applies([IncidentKind::Rebalance])
-            .emulates([IncidentKind::Rebalance]);
-        assert_eq!(backend.support(IncidentKind::Rebalance), Support::Emulated);
-        assert_eq!(backend, IncidentSupport::none().emulates([IncidentKind::Rebalance]));
+            .applies([IncidentKind::Rebalance]);
+        assert_eq!(backend.support(IncidentKind::Rebalance), Support::Applied);
+        assert_eq!(backend, IncidentSupport::none().applies([IncidentKind::Rebalance]));
     }
 
     #[test]
     fn a_scenario_that_only_lies_runs_on_every_backend() {
-        for backend in [IncidentSupport::none(), upstream(), simulated()] {
+        for backend in [IncidentSupport::none(), without_elections(), simulated()] {
             assert_eq!(backend.check(&Requirements::none()), Ok(()));
         }
     }
 
     #[test]
-    fn the_leader_election_scenario_runs_on_the_simulated_backend_only() {
+    fn the_leader_election_scenario_needs_a_backend_that_moves_leaders() {
         let rules = [IncidentDefinition::LeaderMoves {
             partition: Some("orders.eu/3".parse().unwrap()),
             to: None,
         }];
 
         assert_eq!(unsupported(&simulated(), &rules), []);
-        assert_eq!(unsupported(&upstream(), &rules), [(IncidentKind::LeaderMoves, None)]);
+        assert_eq!(
+            unsupported(&without_elections(), &rules),
+            [(IncidentKind::LeaderMoves, None)]
+        );
     }
 
     #[test]
-    fn the_upstream_backend_emulates_a_broker_that_goes_down_without_failover() {
+    fn a_backend_without_elections_takes_a_broker_down_without_failover_only() {
         let down = [IncidentDefinition::BrokerGoesDown {
             broker: Some(BrokerId::from(2)),
             failover: false,
         }];
-        assert_eq!(unsupported(&upstream(), &down), []);
+        assert_eq!(unsupported(&without_elections(), &down), []);
 
         // "Broker goes down" with `failover: true` needs "leader moves".
         let failover = [IncidentDefinition::BrokerGoesDown {
@@ -302,7 +296,7 @@ mod tests {
             failover: true,
         }];
         assert_eq!(
-            unsupported(&upstream(), &failover),
+            unsupported(&without_elections(), &failover),
             [
                 (IncidentKind::LeaderMoves, Some(IncidentKind::BrokerGoesDown)),
                 (IncidentKind::CoordinatorMoves, Some(IncidentKind::BrokerGoesDown)),
@@ -331,7 +325,7 @@ mod tests {
             IncidentDefinition::BrokerComesBack { broker: None },
         ];
         assert_eq!(
-            unsupported(&upstream(), &rules),
+            unsupported(&without_elections(), &rules),
             [
                 (IncidentKind::LeaderMoves, None),
                 (IncidentKind::CoordinatorMoves, Some(IncidentKind::BrokerGoesDown)),
@@ -348,7 +342,7 @@ mod tests {
             unsupported(&simulated(), &rules),
             [(IncidentKind::ProducerFenced, None)]
         );
-        assert_eq!(unsupported(&upstream(), &rules), []);
+        assert_eq!(unsupported(&without_elections(), &rules), []);
     }
 
     #[test]
@@ -357,7 +351,7 @@ mod tests {
             broker: BrokerId::from(2),
             failover: true,
         };
-        assert!(upstream().check(&Requirements::from(&down)).is_err());
+        assert!(without_elections().check(&Requirements::from(&down)).is_err());
         assert_eq!(simulated().check(&Requirements::from(&down)), Ok(()));
     }
 
@@ -373,10 +367,10 @@ mod tests {
                 failover: true,
             },
         ];
-        let rejection = upstream().check(&requirements(&rules)).unwrap_err();
+        let rejection = without_elections().check(&requirements(&rules)).unwrap_err();
         assert_eq!(
             rejection.to_string(),
-            "the backend cannot apply or emulate: leader-moves (a consequence of broker-goes-down), \
+            "the backend cannot apply: leader-moves (a consequence of broker-goes-down), \
              coordinator-moves (a consequence of broker-goes-down), log-truncated",
         );
     }
@@ -384,10 +378,8 @@ mod tests {
     #[test]
     fn support_has_a_name_for_files() {
         assert_eq!(Support::Applied.to_string(), "applied");
-        assert_eq!(Support::Emulated.to_string(), "emulated");
         assert_eq!(Support::Unsupported.to_string(), "unsupported");
         assert!(Support::Applied.is_supported());
-        assert!(Support::Emulated.is_supported());
         assert!(!Support::Unsupported.is_supported());
     }
 }

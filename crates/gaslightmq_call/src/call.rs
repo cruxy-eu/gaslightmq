@@ -156,7 +156,7 @@ impl Call {
 
     /// What the real cluster answered, when the overlay of the backend changed it.
     ///
-    /// The overlay is not a lie: its address translation and its emulated incidents are part of the truth.
+    /// The overlay is not a lie: its address translation is part of the truth.
     pub const fn upstream(&self) -> Option<&ResponseSummary> {
         self.upstream.as_ref()
     }

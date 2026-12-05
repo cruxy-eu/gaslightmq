@@ -30,7 +30,7 @@ use crate::watched::WatchedCluster;
 /// | Says that a connection [ended](Backend::close). | Closes its connection to the cluster, so the cluster sees the client leave. |
 /// | Asks for the [endpoints](Backend::endpoints). | Answers with the bootstrap endpoint and one endpoint per broker of the cluster, and again whenever a broker comes or goes. |
 /// | Says where it [listens](Backend::listens) for an endpoint. | Tells clients that address wherever the cluster tells the address of the broker: the advertised host, and the port of the listener. |
-/// | Hands over an [incident](Backend::apply). | Rejects it. The overlay emulates no incident yet. |
+/// | Hands over an [incident](Backend::apply). | Rejects it. Incidents need a broker. |
 ///
 /// The backend [starts](Self::start) once it knows the brokers of its cluster.
 /// Letting go of it ends its tasks, and closes every connection to the cluster.
@@ -178,23 +178,17 @@ impl Backend for UpstreamBackend {
         std::future::ready(self.cluster.listens(endpoint, address))
     }
 
-    /// The support of the overlay, which emulates no incident yet.
+    /// No incident: the backend cannot change a real cluster, and nothing stands in for an incident there.
     fn incident_support(&self) -> IncidentSupport {
         Overlay::incident_support()
     }
 
-    /// Rejects the incident: the backend cannot change a real cluster, and the overlay emulates no incident yet.
+    /// Rejects the incident, with every incident that it needs: incidents need a broker.
     ///
     /// The backend rejects at once, so the future is ready.
     fn apply(&self, incident: Incident) -> impl Future<Output = Result<ExpandedIncident, IncidentRejection>> + Send {
-        let unsupported = self.incident_support().check(&Requirements::from(&incident));
-        std::future::ready(match unsupported {
-            Err(error) => Err(error.into()),
-            Ok(()) => Err(IncidentRejection::Impossible {
-                incident: incident.kind(),
-                reason: "the backend in front of a real cluster emulates no incident yet".to_owned(),
-            }),
-        })
+        let incidents = Requirements::from(&incident).iter().collect();
+        std::future::ready(Err(IncidentRejection::Unsupported { incidents }))
     }
 }
 

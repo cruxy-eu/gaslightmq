@@ -1,4 +1,4 @@
-//! Why a backend did not apply or emulate an incident.
+//! Why a backend did not apply an incident.
 
 use gaslightmq_incident::{IncidentKind, Requirement, UnsupportedIncidents};
 
@@ -18,12 +18,12 @@ use gaslightmq_incident::{IncidentKind, Requirement, UnsupportedIncidents};
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IncidentRejection {
-    /// The backend can neither apply nor emulate the incident, or one of the incidents that follow from it.
+    /// The backend cannot apply the incident, or one of the incidents that follow from it.
     /// `incidents` names each of them, and the incident it follows from.
     ///
     /// A scenario is checked against the [support](crate::Backend::incident_support) of its backend when it loads.
     /// This rejection is for an incident that reaches the backend without that check.
-    #[error("the backend cannot apply or emulate: {}", listed(.incidents))]
+    #[error("the backend cannot apply: {}", listed(.incidents))]
     Unsupported { incidents: Vec<Requirement> },
     /// The incident cannot happen in the cluster as it is.
     /// `reason` says why: the cluster has no such broker, or the new leader is no replica of the partition.
@@ -62,13 +62,13 @@ mod tests {
             failover: true,
         };
         let unsupported = IncidentSupport::none()
-            .emulates([IncidentKind::BrokerGoesDown])
+            .applies([IncidentKind::BrokerGoesDown])
             .check(&Requirements::from(&failover))
             .unwrap_err();
         let cases = [
             (
                 IncidentRejection::from(unsupported),
-                "the backend cannot apply or emulate: leader-moves (a consequence of broker-goes-down), \
+                "the backend cannot apply: leader-moves (a consequence of broker-goes-down), \
                  coordinator-moves (a consequence of broker-goes-down)",
             ),
             (

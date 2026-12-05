@@ -224,12 +224,6 @@ fn a_change_names_itself_in_its_change_key() {
         &format!(r#"{{"change":"incident-applied","incident":{BROKER_2_WENT_DOWN}}}"#),
     );
     writes(
-        &Change::IncidentEmulated {
-            incident: broker_2_went_down(),
-        },
-        &format!(r#"{{"change":"incident-emulated","incident":{BROKER_2_WENT_DOWN}}}"#),
-    );
-    writes(
         &Change::RecordingStopped {
             why: RecordingStopCause::FellBehind,
         },

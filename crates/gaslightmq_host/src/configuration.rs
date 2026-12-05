@@ -62,6 +62,11 @@ pub struct HostConfiguration {
     /// How many calls the host keeps for a follower of the calls of an environment that falls behind:
     /// see [`follow_calls`](crate::Host::follow_calls). A follower that falls further behind misses the oldest calls.
     pub call_backlog: CallBacklog,
+    /// Ours. Default: 100 records.
+    ///
+    /// How many records one preview of a partition of a World holds at most, however many its caller asks for:
+    /// `world.preview_records` of `gaslight.yaml`. See [`preview_records`](crate::Host::preview_records).
+    pub preview_records: PreviewLimit,
 }
 
 impl Default for HostConfiguration {
@@ -72,6 +77,7 @@ impl Default for HostConfiguration {
             traffic: TrafficConfiguration::default(),
             change_backlog: ChangeBacklog::DEFAULT,
             call_backlog: CallBacklog::DEFAULT,
+            preview_records: PreviewLimit::DEFAULT,
         }
     }
 }
@@ -202,6 +208,60 @@ pub enum CallBacklogError {
     /// The backlog is larger than [`CallBacklog::MAX`].
     #[error("a call backlog holds at most 1048576 calls, and not {calls}")]
     TooLarge { calls: usize },
+}
+
+/// How many records one preview of a partition of a World holds at most.
+///
+/// A preview holds at least one record, or it would show nothing.
+///
+/// ```
+/// use gaslightmq_host::prelude::*;
+///
+/// let limit = PreviewLimit::new(25)?;
+/// assert_eq!(limit.records(), 25);
+/// assert_eq!(limit.to_string(), "25 records");
+/// assert_eq!(PreviewLimit::DEFAULT.records(), 100);
+/// assert_eq!(PreviewLimit::new(0), Err(PreviewLimitError::Zero));
+/// # Ok::<(), PreviewLimitError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PreviewLimit(u32);
+
+impl PreviewLimit {
+    /// The default limit: 100 records.
+    pub const DEFAULT: Self = Self(100);
+
+    /// Check that `records` is a number of records that a preview can hold, and keep it.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewLimitError::Zero`] when `records` is zero.
+    pub const fn new(records: u32) -> Result<Self, PreviewLimitError> {
+        if records == 0 {
+            return Err(PreviewLimitError::Zero);
+        }
+        Ok(Self(records))
+    }
+
+    /// The limit as a plain number of records.
+    pub const fn records(self) -> u32 {
+        self.0
+    }
+}
+
+/// Writes the number of records: `100 records`.
+impl fmt::Display for PreviewLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} records", self.0)
+    }
+}
+
+/// Why a number of records is no [`PreviewLimit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PreviewLimitError {
+    /// A preview of no record would show nothing.
+    #[error("a preview holds at least one record")]
+    Zero,
 }
 
 /// What a host starts one environment with: its name, and the configuration of each instance it runs.

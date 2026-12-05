@@ -96,8 +96,8 @@
 //!
 //! # Incidents
 //!
-//! The backend cannot change a real cluster, so it supports the incidents that the overlay emulates.
-//! The overlay emulates none yet, and the backend rejects every incident.
+//! A proxy lies about calls, and changes nothing about the cluster behind it: the backend applies no incident, and
+//! rejects every one. Incidents need a broker.
 //!
 //! # Errors
 //!

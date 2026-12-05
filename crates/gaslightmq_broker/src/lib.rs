@@ -11,6 +11,7 @@
 //! | [`Output`], [`Outputs`] | What should happen: an answer, the endpoints after a change, a change of the World. |
 //! | [`BrokerAddress`] | Where clients reach the listener of an endpoint: a host and a port. |
 //! | [`BrokerConfiguration`] | The properties of a broker of Kafka that its World does not hold. |
+//! | [`LogRecord`] | A record of a log, for whoever reads the World without being a client. |
 //!
 //! | Error | Says |
 //! |---|---|
@@ -78,6 +79,13 @@
 //! # Ok::<(), BrokerAddressError>(())
 //! ```
 //!
+//! # Reading the World without being a client
+//!
+//! Whoever shows the World reads it between the calls of its clients: [`Broker::world_now`] is the World at the
+//! instant of the clock, with the virtual records that arrived by then in its logs, and [`Broker::records`] reads the
+//! records of a partition from an offset on, as a consumer would. Neither is a call: no node is asked, nothing
+//! waits, and no output follows.
+//!
 //! # No IO
 //!
 //! The crate is sans-IO: no async code, no IO, no system clock and no randomness.
@@ -92,17 +100,20 @@ mod configs;
 mod configuration;
 mod groups;
 mod log;
+mod read;
 mod timers;
 mod topics;
 
 pub use address::{AddressRejection, BrokerAddress, BrokerAddressError};
 pub use broker::{Broker, Input, Output, Outputs};
 pub use configuration::BrokerConfiguration;
+pub use read::LogRecord;
 
 /// Every type of the crate, to import with one `use`.
 pub mod prelude {
     #[doc(no_inline)]
     pub use crate::{
-        AddressRejection, Broker, BrokerAddress, BrokerAddressError, BrokerConfiguration, Input, Output, Outputs,
+        AddressRejection, Broker, BrokerAddress, BrokerAddressError, BrokerConfiguration, Input, LogRecord, Output,
+        Outputs,
     };
 }

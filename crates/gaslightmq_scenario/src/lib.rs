@@ -70,7 +70,7 @@
 //! | A scenario holds each rule and each step once, a Sequence has a step, and a step arms and ends on rules it can. | [`Scenario::new`] |
 //! | The rules, the selectors and the presets that a scenario names exist, and the rules it owns can fire. | Whoever holds the whole workspace. |
 //! | No rule that a scenario owns has the name of another rule, of the workspace or of another scenario. | Whoever holds the whole workspace. |
-//! | The backend of an environment can apply or emulate the incidents of the rules. | That backend, when someone activates the scenario there: [`ResolvedScenario::requirements`] says what it needs. |
+//! | The backend of an environment can apply the incidents of the rules. | That backend, when someone activates the scenario there: [`ResolvedScenario::requirements`] says what it needs. |
 //!
 //! # A store
 //!

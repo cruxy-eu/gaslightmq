@@ -243,8 +243,7 @@ async fn an_environment_runs_once_and_keeps_its_ports_until_it_stops() -> anyhow
 }
 
 #[tokio::test]
-async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_backend_that_applies_it()
--> anyhow::Result<()> {
+async fn a_rule_fired_by_hand_lies_on_the_next_call() -> anyhow::Result<()> {
     let cluster = KafkaCluster::plaintext().with_brokers(3).start().await?;
     let orders = cluster.topics().create("orders").await?;
     let host = Host::new(
@@ -270,19 +269,8 @@ async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_back
         RefusalLie::new(ErrorCode::NOT_LEADER_OR_FOLLOWER),
     )
     .with_trigger(Trigger::Manual);
-    // A pad that moves the leader of the first partition of the orders.
-    let election = Rule::new(
-        "leader-election".parse()?,
-        Conditions::new(),
-        IncidentDefinition::LeaderMoves {
-            partition: Some("orders/0".parse()?),
-            to: None,
-        },
-    )
-    .with_trigger(Trigger::Manual);
     let not_armed = host.fire(staging.name(), flap.name(), ChangeSurface::Test).await;
     host.arm(staging.name(), &flap, None, ChangeSurface::Test).await?;
-    host.arm(staging.name(), &election, None, ChangeSurface::Test).await?;
     let mut events = host.live_events(staging.name())?;
     let bootstrap = host
         .address_of(staging.name(), Endpoint::Bootstrap)?
@@ -296,7 +284,6 @@ async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_back
             &[Record::new("placed").with_key("o-1").with_timestamp(PLACED_AT)],
         )
         .await;
-    let moved = host.fire(staging.name(), election.name(), ChangeSurface::Test).await;
 
     assert_eq!(
         not_armed,
@@ -319,17 +306,11 @@ async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_back
     }
     assert_eq!(produces[0].verdict().to_string(), "NOT_LEADER_OR_FOLLOWER on orders/0");
     assert_eq!(produces[1].verdict().to_string(), "pass");
-    // A proxy in front of a real cluster neither applies nor emulates an incident yet.
-    assert_eq!(host.incident_support(staging.name())?, IncidentSupport::none());
-    let Err(FireRuleError::IncidentRejected { rule, .. }) = moved else {
-        anyhow::bail!("a real cluster applied an incident: {moved:?}");
-    };
-    assert_eq!(&rule, election.name());
-    // The journal records the firing that happened, after the two armings, and nothing of the one that was rejected.
+    // The journal records the firing that happened, after the arming.
     // A firing is no change of what someone set, so its entry holds no revision.
     let journal = host.journal(staging.name(), None)?;
     let fired = journal.last().context("the journal recorded the firing")?;
-    assert_eq!(journal.len(), 3, "{journal:?}");
+    assert_eq!(journal.len(), 2, "{journal:?}");
     assert_eq!(
         fired.change,
         Change::RuleFiredByHand {
@@ -338,6 +319,135 @@ async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_back
     );
     assert_eq!(fired.from, ChangeSource::new(ChangeSurface::Test));
     assert_eq!(fired.revision, None);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_that_fires_an_incident_does_not_arm_in_front_of_a_real_cluster() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&staging)?).await?;
+    // A pad that moves the leader of the first partition of the orders.
+    let election = Rule::new(
+        "leader-election".parse()?,
+        Conditions::new(),
+        IncidentDefinition::LeaderMoves {
+            partition: Some("orders/0".parse()?),
+            to: None,
+        },
+    )
+    .with_trigger(Trigger::Manual);
+
+    // Incidents need a broker: the rule arms neither as a rule of the workspace nor as a live rule.
+    let armed = host.arm(staging.name(), &election, None, ChangeSurface::Test).await;
+    let made_armed = host
+        .create_live_rule_armed(staging.name(), election.clone(), ChangeSurface::Test)
+        .await;
+    let fired = host.fire(staging.name(), election.name(), ChangeSurface::Test).await;
+
+    assert_eq!(host.incident_support(staging.name())?, IncidentSupport::none());
+    let Err(ArmRuleError::Unsupported {
+        environment,
+        rule,
+        error,
+    }) = armed
+    else {
+        anyhow::bail!("a rule that fires an incident armed in front of a real cluster: {armed:?}");
+    };
+    assert_eq!((&environment, &rule), (staging.name(), election.name()));
+    assert_eq!(error.to_string(), "the backend cannot apply: leader-moves");
+    assert_eq!(
+        made_armed,
+        Err(CreateLiveRuleError::Unsupported {
+            environment,
+            rule,
+            error,
+        })
+    );
+    // The rule is no live rule either, it is not armed, and nothing changed: the journal holds no entry.
+    assert_eq!(host.rule_of(staging.name(), election.name()).await?, None);
+    assert_eq!(
+        fired,
+        Err(FireRuleError::NotArmed {
+            environment: staging.name().clone(),
+            rule: election.name().clone(),
+        })
+    );
+    assert_eq!(host.journal(staging.name(), None)?, []);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_armed_live_rule_does_not_turn_into_one_that_fires_an_incident() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build().with(Refusal)?,
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&staging)?).await?;
+    // A live rule that refuses every Produce, which someone then rewrites to move a leader.
+    let flap = Rule::new(
+        "leader-flap".parse()?,
+        Conditions::from(Condition::is(ApiKey::PRODUCE)),
+        RefusalLie::new(ErrorCode::NOT_LEADER_OR_FOLLOWER),
+    );
+    let election = flap.clone().with_action(IncidentDefinition::LeaderMoves {
+        partition: Some("orders/0".parse()?),
+        to: None,
+    });
+    host.create_live_rule_armed(staging.name(), flap.clone(), ChangeSurface::Test)
+        .await?;
+
+    let rewritten = host
+        .update_live_rule(staging.name(), election.clone(), None, ChangeSurface::Test)
+        .await;
+
+    // Incidents need a broker: the rule stays the lie that it was, and armed.
+    let Err(UpdateLiveRuleError::Unsupported { rule, error, .. }) = rewritten else {
+        anyhow::bail!("an armed rule turned into one that fires an incident: {rewritten:?}");
+    };
+    assert_eq!(&rule, flap.name());
+    assert_eq!(error.to_string(), "the backend cannot apply: leader-moves");
+    let live = host
+        .rule_of(staging.name(), flap.name())
+        .await?
+        .context("the live rule is still there")?;
+    assert_eq!(live.rule, flap);
+    assert!(host.armed_rules(staging.name())?.get(flap.name()).is_some());
+    // A rule that is not armed takes the change, and does not arm afterwards.
+    host.disarm(staging.name(), flap.name(), None, ChangeSurface::Test)
+        .await?;
+    host.update_live_rule(staging.name(), election.clone(), None, ChangeSurface::Test)
+        .await?;
+    let armed = host.arm(staging.name(), &election, None, ChangeSurface::Test).await;
+    assert!(matches!(armed, Err(ArmRuleError::Unsupported { .. })), "{armed:?}");
     host.stop_all().await;
     Ok(())
 }
@@ -371,6 +481,11 @@ async fn a_real_cluster_takes_no_incident_by_hand_and_has_no_clock_to_change() -
     let paused = host
         .set_clock_speed(staging.name(), Speed::PAUSED, ChangeSurface::Test)
         .await;
+    let world = host.world(staging.name()).await;
+    let first_orders = TopicPartition::new(orders.name().clone(), PartitionNumber::from(0));
+    let preview = host
+        .preview_records(staging.name(), &first_orders, gaslightmq_kernel::Offset::from(0), 1)
+        .await;
 
     // Incidents need a broker: the backend in front of a real cluster rejects every one, and changes nothing.
     let Err(ApplyIncidentError::Rejected { environment, error }) = applied else {
@@ -378,10 +493,15 @@ async fn a_real_cluster_takes_no_incident_by_hand_and_has_no_clock_to_change() -
     };
     assert_eq!(&environment, staging.name());
     assert!(matches!(error, IncidentRejection::Unsupported { .. }), "{error:?}");
-    // A real cluster runs on the wall clock, which nobody pauses.
+    // A real cluster runs on the wall clock, which nobody pauses, and it holds its own truth: it has no World to read.
+    let no_broker = WorldError::NoBroker {
+        environment: staging.name().clone(),
+    };
+    assert_eq!(paused, Err(no_broker.clone()));
+    assert_eq!(world, Err(no_broker));
     assert_eq!(
-        paused,
-        Err(WorldError::NoBroker {
+        preview,
+        Err(PreviewRecordsError::NoBroker {
             environment: staging.name().clone()
         })
     );

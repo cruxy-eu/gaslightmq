@@ -138,10 +138,9 @@
 //!
 //! # Incidents
 //!
-//! The Upstream backend cannot change a real cluster.
-//! It emulates an incident inside its overlay instead, by rewriting answers for as long as the incident is in force.
-//! This crate emulates no incident yet, and [`Overlay::incident_support`] says so:
-//! it declares every kind of incident unsupported, so a scenario that needs one is rejected when it loads.
+//! The Upstream backend cannot change a real cluster, and the overlay stands in for no incident: incidents need a
+//! broker. [`Overlay::incident_support`] says so: it declares every kind of incident unsupported, so a scenario that
+//! needs one is rejected when it loads.
 //!
 //! # Errors
 //!

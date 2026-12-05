@@ -947,6 +947,7 @@ dependencies = [
  "gaslightmq_traffic",
  "gaslightmq_trigger",
  "gaslightmq_virtual_log",
+ "gaslightmq_wire",
  "gaslightmq_workspace",
  "gaslightmq_world",
  "thiserror",

@@ -602,6 +602,8 @@ pub(crate) enum Change {
     IncidentApplied {
         incident: ExpandedIncident,
     },
+    /// Nobody writes it any more: nothing emulates an incident. A recording that holds one reads it as an incident
+    /// that was applied.
     IncidentEmulated {
         incident: ExpandedIncident,
     },
@@ -614,9 +616,9 @@ pub(crate) enum Change {
     ClockSpeedSet {
         speed: u32,
     },
-    /// Came to version 1 after v0.2.0. How far the clock stepped, in milliseconds.
+    /// Came to version 1 after v0.2.0. How far the clock stepped.
     ClockStepped {
-        by: u64,
+        by: Millis,
     },
 }
 

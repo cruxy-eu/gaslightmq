@@ -129,7 +129,7 @@ impl Operation for StepScenario {
 /// assert_eq!(
 ///     error.to_string(),
 ///     "scenario \"leader-election\" does not run in environment \"staging-proxy\": \
-///      its backend can neither apply nor emulate leader-moves"
+///      its backend cannot apply leader-moves"
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -165,10 +165,10 @@ pub enum ActivateScenarioError {
         environment: EnvironmentName,
         scenario: ScenarioName,
     },
-    /// The backend of the environment can neither apply nor emulate these incidents, which the rules of the scenario
+    /// The backend of the environment cannot apply these incidents, which the rules of the scenario
     /// fire or have as consequences, in the order of their kinds.
     #[error(
-        "scenario {:?} does not run in environment {:?}: its backend can neither apply nor emulate {}",
+        "scenario {:?} does not run in environment {:?}: its backend cannot apply {}",
         .scenario.as_str(),
         .environment.as_str(),
         listed(.incidents)

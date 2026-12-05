@@ -7,6 +7,7 @@ use gaslightmq_engine::{EngineStartError, QueryRecordingError};
 use gaslightmq_environment::{EnvironmentName, ListenAddress, WorldName};
 use gaslightmq_field::ConnectionNumber;
 use gaslightmq_incident::UnsupportedIncidents;
+use gaslightmq_kernel::TopicPartition;
 use gaslightmq_recording::RecordingId;
 use gaslightmq_rule::{RuleError, RuleName};
 use gaslightmq_scenario::ScenarioName;
@@ -236,6 +237,7 @@ pub enum DeleteDefinitionError {
 /// | [`StoreFailed`](Self::StoreFailed) | The workspace could not read the selectors or the presets that the rule may name. |
 /// | [`WorkspaceInvalid`](Self::WorkspaceInvalid) | The selectors or the presets of the workspace do not hold together, so no rule resolves against them. |
 /// | [`Unresolved`](Self::Unresolved) | The rule does not resolve against the workspace: it names a selector or a preset that does not exist, or it could never fire. |
+/// | [`Unsupported`](Self::Unsupported) | The rule fires an incident, and the backend of the environment cannot apply it: incidents need a broker. |
 /// | [`AlreadyArmed`](Self::AlreadyArmed) | A rule of that name is armed in the environment. |
 /// | [`Changed`](Self::Changed) | The rule has another revision in the environment than the change expects. |
 /// | [`OtherRun`](Self::OtherRun) | The change expects a revision of another run. |
@@ -269,6 +271,18 @@ pub enum ArmRuleError {
     /// The rule does not resolve against the selectors and the presets of the workspace. Its error names the rule.
     #[error("{error}")]
     Unresolved { error: RuleError },
+    /// The backend of the environment cannot apply an incident that the rule fires, as in front of a real cluster.
+    /// Its error lists every such incident.
+    #[error(
+        "rule {:?} does not arm in environment {:?}: {error}",
+        .rule.as_str(),
+        .environment.as_str()
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        error: UnsupportedIncidents,
+    },
     /// A rule of this name is armed in the environment.
     /// Arming it again would reset it, and whoever wants that disarms it first.
     #[error("rule {:?} is armed already in environment {:?}", .rule.as_str(), .environment.as_str())]
@@ -346,7 +360,7 @@ pub enum DisarmRuleError {
 /// | [`NotArmed`](Self::NotArmed) | No rule of that name is armed in the environment. |
 /// | [`NotFired`](Self::NotFired) | The lifetime of the rule has ended, or its budget has no firing free. |
 /// | [`NeedsCall`](Self::NeedsCall) | The incident of the rule takes its subject from a call, and a firing by hand has none. |
-/// | [`IncidentRejected`](Self::IncidentRejected) | The backend cannot apply the incident. |
+/// | [`IncidentRejected`](Self::IncidentRejected) | The backend rejected the incident, which changed nothing. |
 ///
 /// A rule that did not fire spent nothing of its budget.
 ///
@@ -383,7 +397,8 @@ pub enum FireRuleError {
     /// Its error names the rule.
     #[error("{error}")]
     NeedsCall { error: RuleError },
-    /// The backend of the environment cannot apply the incident that the rule fired. Its error says why.
+    /// The backend of the environment rejected the incident that the rule fired, which changed nothing.
+    /// Its error says why, such as an incident that cannot happen in the World as it is.
     #[error("rule {:?} did not fire: {error}", .rule.as_str())]
     IncidentRejected { rule: RuleName, error: IncidentRejection },
 }
@@ -421,7 +436,7 @@ pub enum ApplyIncidentError {
     },
 }
 
-/// Why a host did not change the clock of an environment.
+/// Why a host did not read the World of an environment, or did not change its clock.
 ///
 /// ```
 /// use gaslightmq_host::prelude::*;
@@ -440,6 +455,36 @@ pub enum WorldError {
     /// The broker of the environment failed, and its World went with it. The environment answers no call any more.
     #[error("the broker of environment {:?} stopped", .environment.as_str())]
     BrokerStopped { environment: EnvironmentName },
+}
+
+/// Why a host did not [preview the records](crate::Host::preview_records) of a partition of a World.
+///
+/// ```
+/// use gaslightmq_host::prelude::*;
+///
+/// let error = PreviewRecordsError::UnknownPartition {
+///     environment: "orders-sim".parse().expect("an environment name"),
+///     partition: "orders.eu/9".parse().expect("a topic partition"),
+/// };
+/// assert_eq!(error.to_string(), "the World of environment \"orders-sim\" has no partition orders.eu/9");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PreviewRecordsError {
+    /// No environment of this name runs.
+    #[error("environment {:?} does not run", .environment.as_str())]
+    NotRunning { environment: EnvironmentName },
+    /// The environment stands in front of a real cluster, which has no World.
+    #[error("environment {:?} has no broker: a real cluster holds its own truth", .environment.as_str())]
+    NoBroker { environment: EnvironmentName },
+    /// The broker of the environment failed, and its World went with it. The environment answers no call any more.
+    #[error("the broker of environment {:?} stopped", .environment.as_str())]
+    BrokerStopped { environment: EnvironmentName },
+    /// The World has no such topic, or the topic has no such partition.
+    #[error("the World of environment {:?} has no partition {partition}", .environment.as_str())]
+    UnknownPartition {
+        environment: EnvironmentName,
+        partition: TopicPartition,
+    },
 }
 
 /// Why a host could not [read a sentence](crate::Host::read_sentence).
@@ -522,6 +567,18 @@ pub enum CreateLiveRuleError {
     /// The rule does not resolve against the workspace. Its error names the rule.
     #[error("{error}")]
     Unresolved { error: RuleError },
+    /// The rule was to be armed, and the backend of the environment cannot apply an incident that it fires, as in
+    /// front of a real cluster. Its error lists every such incident. A rule that is added disarmed is added.
+    #[error(
+        "rule {:?} does not arm in environment {:?}: {error}",
+        .rule.as_str(),
+        .environment.as_str()
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        error: UnsupportedIncidents,
+    },
 }
 
 /// Why a host did not [replace a live rule](crate::Host::update_live_rule) of an environment.
@@ -547,6 +604,18 @@ pub enum UpdateLiveRuleError {
     /// The rule does not resolve against the workspace. Its error names the rule.
     #[error("{error}")]
     Unresolved { error: RuleError },
+    /// The live rule is armed, and the backend of the environment cannot apply an incident that the rule would fire
+    /// from now on, as in front of a real cluster. Its error lists every such incident.
+    #[error(
+        "rule {:?} does not stay armed in environment {:?}: {error}",
+        .rule.as_str(),
+        .environment.as_str()
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        error: UnsupportedIncidents,
+    },
     /// The live rule has another revision than the change expects: someone changed its definition or its state
     /// since. `revision` is the one it has now.
     #[error(
@@ -969,7 +1038,7 @@ pub enum FollowCallsError {
 /// | [`DoesNotFit`](Self::DoesNotFit) | The scenario does not resolve against the workspace. |
 /// | [`Changed`](Self::Changed) | The scenario of the environment has another revision than the change expects. |
 /// | [`AlreadyActive`](Self::AlreadyActive) | A scenario is active in the environment. |
-/// | [`Unsupported`](Self::Unsupported) | The backend of the environment can neither apply nor emulate an incident that the scenario fires. |
+/// | [`Unsupported`](Self::Unsupported) | The backend of the environment cannot apply an incident that the scenario fires. |
 ///
 /// An activation that fails changed nothing.
 ///
@@ -1024,7 +1093,7 @@ pub enum ScenarioActivationError {
         environment: EnvironmentName,
         scenario: ScenarioName,
     },
-    /// The backend of the environment can neither apply nor emulate an incident that the rules of the scenario fire.
+    /// The backend of the environment cannot apply an incident that the rules of the scenario fire.
     /// Its error lists every such incident.
     #[error(
         "scenario {:?} does not run in environment {:?}: {error}",

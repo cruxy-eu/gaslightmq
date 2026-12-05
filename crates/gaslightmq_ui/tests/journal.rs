@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use gaslightmq_control_api::clock::{Duration, Instant};
+use gaslightmq_control_api::clock::{Duration, Instant, Speed, TimeSpan};
 use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_api::incident::IncidentSupport;
 use gaslightmq_control_api::journal::{
@@ -284,6 +284,25 @@ fn a_facet_counts_the_entries_that_the_other_facets_let_through() {
     assert_eq!(page.passed(), 2);
     let shown: Vec<&JournalEntry> = page.rows().iter().map(|row| row.entry).collect();
     assert_eq!(shown, [&captured, &pressed]);
+}
+
+#[test]
+fn a_change_of_the_clock_is_of_a_kind_of_its_own_and_about_no_definition() {
+    let ten_times = Change::ClockSpeedSet {
+        speed: Speed::times(10),
+    };
+    let stepped = Change::ClockStepped {
+        by: TimeSpan::from_secs(30),
+    };
+
+    for change in [&ten_times, &stepped] {
+        assert_eq!(ChangeKind::of(change), ChangeKind::Clock);
+        // No rule and no definition has a history that a change of the clock belongs to.
+        assert_eq!(EntrySubject::of(change), None);
+    }
+    // The view lists the kind, so someone can filter the journal by it.
+    assert!(ChangeKind::ALL.contains(&ChangeKind::Clock));
+    assert_eq!(ChangeKind::Clock.label(), "Clock");
 }
 
 #[test]

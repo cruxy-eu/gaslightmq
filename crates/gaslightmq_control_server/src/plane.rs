@@ -515,6 +515,10 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 rule: name,
                 reason: error.to_string(),
             }),
+            Err(Host::Unsupported { rule, error, .. }) => Err(CreateLiveRuleError::DoesNotFit {
+                rule,
+                reason: error.to_string(),
+            }),
         }
     }
 
@@ -552,6 +556,10 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             }),
             Err(Host::Unresolved { error }) => Err(UpdateLiveRuleError::DoesNotFit {
                 rule: name,
+                reason: error.to_string(),
+            }),
+            Err(Host::Unsupported { rule, error, .. }) => Err(UpdateLiveRuleError::DoesNotFit {
+                rule,
                 reason: error.to_string(),
             }),
         }
@@ -781,6 +789,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 Err(refused(format!("the workspace is not valid: {reason}")))
             }
             Err(ArmRuleError::Unresolved { error }) => Err(refused(error.to_string())),
+            Err(ArmRuleError::Unsupported { error, .. }) => Err(refused(error.to_string())),
             Err(ArmRuleError::AlreadyArmed { .. }) => Err(refused("it is armed already".to_owned())),
         }
     }

@@ -255,7 +255,7 @@ async fn the_backend_rejects_every_incident() {
         group: GroupId::new("payments").unwrap(),
     };
     let rejection = backend.apply(rebalance).await.unwrap_err();
-    assert_eq!(rejection.to_string(), "the backend cannot apply or emulate: rebalance");
+    assert_eq!(rejection.to_string(), "the backend cannot apply: rebalance");
 }
 
 #[tokio::test]

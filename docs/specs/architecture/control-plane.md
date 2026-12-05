@@ -84,6 +84,8 @@ The check and the write are one step, so a live rule never gets the name in betw
 Activating a scenario asks the backend of the environment whether it supports the incidents that the scenario uses.
 The activation fails with the list of those it does not.
 See [portability](../domains/scenarios.md#portability).
+Arming a rule that fires an incident asks the same, and so do creating a live rule armed and changing an armed live rule:
+the rule does not arm where the backend does not apply its incident, and the reason lists the incidents.
 
 ```json
 { "from": { "surface": "test" }, "operation": "activate-scenario", "environment": "staging-proxy", "scenario": "leader-election" }
@@ -566,6 +568,10 @@ The engine keeps its recent entries in memory, and the control plane hands them 
   `rule-disarmed` for every rule that it disarmed and `scenario-deactivated`. A step is a `rule-disarmed` for every rule
   of the step that ended, `step-advanced` and a `rule-armed` for every rule of the next one.
   A step that its condition ended has the surface `step`, and a step by hand the surface of its request.
+- **An incident that a rule fires on a call has the surface `step`.**
+  Arming the rule was a request, and its firing on a call is none.
+  The broker applies the incident before it takes its next request, and the entry is an `incident-applied` without a revision.
+  An incident that someone fires by hand has the surface of that request, before the `rule-fired-by-hand` of its rule.
 
 ## An incident by hand
 
@@ -1013,9 +1019,9 @@ environment. See [capture](#capture).
 
 Of a recording, the journal records the stop that nobody asked for, and neither a start nor a stop by request:
 what was recorded has happened, and the live stream tells both.
-A broker applies the incident of a rule that someone fires by hand, and the journal of its environment has the entry.
-An incident that a rule fires on a call reaches no broker yet, and neither does an incident by hand, which is an
-operation of the World. In front of a real cluster, a scenario whose rules fire an incident does not activate.
+A broker applies the incident of a rule, fired on a call or by hand, and the journal of its environment has the entry.
+An incident by hand is an operation of the World, which the server does not serve yet.
+In front of a real cluster, a scenario whose rules fire an incident does not activate, and such a rule does not arm.
 
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.

@@ -636,10 +636,9 @@ fn change(change: &stored::ArchivedChange) -> Result<Change, Flaw> {
             scenario: name(scenario)?,
             step: step.as_ref().map(name).transpose()?,
         },
-        Stored::IncidentApplied { incident } => Change::IncidentApplied {
-            incident: expanded(incident)?,
-        },
-        Stored::IncidentEmulated { incident } => Change::IncidentEmulated {
+        // Nothing emulates an incident any more, and the journal has no word for it: what an older recording
+        // holds as emulated reads as the incident that it was.
+        Stored::IncidentApplied { incident } | Stored::IncidentEmulated { incident } => Change::IncidentApplied {
             incident: expanded(incident)?,
         },
         Stored::RecordingStopped { why } => Change::RecordingStopped {
