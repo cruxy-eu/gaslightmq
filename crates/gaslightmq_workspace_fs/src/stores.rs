@@ -67,13 +67,6 @@ impl FileStores {
     }
 }
 
-impl FileStores {
-    /// The store of the worlds, which hands out the files that a world names too.
-    pub fn worlds(&self) -> &FileStore<WorldDefinition> {
-        &self.worlds
-    }
-}
-
 impl Stores for FileStores {
     type Selectors = FileStore<Selector>;
     type Presets = FileStore<Preset>;
@@ -81,6 +74,7 @@ impl Stores for FileStores {
     type Scenarios = FileStore<Scenario>;
     type Layouts = FileStore<PadLayout>;
     type Environments = FileStore<Environment>;
+    type Worlds = FileStore<WorldDefinition>;
 
     fn selectors(&self) -> &FileStore<Selector> {
         &self.selectors
@@ -104,6 +98,10 @@ impl Stores for FileStores {
 
     fn environments(&self) -> &FileStore<Environment> {
         &self.environments
+    }
+
+    fn worlds(&self) -> &FileStore<WorldDefinition> {
+        &self.worlds
     }
 }
 

@@ -22,6 +22,7 @@ fn a_created_definition_is_in_its_store_as_it_was_written() -> anyhow::Result<()
         workspace.create(OrderDesk::blackhole()).await?;
         workspace.create(OrderDesk::slow_order_producers()).await?;
         workspace.create(OrderDesk::layout()).await?;
+        workspace.create(OrderDesk::world()).await?;
         workspace.create(OrderDesk::environment()).await?;
 
         // Each definition is in the store of its kind, in the order of the names.
@@ -42,6 +43,7 @@ fn a_created_definition_is_in_its_store_as_it_was_written() -> anyhow::Result<()
             workspace.stores().environments().list().await?,
             [OrderDesk::environment()]
         );
+        assert_eq!(workspace.stores().worlds().list().await?, [OrderDesk::world()]);
         assert_eq!(workspace.validate().await, Ok(()));
         Ok(())
     })

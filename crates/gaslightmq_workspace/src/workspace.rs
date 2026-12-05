@@ -16,12 +16,13 @@ use gaslightmq_rule::{Preset, Rule, RuleStore};
 use gaslightmq_scenario::{Scenario, ScenarioStore};
 use gaslightmq_selector::{Selector, SelectorStore};
 use gaslightmq_surface::{LayoutStore, PadLayout};
+use gaslightmq_world::{WorldDefinition, WorldStore};
 
 use crate::contents::Contents;
 use crate::kind::AnyDefinition;
 use crate::{
     CreateError, DefinitionName, DeleteError, Revision, RevisionCounter, SaveError, Stores, UpdateError,
-    ValidationError, WorkspaceContext, WorkspaceDefinition,
+    ValidationError, WorkspaceContext, WorkspaceDefinition, WorkspaceError,
 };
 
 /// Every definition of a workspace, as one model that holds together.
@@ -158,6 +159,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             || stores.scenarios().read_only()
             || stores.layouts().read_only()
             || stores.environments().read_only()
+            || stores.worlds().read_only()
     }
 
     /// When the stores of the workspace write a change: as it happens, or with the next [save](Self::save).
@@ -173,6 +175,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             stores.scenarios().write_back(),
             stores.layouts().write_back(),
             stores.environments().write_back(),
+            stores.worlds().write_back(),
         ];
         if all.contains(&WriteBack::OnSave) {
             WriteBack::OnSave
@@ -199,6 +202,7 @@ impl<C: WorkspaceContext> Workspace<C> {
                 .into_iter()
                 .map(DefinitionName::from),
         );
+        names.extend(stores.worlds().unsaved().await.into_iter().map(DefinitionName::from));
         names
     }
 
@@ -234,6 +238,7 @@ impl<C: WorkspaceContext> Workspace<C> {
         refused.add::<Scenario>(stores.scenarios().check_unsaved().await);
         refused.add::<PadLayout>(stores.layouts().check_unsaved().await);
         refused.add::<Environment>(stores.environments().check_unsaved().await);
+        refused.add::<WorldDefinition>(stores.worlds().check_unsaved().await);
         refused.error().map_or(Ok(()), Err)?;
 
         let mut refused = Refused::default();
@@ -243,6 +248,7 @@ impl<C: WorkspaceContext> Workspace<C> {
         refused.add::<Scenario>(stores.scenarios().stage_unsaved().await);
         refused.add::<PadLayout>(stores.layouts().stage_unsaved().await);
         refused.add::<Environment>(stores.environments().stage_unsaved().await);
+        refused.add::<WorldDefinition>(stores.worlds().stage_unsaved().await);
         if let Some(error) = refused.error() {
             self.drop_staged().await;
             return Err(error);
@@ -281,7 +287,8 @@ impl<C: WorkspaceContext> Workspace<C> {
         committed(Rule::LABEL, stores.rules().commit_staged().await)?;
         committed(Scenario::LABEL, stores.scenarios().commit_staged().await)?;
         committed(PadLayout::LABEL, stores.layouts().commit_staged().await)?;
-        committed(Environment::LABEL, stores.environments().commit_staged().await)
+        committed(Environment::LABEL, stores.environments().commit_staged().await)?;
+        committed(WorldDefinition::LABEL, stores.worlds().commit_staged().await)
     }
 
     /// Lets every store take away what it staged and did not commit.
@@ -293,6 +300,7 @@ impl<C: WorkspaceContext> Workspace<C> {
         stores.scenarios().drop_staged().await;
         stores.layouts().drop_staged().await;
         stores.environments().drop_staged().await;
+        stores.worlds().drop_staged().await;
     }
 
     /// The counter of the process, which gives the revision of every change, whoever makes it.
@@ -418,7 +426,11 @@ impl<C: WorkspaceContext> Workspace<C> {
             Ok(contents) => contents,
             Err(Unread { reason }) => return Err(ValidationError::StoreFailed { reason }),
         };
-        let errors = contents.errors();
+        let mut errors = contents.errors();
+        match self.reading_errors(contents.of::<WorldDefinition>()).await {
+            Ok(unreadable) => errors.extend(unreadable),
+            Err(Unread { reason }) => return Err(ValidationError::StoreFailed { reason }),
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -463,7 +475,13 @@ impl<C: WorkspaceContext> Workspace<C> {
             return Err(CreateError::NameTaken { name: name.clone() });
         }
 
-        let errors = contents.errors_with(definition.clone().into_any());
+        let any = definition.clone().into_any();
+        let mut errors = contents.errors_with(any.clone());
+        errors.extend(
+            self.reading_errors(as_world(&any))
+                .await
+                .map_err(|Unread { reason }| failed(reason))?,
+        );
         if !errors.is_empty() {
             return Err(CreateError::DoesNotFit {
                 name: name.clone(),
@@ -492,6 +510,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             stores.scenarios().list().await.map_err(Unread::by::<Scenario>)?,
             stores.layouts().list().await.map_err(Unread::by::<PadLayout>)?,
             stores.environments().list().await.map_err(Unread::by::<Environment>)?,
+            stores.worlds().list().await.map_err(Unread::by::<WorldDefinition>)?,
         ))
     }
 
@@ -505,13 +524,15 @@ impl<C: WorkspaceContext> Workspace<C> {
             DefinitionName::Scenario(name) => held(stores.scenarios().get(name).await),
             DefinitionName::Layout(name) => held(stores.layouts().get(name).await),
             DefinitionName::Environment(name) => held(stores.environments().get(name).await),
+            DefinitionName::World(name) => held(stores.worlds().get(name).await),
         }
     }
 
     /// The definitions that refer to the one of this name, in the order of their kinds and names.
     ///
     /// A selector that includes itself is not among them: it goes with what it includes.
-    /// Only a scenario refers to a rule by name, and nothing refers to a scenario, a pad layout or an environment.
+    /// Only a scenario refers to a rule by name, only an environment refers to a world, and nothing refers to a
+    /// scenario, a pad layout or an environment.
     async fn users_of(&self, name: &DefinitionName) -> Result<Vec<DefinitionName>, Unread> {
         let stores = self.context.stores();
         match name {
@@ -530,6 +551,18 @@ impl<C: WorkspaceContext> Workspace<C> {
                 Ok(users)
             }
             DefinitionName::Rule(rule) => names(stores.scenarios().using_rule(rule).await),
+            DefinitionName::World(world) => {
+                let environments = stores.environments().list().await.map_err(Unread::by::<Environment>)?;
+                Ok(environments
+                    .iter()
+                    .filter(|environment| {
+                        environment
+                            .world()
+                            .is_some_and(|named| named.as_str() == world.as_str())
+                    })
+                    .map(|environment| environment.name().clone().into())
+                    .collect())
+            }
             DefinitionName::Scenario(_) | DefinitionName::Layout(_) | DefinitionName::Environment(_) => Ok(Vec::new()),
         }
     }
@@ -544,6 +577,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             AnyDefinition::Scenario(scenario) => stores.scenarios().create(scenario).await,
             AnyDefinition::Layout(layout) => stores.layouts().create(layout).await,
             AnyDefinition::Environment(environment) => stores.environments().create(environment).await,
+            AnyDefinition::World(world) => stores.worlds().create(world).await,
         }
     }
 
@@ -557,6 +591,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             AnyDefinition::Scenario(scenario) => stores.scenarios().update(scenario).await,
             AnyDefinition::Layout(layout) => stores.layouts().update(layout).await,
             AnyDefinition::Environment(environment) => stores.environments().update(environment).await,
+            AnyDefinition::World(world) => stores.worlds().update(world).await,
         }
     }
 
@@ -570,7 +605,39 @@ impl<C: WorkspaceContext> Workspace<C> {
             DefinitionName::Scenario(name) => stores.scenarios().delete(name).await,
             DefinitionName::Layout(name) => stores.layouts().delete(name).await,
             DefinitionName::Environment(name) => stores.environments().delete(name).await,
+            DefinitionName::World(name) => stores.worlds().delete(name).await,
         }
+    }
+
+    /// What keeps each of these worlds from reading with the files that it names, which the store of the worlds hands
+    /// out: the validation of a world.
+    ///
+    /// The workspace runs it when it validates and reloads, and before it creates or updates that world, and at no
+    /// other change: reading a world reads its data files.
+    async fn reading_errors<'w>(
+        &self,
+        worlds: impl IntoIterator<Item = &'w WorldDefinition>,
+    ) -> Result<Vec<WorkspaceError>, Unread> {
+        let store = self.context.stores().worlds();
+        let mut errors = Vec::new();
+        for world in worlds {
+            let files = store.files_of(world).await.map_err(Unread::by::<WorldDefinition>)?;
+            if let Err(error) = world.read(&files) {
+                errors.push(WorkspaceError::UnreadableWorld {
+                    world: world.name().clone(),
+                    error,
+                });
+            }
+        }
+        Ok(errors)
+    }
+}
+
+/// The world that a definition is, when it is one.
+pub(crate) fn as_world(definition: &AnyDefinition) -> Option<&WorldDefinition> {
+    match definition {
+        AnyDefinition::World(world) => Some(world),
+        _ => None,
     }
 }
 

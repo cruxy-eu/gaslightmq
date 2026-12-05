@@ -3,7 +3,7 @@
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
-use gaslightmq_environment::{Environment, EnvironmentName};
+use gaslightmq_environment::{Environment, EnvironmentName, WorldName};
 use gaslightmq_rule::{Preset, PresetName, Rule, RuleName};
 use gaslightmq_scenario::{Scenario, ScenarioName};
 use gaslightmq_selector::{Selector, SelectorName};
@@ -11,7 +11,7 @@ use gaslightmq_surface::{LayoutName, PadLayout};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{AnyOperation, Expects, Operation, Revised, Revision, RuleHolder, RunId};
+use crate::{AnyOperation, Expects, Operation, Revised, Revision, RuleHolder, RunId, WorldHeading, WorldSummary};
 
 /// A kind of definition that the control plane lists, gets, creates, updates and deletes:
 /// a [`Selector`], a [`Preset`], a [`Rule`], a [`Scenario`] or a [`PadLayout`].
@@ -93,6 +93,8 @@ pub enum AnyDefinition {
     Layout(PadLayout),
     /// An environment.
     Environment(Environment),
+    /// A world, by its name and its title: the control plane carries no world definition.
+    World(WorldHeading),
 }
 
 impl AnyDefinition {
@@ -105,6 +107,7 @@ impl AnyDefinition {
             AnyDefinition::Scenario(scenario) => scenario.name().clone().into(),
             AnyDefinition::Layout(layout) => layout.name().clone().into(),
             AnyDefinition::Environment(environment) => environment.name().clone().into(),
+            AnyDefinition::World(world) => world.name.clone().into(),
         }
     }
 }
@@ -142,6 +145,8 @@ pub enum DefinitionRef {
     Layout(LayoutName),
     /// The name of an environment.
     Environment(EnvironmentName),
+    /// The name of a world.
+    World(WorldName),
 }
 
 /// Writes the kind and the name in quotes: `rule "slow-order-producers"`.
@@ -154,6 +159,7 @@ impl fmt::Display for DefinitionRef {
             DefinitionRef::Scenario(name) => ("scenario", name.as_str()),
             DefinitionRef::Layout(name) => ("layout", name.as_str()),
             DefinitionRef::Environment(name) => ("environment", name.as_str()),
+            DefinitionRef::World(name) => ("world", name.as_str()),
         };
         write!(f, "{kind} {name:?}")
     }
@@ -192,6 +198,12 @@ impl From<LayoutName> for DefinitionRef {
 impl From<EnvironmentName> for DefinitionRef {
     fn from(name: EnvironmentName) -> Self {
         DefinitionRef::Environment(name)
+    }
+}
+
+impl From<WorldName> for DefinitionRef {
+    fn from(name: WorldName) -> Self {
+        DefinitionRef::World(name)
     }
 }
 
@@ -257,6 +269,9 @@ pub struct Definitions {
     pub layouts: Vec<DefinitionStatus<PadLayout>>,
     /// Every environment, whether it runs or not.
     pub environments: Vec<DefinitionStatus<Environment>>,
+    /// Every world, by its name, with its title and its revision, and nothing of its content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worlds: Vec<WorldSummary>,
 }
 
 /// List every definition of a kind in the workspace.

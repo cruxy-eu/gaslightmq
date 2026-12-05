@@ -396,6 +396,12 @@ async fn an_environment_that_the_workspace_does_not_have_or_that_runs_a_broker_d
             broker: BrokerDefinition::new("orders-sim".parse()?),
         },
     );
+    // The broker starts from the world `orders-sim`, which the workspace has.
+    host.create(
+        gaslightmq_world::WorldDefinition::new("orders-sim".parse()?),
+        ChangeSurface::Test,
+    )
+    .await?;
     // The host answers the create with the revision of the environment, which the control plane hands out by its
     // number.
     let created = Revision::new(host.create(orders.clone(), ChangeSurface::Test).await?.number());

@@ -38,6 +38,22 @@ pub struct WorldSummary {
     pub revision: Revision,
 }
 
+/// A world in a message that speaks about definitions of every kind: its name and its title, and nothing of its
+/// content.
+///
+/// The [definition that changed](crate::StreamMessage::DefinitionChanged) carries it for a world, with its revision
+/// beside it. With `serde`, it is `{ "name": "orders-world", "title": "The order cluster" }`, which leaves out a
+/// title that the world does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldHeading {
+    /// The name of the world.
+    pub name: WorldName,
+    /// The title of the world, or `None` for a world without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<WorldTitle>,
+}
+
 /// Write the World of an environment that runs as a new world definition of the workspace.
 ///
 /// The definition holds the World as it is structured now: its seed, its start, its broker nodes and its properties,

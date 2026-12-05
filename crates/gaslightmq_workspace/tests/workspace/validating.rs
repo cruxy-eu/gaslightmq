@@ -35,6 +35,7 @@ fn definitions_that_someone_wrote_by_hand_are_valid_when_they_fit_each_other() -
             .await?;
         stores.selectors().create(OrderDesk::order_producers()).await?;
         stores.environments().create(OrderDesk::environment()).await?;
+        stores.worlds().create(OrderDesk::world()).await?;
 
         assert_eq!(workspace.validate().await, Ok(()));
         Ok(())
@@ -156,24 +157,6 @@ fn a_rule_is_checked_with_the_selector_and_the_preset_that_it_names() -> anyhow:
                 }],
             }
         );
-        Ok(())
-    })
-}
-
-#[test]
-fn an_environment_names_a_world_that_nothing_checks_yet() -> anyhow::Result<()> {
-    let mut workspace = Workspace::new(MemoryContext::new());
-
-    block_on(async {
-        // No store holds worlds yet, so the world of an environment is a name and no reference.
-        let environment = OrderDesk::environment();
-        workspace.create(environment.clone()).await?;
-
-        assert_eq!(
-            environment.world().map(ToString::to_string).as_deref(),
-            Some("orders-sim")
-        );
-        assert_eq!(workspace.validate().await, Ok(()));
         Ok(())
     })
 }

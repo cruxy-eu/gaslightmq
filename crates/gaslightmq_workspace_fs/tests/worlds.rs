@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gaslightmq_definition_api::prelude::*;
 use gaslightmq_virtual_log::FilePath;
+use gaslightmq_workspace::prelude::*;
 use gaslightmq_workspace_fs::prelude::*;
 use gaslightmq_world::prelude::*;
 

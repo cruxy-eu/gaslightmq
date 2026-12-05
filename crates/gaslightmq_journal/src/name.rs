@@ -47,6 +47,8 @@ pub enum RecordedDefinition {
     Layout(RecordedName),
     /// An environment.
     Environment(RecordedName),
+    /// A world.
+    World(RecordedName),
 }
 
 impl RecordedDefinition {
@@ -58,11 +60,13 @@ impl RecordedDefinition {
             | RecordedDefinition::Rule(name)
             | RecordedDefinition::Scenario(name)
             | RecordedDefinition::Layout(name)
-            | RecordedDefinition::Environment(name) => name,
+            | RecordedDefinition::Environment(name)
+            | RecordedDefinition::World(name) => name,
         }
     }
 
-    /// The word for the kind of the definition: `selector`, `preset`, `rule`, `scenario`, `layout` or `environment`.
+    /// The word for the kind of the definition: `selector`, `preset`, `rule`, `scenario`, `layout`, `environment` or
+    /// `world`.
     pub const fn kind(&self) -> &'static str {
         match self {
             RecordedDefinition::Selector(_) => "selector",
@@ -71,6 +75,7 @@ impl RecordedDefinition {
             RecordedDefinition::Scenario(_) => "scenario",
             RecordedDefinition::Layout(_) => "layout",
             RecordedDefinition::Environment(_) => "environment",
+            RecordedDefinition::World(_) => "world",
         }
     }
 }

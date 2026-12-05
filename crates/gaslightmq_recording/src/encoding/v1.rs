@@ -511,6 +511,7 @@ pub(crate) enum DefinitionKind {
     Scenario,
     Layout,
     Environment,
+    World,
 }
 
 /// A definition of the workspace, by its kind and the name it had.

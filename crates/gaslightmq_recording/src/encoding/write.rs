@@ -491,6 +491,7 @@ fn definition(definition: &RecordedDefinition) -> stored::Definition {
         RecordedDefinition::Scenario(name) => (stored::DefinitionKind::Scenario, name),
         RecordedDefinition::Layout(name) => (stored::DefinitionKind::Layout, name),
         RecordedDefinition::Environment(name) => (stored::DefinitionKind::Environment, name),
+        RecordedDefinition::World(name) => (stored::DefinitionKind::World, name),
     };
     stored::Definition {
         kind,

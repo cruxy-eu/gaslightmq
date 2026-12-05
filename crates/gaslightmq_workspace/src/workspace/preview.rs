@@ -1,6 +1,6 @@
 //! What the stores would hold after a change, for whoever checks what only it knows before it asks for the change.
 
-use super::{Unread, Workspace};
+use super::{Unread, Workspace, as_world};
 use crate::contents::Contents;
 use crate::{CreateError, DefinitionName, DeleteError, Revision, UpdateError, WorkspaceContext, WorkspaceDefinition};
 
@@ -64,7 +64,12 @@ impl<C: WorkspaceContext> Workspace<C> {
         if contents.get(&name).is_some() {
             return Err(CreateError::NameTaken { name });
         }
-        let errors = contents.errors_with(definition.clone().into_any());
+        let any = definition.clone().into_any();
+        let mut errors = contents.errors_with(any.clone());
+        match self.reading_errors(as_world(&any)).await {
+            Ok(unreadable) => errors.extend(unreadable),
+            Err(Unread { reason }) => return Err(CreateError::StoreFailed { name, reason }),
+        }
         if !errors.is_empty() {
             return Err(CreateError::DoesNotFit { name, errors });
         }
@@ -99,7 +104,12 @@ impl<C: WorkspaceContext> Workspace<C> {
         if let Err(revision) = self.check(&name, expects) {
             return Err(UpdateError::Changed { name, revision });
         }
-        let errors = contents.errors_with(definition.clone().into_any());
+        let any = definition.clone().into_any();
+        let mut errors = contents.errors_with(any.clone());
+        match self.reading_errors(as_world(&any)).await {
+            Ok(unreadable) => errors.extend(unreadable),
+            Err(Unread { reason }) => return Err(UpdateError::StoreFailed { name, reason }),
+        }
         if !errors.is_empty() {
             return Err(UpdateError::DoesNotFit { name, errors });
         }

@@ -33,6 +33,11 @@ impl MemoryContext {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// A context over these stores.
+    pub fn over(stores: MemoryStores) -> Self {
+        Self { stores }
+    }
 }
 
 impl WorkspaceContext for MemoryContext {
