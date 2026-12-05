@@ -445,8 +445,9 @@ impl EnvironmentStore for FileStore<Environment> {}
 /// of the workspace.
 ///
 /// It reads a file when someone asks for it, and keeps nothing of it: a template that someone edits counts from the
-/// next reading of its world. A path that leaves the directory of the workspace, as `../secrets/key` or an absolute
-/// one, names no file of the workspace, and neither does a directory. The store never writes such a file.
+/// next reading of its world. A path that leaves the directory of the workspace, as `../secrets/key`, an absolute
+/// one or a symbolic link that leads out of it, names no file of the workspace, and neither does a directory.
+/// The store never writes such a file.
 impl WorldStore for FileStore<WorldDefinition> {
     async fn file(&self, path: &FilePath) -> Result<Option<bytes::Bytes>, StoreReadError> {
         let Some(file) = disk::below(path.as_str()) else {

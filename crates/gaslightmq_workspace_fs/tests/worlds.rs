@@ -158,3 +158,39 @@ topics:
     assert_eq!(read, world.with_title("The orders".parse()?));
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_symbolic_link_that_leads_out_of_the_workspace_names_no_file_of_it() -> anyhow::Result<()> {
+    let workspaces = tempfile::tempdir()?;
+    let workspace = workspaces.path().join("gaslight");
+    fs::create_dir_all(workspace.join("templates"))?;
+    fs::write(workspaces.path().join("secret.txt"), "not of the workspace")?;
+    fs::write(workspace.join("templates").join("order.json"), "{}")?;
+    // A link to a file outside, a link to a directory outside, and a link that stays inside.
+    std::os::unix::fs::symlink(
+        workspaces.path().join("secret.txt"),
+        workspace.join("templates").join("secret.json"),
+    )?;
+    std::os::unix::fs::symlink(workspaces.path(), workspace.join("outside"))?;
+    std::os::unix::fs::symlink(
+        workspace.join("templates").join("order.json"),
+        workspace.join("order.json"),
+    )?;
+    let stores = FileStores::open(&workspace, Access::ReadOnly).await?;
+
+    assert_eq!(
+        stores.worlds().file(&FilePath::new("templates/secret.json")).await?,
+        None
+    );
+    assert_eq!(stores.worlds().file(&FilePath::new("outside/secret.txt")).await?, None);
+    assert_eq!(
+        stores
+            .worlds()
+            .file(&FilePath::new("order.json"))
+            .await?
+            .map(|bytes| bytes.to_vec()),
+        Some(b"{}".to_vec())
+    );
+    Ok(())
+}
