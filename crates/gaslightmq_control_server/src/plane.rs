@@ -15,9 +15,8 @@ use gaslightmq_control_api::surface::{Intent, PadLayout, PresenceId};
 use gaslightmq_definition_api::WriteBack as StoreWriteBack;
 use gaslightmq_engine::{OpenSession, StoredRecording};
 use gaslightmq_host::{
-    ArmRuleError, CallSubscription, DisarmRuleError, EnvironmentClient, EnvironmentConfiguration,
-    EnvironmentConfigurationError, EnvironmentRule, EnvironmentRulesError, EnvironmentStartError, Host,
-    ReadSentenceError, RecordingQueryError, Unsaved,
+    ArmRuleError, CallSubscription, DisarmRuleError, EnvironmentClient, EnvironmentConfiguration, EnvironmentRule,
+    EnvironmentRulesError, EnvironmentStartError, Host, ReadSentenceError, RecordingQueryError, Unsaved,
 };
 use gaslightmq_quick_inject::{CompletionKind, Sentence};
 use gaslightmq_workspace::{CreateError, DefinitionChange as Changed, ReloadError, SaveError, WorkspaceContext};
@@ -422,11 +421,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             Ok(None) => return Err(StartEnvironmentError::NotFound { environment: name }),
             Err(reason) => return Err(failed(reason)),
         };
-        let configuration = EnvironmentConfiguration::new(&environment).map_err(
-            |EnvironmentConfigurationError::UnsupportedBroker { .. }| {
-                failed("it runs a broker, and the host cannot run a broker yet".to_owned())
-            },
-        )?;
+        let configuration = EnvironmentConfiguration::new(&environment).map_err(|error| failed(error.to_string()))?;
         match self.host.start(configuration).await {
             Ok(()) => Ok(()),
             Err(EnvironmentStartError::AlreadyRunning { .. }) => {
@@ -436,7 +431,21 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 "{address} is taken by environment {:?}",
                 running.as_str()
             ))),
+            Err(EnvironmentStartError::RegistryAmongListeners { address, .. }) => Err(failed(format!(
+                "its schema registry would listen on {address}, where its proxy listens"
+            ))),
             Err(EnvironmentStartError::BackendNotStarted { error, .. }) => Err(failed(error.to_string())),
+            Err(EnvironmentStartError::WorldNotFound { world, .. }) => {
+                Err(failed(format!("the workspace has no world {:?}", world.as_str())))
+            }
+            Err(EnvironmentStartError::WorldStoreFailed { world, reason, .. }) => Err(failed(format!(
+                "world {:?} was not handed out: {reason}",
+                world.as_str()
+            ))),
+            Err(EnvironmentStartError::WorldDoesNotFit { world, reason, .. }) => {
+                Err(failed(format!("world {:?} does not fit: {reason}", world.as_str())))
+            }
+            Err(EnvironmentStartError::RegistryNotStarted { reason, .. }) => Err(failed(reason)),
             Err(EnvironmentStartError::ProxyNotStarted { error, .. }) => Err(failed(error.to_string())),
         }
     }

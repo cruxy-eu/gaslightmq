@@ -227,7 +227,7 @@ each endpoint that accepts connections with its address, the scenario and the re
 
 Today the binary starts saved environments in front of a real cluster, and one without a file with `--upstream`,
 runs one with a scenario, creates a workspace with `gmq init`, and has `gmq reload` and `gmq health`.
-An environment with a broker does not start yet, and the command says so.
+A saved environment with a broker starts too, from the world that it names or from the empty World.
 `--simulated`, `--world`, `--clock`, `--storage` and `--schema-registry-listen` come next.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control

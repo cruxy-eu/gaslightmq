@@ -1,9 +1,10 @@
 //! Why a host could not do what it was asked to do: one error for each thing that fails in its own way.
 
 use gaslightmq_backend::IncidentRejection;
+#[cfg(feature = "upstream")]
 use gaslightmq_backend_upstream::UpstreamBackendError;
 use gaslightmq_engine::{EngineStartError, QueryRecordingError};
-use gaslightmq_environment::{EnvironmentName, ListenAddress};
+use gaslightmq_environment::{EnvironmentName, ListenAddress, WorldName};
 use gaslightmq_field::ConnectionNumber;
 use gaslightmq_incident::UnsupportedIncidents;
 use gaslightmq_recording::RecordingId;
@@ -23,25 +24,26 @@ use crate::run::RunId;
 /// |---|---|
 /// | [`AlreadyRunning`](Self::AlreadyRunning) | Nothing, or stop the environment first to start it with another configuration. |
 /// | [`SharedListener`](Self::SharedListener) | Pick other ports, or stop the environment that listens there. |
-/// | [`BackendNotStarted`](Self::BackendNotStarted) | Look at the cluster: its `error` says whether it did not answer, or asks for what a proxy cannot do yet. |
+/// | [`RegistryAmongListeners`](Self::RegistryAmongListeners) | Pick another port for the built-in schema registry of the environment. |
+/// | `BackendNotStarted` | Look at the cluster: its `error` says whether it did not answer, or asks for what a proxy cannot do yet. A host that runs no proxy in front of a real cluster does not have it. |
+/// | [`WorldNotFound`](Self::WorldNotFound) | Write the world, or name one that the workspace has. |
+/// | [`WorldStoreFailed`](Self::WorldStoreFailed) | Look at what keeps the worlds: it could not hand out the world or one of its files. |
+/// | [`WorldDoesNotFit`](Self::WorldDoesNotFit) | Fix the world or its files: its `reason` says everything that does not fit, each with the path of its key. |
+/// | [`RegistryNotStarted`](Self::RegistryNotStarted) | Look at the address of the built-in schema registry: its `reason` says why it did not open. |
 /// | [`ProxyNotStarted`](Self::ProxyNotStarted) | Look at the listeners: its `error` says which endpoint did not open, and why. |
 ///
 /// A host that did not start an environment runs nothing of it.
 ///
 /// ```
-/// use gaslightmq_backend_upstream::prelude::*;
 /// use gaslightmq_host::prelude::*;
 ///
-/// let error = EnvironmentStartError::BackendNotStarted {
-///     name: "staging-proxy".parse().expect("an environment name"),
-///     error: UpstreamBackendError::ClusterUndiscovered {
-///         reason: "kafka-1.staging:9092 did not answer within 30s".to_owned(),
-///     },
+/// let error = EnvironmentStartError::WorldNotFound {
+///     name: "orders-sim".parse().expect("an environment name"),
+///     world: "orders-world".parse().expect("a world name"),
 /// };
 /// assert_eq!(
 ///     error.to_string(),
-///     "environment \"staging-proxy\" did not start: \
-///      the cluster did not name its brokers: kafka-1.staging:9092 did not answer within 30s"
+///     "environment \"orders-sim\" did not start: the workspace has no world \"orders-world\""
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -50,7 +52,7 @@ pub enum EnvironmentStartError {
     #[error("environment {:?} runs already", .name.as_str())]
     AlreadyRunning { name: EnvironmentName },
     /// A listener of the environment would listen on the same port of the same address as one of an environment
-    /// that runs.
+    /// that runs. The listeners are those of the proxy, and the built-in schema registry.
     #[error(
         "environment {:?} would listen on {address}, where environment {:?} listens",
         .name.as_str(),
@@ -61,12 +63,59 @@ pub enum EnvironmentStartError {
         running: EnvironmentName,
         address: ListenAddress,
     },
+    /// The built-in schema registry of the environment would listen on the same port of the same address as a
+    /// listener of its own proxy.
+    #[error(
+        "the schema registry of environment {:?} would listen on {address}, where its proxy listens",
+        .name.as_str()
+    )]
+    RegistryAmongListeners {
+        name: EnvironmentName,
+        address: ListenAddress,
+    },
     /// The backend in front of the real cluster did not start. Its error says why.
+    #[cfg(feature = "upstream")]
     #[error("environment {:?} did not start: {error}", .name.as_str())]
     BackendNotStarted {
         name: EnvironmentName,
         error: UpstreamBackendError,
     },
+    /// The broker names a world that the workspace does not have.
+    #[error(
+        "environment {:?} did not start: the workspace has no world {:?}",
+        .name.as_str(),
+        .world.as_str()
+    )]
+    WorldNotFound { name: EnvironmentName, world: WorldName },
+    /// What keeps the worlds of the workspace could not hand out the world that the broker names, or a file that the
+    /// world names. `reason` is what it said. The world may be fine.
+    #[error(
+        "environment {:?} did not start: world {:?} was not handed out: {reason}",
+        .name.as_str(),
+        .world.as_str()
+    )]
+    WorldStoreFailed {
+        name: EnvironmentName,
+        world: WorldName,
+        reason: String,
+    },
+    /// The world that the broker names is no start of a World: it names a file that is not there, or something in
+    /// it or in one of its files does not fit. `reason` says everything that does not fit, each with the path of its
+    /// key.
+    #[error(
+        "environment {:?} did not start: world {:?} does not fit: {reason}",
+        .name.as_str(),
+        .world.as_str()
+    )]
+    WorldDoesNotFit {
+        name: EnvironmentName,
+        world: WorldName,
+        reason: String,
+    },
+    /// The built-in schema registry of the environment did not start. `reason` says why, such as an address that
+    /// another process listens on.
+    #[error("environment {:?} did not start: {reason}", .name.as_str())]
+    RegistryNotStarted { name: EnvironmentName, reason: String },
     /// The proxy did not start: an endpoint of the cluster has no listener. Its error says which, and why.
     #[error("environment {:?} did not start: {error}", .name.as_str())]
     ProxyNotStarted {
@@ -337,6 +386,60 @@ pub enum FireRuleError {
     /// The backend of the environment cannot apply the incident that the rule fired. Its error says why.
     #[error("rule {:?} did not fire: {error}", .rule.as_str())]
     IncidentRejected { rule: RuleName, error: IncidentRejection },
+}
+
+/// Why a host did not [apply an incident by hand](crate::Host::apply_incident).
+///
+/// ```
+/// use gaslightmq_backend::prelude::*;
+/// use gaslightmq_host::prelude::*;
+/// use gaslightmq_incident::prelude::*;
+///
+/// let error = ApplyIncidentError::Rejected {
+///     environment: "orders-sim".parse().expect("an environment name"),
+///     error: IncidentRejection::Impossible {
+///         incident: IncidentKind::BrokerGoesDown,
+///         reason: "the cluster has no broker 9".to_owned(),
+///     },
+/// };
+/// assert_eq!(
+///     error.to_string(),
+///     "environment \"orders-sim\" did not apply the incident: broker-goes-down cannot happen: the cluster has no broker 9"
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyIncidentError {
+    /// No environment of this name runs.
+    #[error("environment {:?} does not run", .environment.as_str())]
+    NotRunning { environment: EnvironmentName },
+    /// The backend of the environment rejected the incident, which changed nothing. Its error says why: the incident
+    /// cannot happen in the World as it is, or the backend cannot apply it, as in front of a real cluster.
+    #[error("environment {:?} did not apply the incident: {error}", .environment.as_str())]
+    Rejected {
+        environment: EnvironmentName,
+        error: IncidentRejection,
+    },
+}
+
+/// Why a host did not change the clock of an environment.
+///
+/// ```
+/// use gaslightmq_host::prelude::*;
+///
+/// let error = WorldError::NoBroker { environment: "staging-proxy".parse().expect("an environment name") };
+/// assert_eq!(error.to_string(), "environment \"staging-proxy\" has no broker: a real cluster holds its own truth");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorldError {
+    /// No environment of this name runs.
+    #[error("environment {:?} does not run", .environment.as_str())]
+    NotRunning { environment: EnvironmentName },
+    /// The environment stands in front of a real cluster, which has no World and no clock to change.
+    #[error("environment {:?} has no broker: a real cluster holds its own truth", .environment.as_str())]
+    NoBroker { environment: EnvironmentName },
+    /// The broker of the environment failed, and its World went with it. The environment answers no call any more.
+    #[error("the broker of environment {:?} stopped", .environment.as_str())]
+    BrokerStopped { environment: EnvironmentName },
 }
 
 /// Why a host could not [read a sentence](crate::Host::read_sentence).

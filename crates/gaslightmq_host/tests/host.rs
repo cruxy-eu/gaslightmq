@@ -53,7 +53,10 @@ async fn an_environment_whose_cluster_never_answers_does_not_start() -> anyhow::
         },
     );
     let mut configuration = EnvironmentConfiguration::new(&staging)?;
-    configuration.upstream.request_timeout = PATIENCE;
+    let BackendConfiguration::Upstream(upstream) = &mut configuration.backend else {
+        anyhow::bail!("the environment stands in front of a real cluster");
+    };
+    upstream.request_timeout = PATIENCE;
 
     let started = host.start(configuration).await;
 
@@ -97,7 +100,10 @@ async fn an_environment_of_the_start_that_did_not_start_is_one_of_the_start_that
         },
     );
     let mut configuration = EnvironmentConfiguration::new(&staging)?;
-    configuration.upstream.request_timeout = PATIENCE;
+    let BackendConfiguration::Upstream(upstream) = &mut configuration.backend else {
+        anyhow::bail!("the environment stands in front of a real cluster");
+    };
+    upstream.request_timeout = PATIENCE;
     assert_eq!(host.started_with(), Vec::<EnvironmentName>::new());
 
     let started = host.start_with([configuration]).await;

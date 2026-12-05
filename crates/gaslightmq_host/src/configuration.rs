@@ -6,9 +6,17 @@ use std::fmt;
 
 #[cfg(feature = "upstream")]
 use gaslightmq_backend_upstream::UpstreamBackendConfiguration;
+#[cfg(feature = "simulated")]
+use gaslightmq_broker::BrokerConfiguration;
+#[cfg(feature = "simulated")]
+use gaslightmq_clock::Speed;
 use gaslightmq_engine::EngineConfiguration;
 use gaslightmq_environment::{Environment, EnvironmentName, Instances, RecordingMode};
+#[cfg(feature = "simulated")]
+use gaslightmq_environment::{SchemaRegistry, WorldName};
 use gaslightmq_quick_inject::QuickInjectConfiguration;
+#[cfg(feature = "simulated")]
+use gaslightmq_schema_registry::RegistryServerConfiguration;
 use gaslightmq_surface::EncoderMapping;
 use gaslightmq_traffic::TrafficConfiguration;
 
@@ -206,11 +214,12 @@ pub enum CallBacklogError {
 /// | Instance | Configuration | From the environment |
 /// |---|---|---|
 /// | The proxy | [`engine`](Self::engine) | Its listeners: where clients connect, and the host they see. |
-/// | The backend in front of a real cluster | [`upstream`](Self::upstream) | The cluster, and the host clients see. |
+/// | The backend in front of a real cluster | [`BackendConfiguration::Upstream`] | The cluster, and the host clients see. |
+/// | The broker, and its built-in schema registry | [`BackendConfiguration::Simulated`] | The world it starts from, and where the registry listens. |
 ///
 /// What the engine and the backend do with each property, their own configurations say.
-/// The host listens where [`engine`](Self::engine) says, and checks those listeners against the environments that
-/// run already.
+/// The host listens where [`engine`](Self::engine) says, and where the built-in registry says, and checks those
+/// listeners against the environments that run already.
 ///
 /// ```
 /// use gaslightmq_environment::prelude::*;
@@ -234,7 +243,10 @@ pub enum CallBacklogError {
 /// let mut configuration = EnvironmentConfiguration::new(&staging)?;
 /// assert_eq!(configuration.name(), staging.name());
 /// assert_eq!(configuration.engine.listeners, listen);
-/// assert_eq!(configuration.upstream.advertised_host, "gaslight.staging");
+/// let BackendConfiguration::Upstream(upstream) = &configuration.backend else {
+///     unreachable!("the environment stands in front of a real cluster");
+/// };
+/// assert_eq!(upstream.advertised_host, "gaslight.staging");
 ///
 /// // The workspace settings name a seed for every environment.
 /// configuration.engine.seed = Seed::new(1337);
@@ -252,16 +264,80 @@ pub struct EnvironmentConfiguration {
     pub engine: EngineConfiguration,
     /// Ours. Required.
     ///
-    /// The backend of the proxy: the real cluster behind it, the host clients see, and its waits and limits.
-    /// [`new`](Self::new) takes the cluster from the environment, and the host clients see from its listeners.
-    #[cfg(feature = "upstream")]
-    pub upstream: UpstreamBackendConfiguration,
-    /// Ours. Default: what the proxy of the environment says, or `metadata-only` in front of a real cluster.
+    /// The backend of the proxy: the real cluster behind it, or the broker of the environment.
+    /// [`new`](Self::new) takes it from the environment.
+    pub backend: BackendConfiguration,
+    /// Ours. Default: what the proxy of the environment says, or `metadata-only` in front of a real cluster and
+    /// `full` in front of a broker.
     ///
     /// How much of a call a recording of the environment keeps.
     /// A real cluster can carry production-like data, so a recording in front of one drops the keys, the values and
-    /// the headers of records until someone says otherwise.
+    /// the headers of records until someone says otherwise. The data of a broker is synthetic or was recorded
+    /// already, so a recording in front of one keeps the whole of every call.
     pub recording: RecordingMode,
+}
+
+/// The backend of the proxy of an environment, and its configuration: one per shape of an environment.
+///
+/// Which shapes a host runs, its features say: `upstream` and `simulated`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackendConfiguration {
+    /// The backend in front of a real cluster: the cluster, the host clients see, and its waits and limits.
+    #[cfg(feature = "upstream")]
+    Upstream(UpstreamBackendConfiguration),
+    /// The broker of the environment, in the same process, and the built-in schema registry next to it.
+    #[cfg(feature = "simulated")]
+    Simulated(SimulatedBackendConfiguration),
+}
+
+/// What the broker of an environment starts with, and the built-in schema registry next to it.
+///
+/// The broker sends clients to the listeners of the proxy, under the host and the advertised listeners of the
+/// [listeners of the engine](gaslightmq_engine::EngineConfiguration::listeners).
+///
+/// ```
+/// use gaslightmq_clock::Speed;
+/// use gaslightmq_host::prelude::*;
+///
+/// let configuration = SimulatedBackendConfiguration::new(Some("orders-world".parse().expect("a world name")));
+/// assert_eq!(configuration.world.as_ref().map(|world| world.as_str()), Some("orders-world"));
+/// assert_eq!(configuration.clock_speed, Speed::REAL_TIME);
+/// assert_eq!(configuration.schema_registry, None);
+/// ```
+#[cfg(feature = "simulated")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SimulatedBackendConfiguration {
+    /// Ours. Default: none, the empty World.
+    ///
+    /// The world of the workspace that the broker starts from, which the host reads with its files when the
+    /// environment starts. A broker without one starts from the empty World: one node, no topic, and Kafka's defaults.
+    pub world: Option<WorldName>,
+    /// Kafka: the properties of a broker that its World does not hold. Default: Kafka's.
+    pub broker: BrokerConfiguration,
+    /// Ours. Default: real time.
+    ///
+    /// How many times real time the clock of the broker runs when the environment starts.
+    /// [`Speed::PAUSED`] starts it standing still, at the start of its World, until someone lets it run or steps it.
+    pub clock_speed: Speed,
+    /// Ours. Default: none.
+    ///
+    /// The built-in schema registry, which serves the subjects of the World on its listener, or `None` for an
+    /// environment that names none.
+    pub schema_registry: Option<RegistryServerConfiguration>,
+}
+
+#[cfg(feature = "simulated")]
+impl SimulatedBackendConfiguration {
+    /// A broker that starts from `world`, or from the empty World, with every other property at its default.
+    pub fn new(world: Option<WorldName>) -> Self {
+        Self {
+            world,
+            broker: BrokerConfiguration::default(),
+            clock_speed: Speed::REAL_TIME,
+            schema_registry: None,
+        }
+    }
 }
 
 impl EnvironmentConfiguration {
@@ -269,25 +345,59 @@ impl EnvironmentConfiguration {
     ///
     /// # Errors
     ///
-    /// [`EnvironmentConfigurationError::UnsupportedBroker`] when the environment is a proxy in front of a broker.
+    /// - [`EnvironmentConfigurationError::BuiltWithoutBroker`] when the environment is a proxy in front of a broker,
+    ///   and the host was built without the feature `simulated`.
+    /// - [`EnvironmentConfigurationError::BuiltWithoutUpstream`] when the environment is a proxy in front of a real
+    ///   cluster, and the host was built without the feature `upstream`.
+    ///
+    /// A host with both features has a configuration for every environment.
     pub fn new(environment: &Environment) -> Result<Self, EnvironmentConfigurationError> {
-        match environment.instances() {
+        let instances = environment.instances();
+        let proxy = instances.proxy();
+        let listeners = proxy.listen().clone();
+        // The backend that the environment stands in front of, as this build of the host runs it.
+        let backend = match instances {
+            #[cfg(feature = "upstream")]
             Instances::ProxyInFrontOfCluster { proxy, upstream } => {
-                let listeners = proxy.listen().clone();
-                let advertised_host = listeners.advertised_host().clone();
-                let mut upstream = UpstreamBackendConfiguration::new(upstream.clone(), advertised_host);
+                let listeners = proxy.listen();
+                let mut upstream =
+                    UpstreamBackendConfiguration::new(upstream.clone(), listeners.advertised_host().clone());
                 upstream.advertised_listeners = listeners.advertised_listeners().clone();
-                Ok(Self {
-                    name: environment.name().clone(),
-                    engine: EngineConfiguration::new(listeners),
-                    upstream,
-                    recording: proxy.recording().unwrap_or(RecordingMode::MetadataOnly),
-                })
+                BackendConfiguration::Upstream(upstream)
             }
-            Instances::ProxyInFrontOfBroker { .. } => Err(EnvironmentConfigurationError::UnsupportedBroker {
-                name: environment.name().clone(),
-            }),
-        }
+            #[cfg(not(feature = "upstream"))]
+            Instances::ProxyInFrontOfCluster { .. } => {
+                return Err(EnvironmentConfigurationError::BuiltWithoutUpstream {
+                    name: environment.name().clone(),
+                });
+            }
+            #[cfg(feature = "simulated")]
+            Instances::ProxyInFrontOfBroker { broker, .. } => {
+                let mut simulated = SimulatedBackendConfiguration::new(broker.world().cloned());
+                simulated.schema_registry =
+                    environment
+                        .schema_registry()
+                        .and_then(SchemaRegistry::listen)
+                        .map(|listen| {
+                            let mut registry = RegistryServerConfiguration::default();
+                            registry.listen = listen.into();
+                            registry
+                        });
+                BackendConfiguration::Simulated(simulated)
+            }
+            #[cfg(not(feature = "simulated"))]
+            Instances::ProxyInFrontOfBroker { .. } => {
+                return Err(EnvironmentConfigurationError::BuiltWithoutBroker {
+                    name: environment.name().clone(),
+                });
+            }
+        };
+        Ok(Self {
+            name: environment.name().clone(),
+            engine: EngineConfiguration::new(listeners),
+            backend,
+            recording: proxy.recording().unwrap_or_else(|| instances.default_recording()),
+        })
     }
 
     /// The name of the environment.
@@ -296,37 +406,30 @@ impl EnvironmentConfiguration {
     }
 }
 
-/// Why an environment has no [`EnvironmentConfiguration`].
+/// Why an environment has no [`EnvironmentConfiguration`]: this build of the host does not run its backend.
 ///
 /// ```
-/// use gaslightmq_environment::prelude::*;
 /// use gaslightmq_host::prelude::*;
 ///
-/// let listen = Listeners::new(
-///     "0.0.0.0:29092".parse().expect("a listen address"),
-///     "0.0.0.0:29093-29192".parse().expect("broker listeners"),
-///     "localhost".parse().expect("a host name"),
-/// )
-/// .expect("a bootstrap port outside the ports of the brokers");
-/// let orders = Environment::new(
-///     "orders-sim".parse().expect("an environment name"),
-///     Instances::ProxyInFrontOfBroker {
-///         proxy: ProxyDefinition::new(listen),
-///         broker: BrokerDefinition::new("orders-world".parse().expect("a world name")),
-///     },
-/// );
-///
-/// let error = EnvironmentConfiguration::new(&orders).unwrap_err();
+/// let error = EnvironmentConfigurationError::BuiltWithoutBroker {
+///     name: "orders-sim".parse().expect("an environment name"),
+/// };
 /// assert_eq!(
 ///     error.to_string(),
-///     "environment \"orders-sim\" runs a broker, and a host cannot run a broker yet"
+///     "environment \"orders-sim\" runs a broker, and this build of the host runs none"
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EnvironmentConfigurationError {
-    /// The environment runs a broker, which a host cannot run yet: it is a proxy in front of a broker.
-    #[error("environment {:?} runs a broker, and a host cannot run a broker yet", .name.as_str())]
-    UnsupportedBroker { name: EnvironmentName },
+    /// The environment runs a broker, and the host was built without the feature `simulated`.
+    #[error("environment {:?} runs a broker, and this build of the host runs none", .name.as_str())]
+    BuiltWithoutBroker { name: EnvironmentName },
+    /// The environment stands in front of a real cluster, and the host was built without the feature `upstream`.
+    #[error(
+        "environment {:?} stands in front of a real cluster, and this build of the host runs no proxy in front of one",
+        .name.as_str()
+    )]
+    BuiltWithoutUpstream { name: EnvironmentName },
 }
 
 #[cfg(test)]
@@ -360,26 +463,59 @@ mod tests {
         assert_eq!(configuration.name(), staging.name());
         assert_eq!(configuration.engine, EngineConfiguration::new(listeners()));
         assert_eq!(
-            configuration.upstream,
-            UpstreamBackendConfiguration::new(upstream, "gaslight.staging".parse().unwrap())
+            configuration.backend,
+            BackendConfiguration::Upstream(UpstreamBackendConfiguration::new(
+                upstream,
+                "gaslight.staging".parse().unwrap()
+            ))
         );
+        assert_eq!(configuration.recording, RecordingMode::MetadataOnly);
     }
 
     #[test]
-    fn a_proxy_in_front_of_a_broker_has_no_configuration_yet() {
+    fn a_proxy_in_front_of_a_broker_starts_the_world_and_the_registry_of_its_environment() {
+        let registry = SchemaRegistry::BuiltIn {
+            listen: "127.0.0.1:8081".parse().unwrap(),
+        };
         let orders = Environment::new(
             "orders-sim".parse().unwrap(),
             Instances::ProxyInFrontOfBroker {
                 proxy: ProxyDefinition::new(listeners()),
                 broker: BrokerDefinition::new("orders-world".parse().unwrap()),
             },
+        )
+        .with_schema_registry(registry)
+        .unwrap();
+
+        let configuration = EnvironmentConfiguration::new(&orders).unwrap();
+
+        let BackendConfiguration::Simulated(simulated) = configuration.backend else {
+            panic!("the environment runs a broker");
+        };
+        assert_eq!(simulated.world, Some("orders-world".parse().unwrap()));
+        let listen = simulated.schema_registry.map(|registry| registry.listen);
+        assert_eq!(listen, Some("127.0.0.1:8081".parse().unwrap()));
+        // The data of a broker is synthetic, so a recording keeps the whole of every call.
+        assert_eq!(configuration.recording, RecordingMode::Full);
+    }
+
+    #[test]
+    fn a_broker_without_a_world_starts_from_the_empty_world_and_without_a_registry() {
+        let empty = Environment::new(
+            "empty-sim".parse().unwrap(),
+            Instances::ProxyInFrontOfBroker {
+                proxy: ProxyDefinition::new(listeners()).with_recording(RecordingMode::MetadataOnly),
+                broker: BrokerDefinition::empty(),
+            },
         );
 
+        let configuration = EnvironmentConfiguration::new(&empty).unwrap();
+
         assert_eq!(
-            EnvironmentConfiguration::new(&orders),
-            Err(EnvironmentConfigurationError::UnsupportedBroker {
-                name: "orders-sim".parse().unwrap()
-            })
+            configuration.backend,
+            BackendConfiguration::Simulated(SimulatedBackendConfiguration::new(None))
         );
+        // What the environment says wins over the default.
+        assert_eq!(configuration.recording, RecordingMode::MetadataOnly);
     }
 }

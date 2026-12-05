@@ -8,7 +8,7 @@ use gaslightmq_engine::{
 };
 use gaslightmq_environment::{EnvironmentName, RecordingMode};
 use gaslightmq_journal::ChangeSource;
-use gaslightmq_recording::{End, RecordedBackend, RecordingId};
+use gaslightmq_recording::{End, RecordingId};
 use gaslightmq_selector::{EffectiveSelector, Selector, SelectorRef, SelectorSet};
 use gaslightmq_workspace::{Stores, WorkspaceContext};
 
@@ -66,7 +66,7 @@ impl<C: WorkspaceContext> Host<C> {
                 environment: journaling::environment(environment),
                 started,
                 mode: mode.unwrap_or(running.recording),
-                backend: RecordedBackend::Upstream,
+                backend: running.proxy.recorded_backend(),
                 from: from.into(),
             };
             (running.proxy.recorder().clone(), start)

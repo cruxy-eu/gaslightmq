@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use gaslightmq_control_api::RunId;
 use gaslightmq_control_api::environment::RecordingMode;
 use gaslightmq_control_api::environment::{
-    BrokerListeners, Environment, EnvironmentName, HostName, Instances, ListenAddress, Listeners, ProxyDefinition,
-    ServerAddress, Upstream,
+    BrokerDefinition, BrokerListeners, Environment, EnvironmentName, HostName, Instances, ListenAddress, Listeners,
+    ProxyDefinition, ServerAddress, Upstream,
 };
 use gaslightmq_control_api::rule::Rule;
 use gaslightmq_control_client::{DefinitionText, Preparation, RuleToArm, ScenarioText, ScenarioToActivate};
 use gaslightmq_control_server::ControlServerConfiguration;
-use gaslightmq_host::{EnvironmentConfiguration, HostConfiguration};
+use gaslightmq_host::{BackendConfiguration, EnvironmentConfiguration, HostConfiguration};
 use gaslightmq_workspace::{MemoryContext, WorkspaceContext};
 
 /// The address that a test listens on, unless it names another: its own machine.
@@ -35,6 +35,7 @@ const ANY_PORT: u16 = 0;
 /// ```
 /// use gaslightmq_control_api::RunId;
 /// use gaslightmq_control_api::clock::TimeSpan;
+/// use gaslightmq_host::BackendConfiguration;
 /// use gaslightmq_test::GaslightMq;
 ///
 /// let cluster = "127.0.0.1:9092".parse().expect("a server address");
@@ -48,14 +49,17 @@ const ANY_PORT: u16 = 0;
 ///
 /// // The proxy stops sooner, and waits less for the cluster, than it would by default.
 /// configuration.proxy.engine.stop_timeout = TimeSpan::from_secs(1);
-/// configuration.proxy.upstream.request_timeout = TimeSpan::from_secs(5);
+/// let BackendConfiguration::Upstream(upstream) = &mut configuration.proxy.backend else {
+///     unreachable!("the proxy stands in front of a real cluster");
+/// };
+/// upstream.request_timeout = TimeSpan::from_secs(5);
 ///
 /// // A test whose clients run in containers listens on every address, and names the host they reach.
 /// let configuration = configuration.listening_on(
 ///     "0.0.0.0".parse().expect("an IP address"),
 ///     "host.docker.internal".parse().expect("a host name"),
 /// );
-/// assert_eq!(configuration.proxy.upstream.advertised_host, "host.docker.internal");
+/// assert_eq!(configuration.proxy.engine.listeners.advertised_host(), "host.docker.internal");
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
@@ -119,7 +123,7 @@ impl<C: WorkspaceContext> GaslightMqConfiguration<C> {
     pub fn named(mut self, environment: EnvironmentName) -> Self {
         let mut renamed = configured(&self.environment_named(environment));
         renamed.engine = self.proxy.engine;
-        renamed.upstream = self.proxy.upstream;
+        renamed.backend = self.proxy.backend;
         self.proxy = renamed;
         self
     }
@@ -129,7 +133,11 @@ impl<C: WorkspaceContext> GaslightMqConfiguration<C> {
     #[must_use]
     pub fn listening_on(mut self, listen: IpAddr, advertised_host: HostName) -> Self {
         self.proxy.engine.listeners = on_free_ports(listen, advertised_host.clone());
-        self.proxy.upstream.advertised_host = advertised_host;
+        // A broker sends clients to the host of the listeners of the engine, and the backend in front of a real
+        // cluster to a host of its own.
+        if let BackendConfiguration::Upstream(upstream) = &mut self.proxy.backend {
+            upstream.advertised_host = advertised_host;
+        }
         self
     }
 
@@ -226,11 +234,23 @@ impl<C: WorkspaceContext> GaslightMqConfiguration<C> {
     }
 
     fn environment_named(&self, name: EnvironmentName) -> Environment {
-        described(
-            name,
-            self.proxy.engine.listeners.clone(),
-            self.proxy.upstream.upstream.clone(),
-        )
+        let listeners = self.proxy.engine.listeners.clone();
+        match &self.proxy.backend {
+            BackendConfiguration::Upstream(upstream) => described(name, listeners, upstream.upstream.clone()),
+            BackendConfiguration::Simulated(simulated) => {
+                let broker = simulated
+                    .world
+                    .clone()
+                    .map_or_else(BrokerDefinition::empty, BrokerDefinition::new);
+                Environment::new(
+                    name,
+                    Instances::ProxyInFrontOfBroker {
+                        proxy: ProxyDefinition::new(listeners),
+                        broker,
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -284,7 +304,10 @@ mod tests {
         // Every broker that the proxy finds gets a free port: the test names none.
         assert_eq!(listeners.brokers(), &BrokerListeners::any_port(LOCALHOST));
         assert_eq!(listeners.advertised_host(), &HostName::from(LOCALHOST));
-        assert_eq!(configuration.proxy.upstream.upstream, Upstream::new(cluster()));
+        let BackendConfiguration::Upstream(upstream) = &configuration.proxy.backend else {
+            panic!("the proxy stands in front of a real cluster");
+        };
+        assert_eq!(upstream.upstream, Upstream::new(cluster()));
         assert_eq!(configuration.run, None);
         assert_eq!(configuration.host, HostConfiguration::default());
         assert_eq!(configuration.control_plane.listen, SocketAddr::new(LOCALHOST, ANY_PORT));
@@ -295,8 +318,10 @@ mod tests {
         let run = RunId::from_random_bits(0x4be0_643f_1d98_573b_97cd_ca98_a653_47dd);
         let mut configuration = GaslightMqConfiguration::proxy_in_front_of(cluster());
         configuration.proxy.engine.stop_timeout = TimeSpan::from_secs(1);
-        configuration.proxy.upstream.request_timeout = TimeSpan::from_secs(5);
-
+        let BackendConfiguration::Upstream(upstream) = &mut configuration.proxy.backend else {
+            panic!("the proxy stands in front of a real cluster");
+        };
+        upstream.request_timeout = TimeSpan::from_secs(5);
         let configuration = configuration
             .named("orders-proxy".parse().unwrap())
             .with_run(run)
@@ -308,7 +333,10 @@ mod tests {
             &BrokerListeners::any_port(LOCALHOST)
         );
         assert_eq!(configuration.proxy.engine.stop_timeout, TimeSpan::from_secs(1));
-        assert_eq!(configuration.proxy.upstream.request_timeout, TimeSpan::from_secs(5));
+        let BackendConfiguration::Upstream(upstream) = &configuration.proxy.backend else {
+            panic!("the proxy stands in front of a real cluster");
+        };
+        assert_eq!(upstream.request_timeout, TimeSpan::from_secs(5));
         assert_eq!(configuration.run, Some(run));
         assert_eq!(configuration.environment().name().as_str(), "orders-proxy");
     }
@@ -325,6 +353,9 @@ mod tests {
         assert_eq!(listeners.bootstrap(), ListenAddress::new(every_address, ANY_PORT));
         assert_eq!(listeners.advertised_host(), &reached);
         assert_eq!(listeners.brokers(), &BrokerListeners::any_port(every_address));
-        assert_eq!(configuration.proxy.upstream.advertised_host, reached);
+        let BackendConfiguration::Upstream(upstream) = &configuration.proxy.backend else {
+            panic!("the proxy stands in front of a real cluster");
+        };
+        assert_eq!(upstream.advertised_host, reached);
     }
 }

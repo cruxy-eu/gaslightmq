@@ -19,7 +19,8 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 
 use anyhow::Context;
-use gaslightmq_clock::{Duration, TimeSpan, UtcInstant};
+use gaslightmq_backend::IncidentRejection;
+use gaslightmq_clock::{Duration, Speed, TimeSpan, UtcInstant};
 use gaslightmq_definition_api::prelude::*;
 use gaslightmq_engine::prelude::*;
 use gaslightmq_environment::prelude::*;
@@ -337,6 +338,56 @@ async fn a_rule_fired_by_hand_lies_on_the_next_call_and_an_incident_needs_a_back
     );
     assert_eq!(fired.from, ChangeSource::new(ChangeSurface::Test));
     assert_eq!(fired.revision, None);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_real_cluster_takes_no_incident_by_hand_and_has_no_clock_to_change() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let orders = cluster.topics().create("orders").await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&staging)?).await?;
+    let election = Incident::LeaderMoves {
+        partition: TopicPartition::new(orders.name().clone(), PartitionNumber::from(0)),
+        to: None,
+    };
+
+    let applied = host.apply_incident(staging.name(), election, ChangeSurface::Test).await;
+    let paused = host
+        .set_clock_speed(staging.name(), Speed::PAUSED, ChangeSurface::Test)
+        .await;
+
+    // Incidents need a broker: the backend in front of a real cluster rejects every one, and changes nothing.
+    let Err(ApplyIncidentError::Rejected { environment, error }) = applied else {
+        anyhow::bail!("a real cluster took an incident: {applied:?}");
+    };
+    assert_eq!(&environment, staging.name());
+    assert!(matches!(error, IncidentRejection::Unsupported { .. }), "{error:?}");
+    // A real cluster runs on the wall clock, which nobody pauses.
+    assert_eq!(
+        paused,
+        Err(WorldError::NoBroker {
+            environment: staging.name().clone()
+        })
+    );
+    assert_eq!(host.registry_address(staging.name())?, None);
+    // Nothing happened, so the journal holds nothing.
+    assert_eq!(host.journal(staging.name(), None)?, []);
     host.stop_all().await;
     Ok(())
 }

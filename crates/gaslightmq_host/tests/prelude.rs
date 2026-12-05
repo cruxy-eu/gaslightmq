@@ -88,7 +88,7 @@ mod next_to_the_others {
     /// One error of every type of the prelude, each named without a path.
     pub fn every_error() -> Vec<String> {
         let staging: EnvironmentName = "staging-proxy".parse().unwrap();
-        let unsupported: EnvironmentConfigurationError = EnvironmentConfigurationError::UnsupportedBroker {
+        let unsupported: EnvironmentConfigurationError = EnvironmentConfigurationError::BuiltWithoutBroker {
             name: "orders-sim".parse().unwrap(),
         };
         let running: EnvironmentStartError = EnvironmentStartError::AlreadyRunning { name: staging.clone() };
@@ -186,6 +186,34 @@ mod next_to_the_others {
         ]
     }
 
+    /// One value and one error of every type of the prelude about the World, each named without a path.
+    pub fn every_item_of_the_world() -> Vec<String> {
+        let orders: EnvironmentName = "orders-sim".parse().unwrap();
+        let empty: SimulatedBackendConfiguration = SimulatedBackendConfiguration::new(None);
+        let speed = empty.clock_speed;
+        let backend: BackendConfiguration = BackendConfiguration::Simulated(empty);
+        let clock: ClockState = ClockState {
+            now: "2026-01-01T00:00:30.000Z".parse().unwrap(),
+            at: gaslightmq_clock::Instant::ZERO + gaslightmq_clock::Duration::from_secs(30),
+            speed: gaslightmq_clock::Speed::PAUSED,
+        };
+        let no_broker: WorldError = WorldError::NoBroker {
+            environment: "staging-proxy".parse().unwrap(),
+        };
+        let not_applied: ApplyIncidentError = ApplyIncidentError::NotRunning { environment: orders };
+        assert!(std::error::Error::source(&no_broker).is_none());
+        assert!(std::error::Error::source(&not_applied).is_none());
+        vec![
+            format!(
+                "in front of a broker: {}, at {speed}",
+                matches!(backend, BackendConfiguration::Simulated(_))
+            ),
+            clock.now.to_string(),
+            no_broker.to_string(),
+            not_applied.to_string(),
+        ]
+    }
+
     /// One error of every type of the prelude about recordings, each named without a path.
     pub fn every_error_of_a_recording() -> Vec<String> {
         let staging: EnvironmentName = "staging-proxy".parse().unwrap();
@@ -260,7 +288,7 @@ fn the_prelude_names_the_error_of_every_type() {
     assert_eq!(
         next_to_the_others::every_error(),
         [
-            "environment \"orders-sim\" runs a broker, and a host cannot run a broker yet",
+            "environment \"orders-sim\" runs a broker, and this build of the host runs none",
             "environment \"staging-proxy\" runs already",
             "environment \"staging-proxy\" does not run",
             "rule \"blackhole\" is armed already in environment \"staging-proxy\"",
@@ -280,6 +308,19 @@ fn the_prelude_names_the_error_of_every_type() {
             "rule \"blackhole\" was not created: environment \"staging-proxy\" has a live rule of that name",
             "the workspace was not reloaded: the files hold a rule \"blackhole\", \
              and environment \"staging-proxy\" has a live rule of that name",
+        ]
+    );
+}
+
+#[test]
+fn the_prelude_names_every_item_of_the_world() {
+    assert_eq!(
+        next_to_the_others::every_item_of_the_world(),
+        [
+            "in front of a broker: true, at 1x",
+            "2026-01-01T00:00:30.000Z",
+            "environment \"staging-proxy\" has no broker: a real cluster holds its own truth",
+            "environment \"orders-sim\" does not run",
         ]
     );
 }

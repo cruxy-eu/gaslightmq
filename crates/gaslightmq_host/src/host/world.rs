@@ -1,0 +1,315 @@
+//! The World of an environment with a broker, on the side of the host: the start of the broker, its clock, an incident
+//! by hand, and the built-in schema registry next to it.
+
+use std::net::SocketAddr;
+#[cfg(feature = "simulated")]
+use std::sync::Arc;
+
+#[cfg(feature = "simulated")]
+use gaslightmq_broker::Broker;
+#[cfg(feature = "simulated")]
+use gaslightmq_clock::{Speed, TimeSpan};
+#[cfg(feature = "simulated")]
+use gaslightmq_definition_api::Store;
+#[cfg(feature = "simulated")]
+use gaslightmq_engine::{Engine, EngineConfiguration};
+use gaslightmq_environment::EnvironmentName;
+#[cfg(feature = "simulated")]
+use gaslightmq_environment::WorldName;
+use gaslightmq_incident::{ExpandedIncident, Incident};
+use gaslightmq_journal::{Change, ChangeSource};
+#[cfg(feature = "simulated")]
+use gaslightmq_schema::Subjects;
+#[cfg(feature = "simulated")]
+use gaslightmq_schema_registry::RegistryServer;
+#[cfg(feature = "simulated")]
+use gaslightmq_virtual_log::{Seed, VirtualTopic};
+#[cfg(feature = "simulated")]
+use gaslightmq_workspace::Stores;
+use gaslightmq_workspace::WorkspaceContext;
+#[cfg(feature = "simulated")]
+use gaslightmq_world::{World, WorldDefinition, WorldStore};
+
+use super::Host;
+#[cfg(feature = "simulated")]
+use super::proxy::Proxy;
+#[cfg(feature = "simulated")]
+use super::simulated::{self, BrokerTask, PacedClock};
+#[cfg(feature = "simulated")]
+use super::unread;
+use crate::{ApplyIncidentError, NotRunningError};
+#[cfg(feature = "simulated")]
+use crate::{ClockState, EnvironmentStartError, HostChange, SimulatedBackendConfiguration, WorldError};
+
+impl<C: WorkspaceContext> Host<C> {
+    /// Hands one incident to the backend of an environment, by hand, and returns what the backend applied: the
+    /// incident with its consequences.
+    ///
+    /// A broker expands the incident with the topology of its World, and applies it and its consequences in one step.
+    /// `from` says where the incident comes from, and the journal of the environment records what the broker applied,
+    /// with that source and without a revision: what happened is no change of what someone set, and nothing undoes it.
+    /// Whoever wants a broker back applies "broker comes back". Whoever follows the host learns that the World
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// - [`ApplyIncidentError::NotRunning`] when no environment of that name runs.
+    /// - [`ApplyIncidentError::Rejected`] when the backend rejected the incident, which changed nothing:
+    ///   it cannot happen in the World as it is, such as a broker that the cluster does not have, or the backend
+    ///   cannot apply it. In front of a real cluster the backend rejects every incident.
+    pub async fn apply_incident(
+        &self,
+        environment: &EnvironmentName,
+        incident: Incident,
+        from: impl Into<ChangeSource>,
+    ) -> Result<ExpandedIncident, ApplyIncidentError> {
+        let from = from.into();
+        let not_running = |NotRunningError { name }| ApplyIncidentError::NotRunning { environment: name };
+        let (backend, journal) = self
+            .with_running(environment, |running| {
+                (running.proxy.backend(), running.proxy.journal().clone())
+            })
+            .map_err(not_running)?;
+        let applied = backend
+            .apply(incident)
+            .await
+            .map_err(|error| ApplyIncidentError::Rejected {
+                environment: environment.clone(),
+                error,
+            })?;
+        journal.record(
+            Change::IncidentApplied {
+                incident: applied.clone(),
+            },
+            from,
+            None,
+        );
+        Ok(applied)
+    }
+
+    /// Sets the speed of the clock of an environment with a broker, and returns where the clock stands then.
+    ///
+    /// The clock of the broker is the clock of the whole environment. It runs `speed` times real time from here on,
+    /// and [`Speed::PAUSED`] stands it still. `from` says where the change comes from, and the journal of the
+    /// environment records it as `clock-speed-set`, without a revision: nothing undoes a change of the clock, and
+    /// whoever paused the clock lets it run again. Whoever follows the host learns that the World changed.
+    ///
+    /// # Errors
+    ///
+    /// - [`WorldError::NotRunning`] when no environment of that name runs.
+    /// - [`WorldError::NoBroker`] when the environment stands in front of a real cluster, which has no clock to
+    ///   change.
+    /// - [`WorldError::BrokerStopped`] when the broker of the environment failed.
+    #[cfg(feature = "simulated")]
+    pub async fn set_clock_speed(
+        &self,
+        environment: &EnvironmentName,
+        speed: Speed,
+        from: impl Into<ChangeSource>,
+    ) -> Result<ClockState, WorldError> {
+        let from = from.into();
+        let clock = self
+            .with_broker(environment, |broker| broker.set_speed(speed))?
+            .await
+            .ok_or_else(|| WorldError::BrokerStopped {
+                environment: environment.clone(),
+            })?;
+        self.record_clock_change(environment, Change::ClockSpeedSet { speed }, from);
+        Ok(clock)
+    }
+
+    /// Steps the clock of an environment with a broker forward by `by`, at once, and returns where the clock stands
+    /// then.
+    ///
+    /// A step skips nothing: it moves the clock through every instant that the broker waits for, in the order of
+    /// those instants, such as a Fetch that waits and the session timeout of a member, and every wait of the proxy
+    /// ends as the clock passes it. The call returns once the clock stands at its new time, whether it runs or stands
+    /// still. `from` says where the step comes from, and the journal of the environment records it as
+    /// `clock-stepped` after the step, without a revision. Whoever follows the host learns that the World changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_clock_speed`](Self::set_clock_speed).
+    #[cfg(feature = "simulated")]
+    pub async fn step_clock(
+        &self,
+        environment: &EnvironmentName,
+        by: TimeSpan,
+        from: impl Into<ChangeSource>,
+    ) -> Result<ClockState, WorldError> {
+        let from = from.into();
+        let clock = self
+            .with_broker(environment, |broker| broker.step(by.duration()))?
+            .await
+            .ok_or_else(|| WorldError::BrokerStopped {
+                environment: environment.clone(),
+            })?;
+        self.record_clock_change(environment, Change::ClockStepped { by }, from);
+        Ok(clock)
+    }
+
+    /// The address on which the built-in schema registry of an environment answers, or `None` for an environment
+    /// without one.
+    ///
+    /// It names the port that the system picked, where the registry asked for port 0.
+    ///
+    /// # Errors
+    ///
+    /// [`NotRunningError`] when no environment of that name runs.
+    pub fn registry_address(&self, environment: &EnvironmentName) -> Result<Option<SocketAddr>, NotRunningError> {
+        self.with_running(environment, |running| running.proxy.registry_address())
+    }
+
+    /// Records a change of the clock of an environment, with where it comes from and without a revision, and tells
+    /// whoever follows the host that its World changed. An environment that stopped in between records nothing.
+    #[cfg(feature = "simulated")]
+    fn record_clock_change(&self, environment: &EnvironmentName, change: Change, from: ChangeSource) {
+        let recorded = self.with_running(environment, |running| {
+            running.proxy.journal().record(change, from, None);
+        });
+        if recorded.is_ok() {
+            self.publish(HostChange::WorldChanged {
+                environment: environment.clone(),
+            });
+        }
+    }
+
+    /// What `ask` makes of the task of the broker of an environment.
+    #[cfg(feature = "simulated")]
+    fn with_broker<T>(
+        &self,
+        environment: &EnvironmentName,
+        ask: impl FnOnce(&BrokerTask) -> T,
+    ) -> Result<T, WorldError> {
+        let asked = self.with_running(environment, |running| running.proxy.broker().map(ask));
+        match asked {
+            Ok(Some(asked)) => Ok(asked),
+            Ok(None) => Err(WorldError::NoBroker {
+                environment: environment.clone(),
+            }),
+            Err(NotRunningError { name }) => Err(WorldError::NotRunning { environment: name }),
+        }
+    }
+
+    /// Starts the broker of an environment from its World, the built-in schema registry next to it when the
+    /// environment names one, and the proxy in front of the broker, on the clock that the task of the broker moves.
+    #[cfg(feature = "simulated")]
+    pub(super) async fn start_in_front_of_broker(
+        &self,
+        name: &EnvironmentName,
+        engine: EngineConfiguration,
+        simulated: SimulatedBackendConfiguration,
+    ) -> Result<Proxy, EnvironmentStartError> {
+        let SimulatedBackendConfiguration {
+            world,
+            broker,
+            clock_speed,
+            schema_registry,
+        } = simulated;
+        let (world, virtual_topics, subjects) = match world {
+            Some(world) => self.read_world(name, &world).await?,
+            // The empty World needs no file and no workspace. The ID of its cluster follows from the seed of a world
+            // and the empty text.
+            None => (
+                World::empty(Seed::default().cluster_id(None)),
+                Vec::new(),
+                Subjects::default(),
+            ),
+        };
+        let mut broker = virtual_topics
+            .into_iter()
+            .fold(Broker::start(world, broker), Broker::with_virtual_topic);
+        broker.set_speed(clock_speed);
+        let registry = match schema_registry {
+            Some(configuration) => match RegistryServer::start(configuration, subjects).await {
+                Ok(registry) => Some(registry),
+                Err(error) => {
+                    return Err(EnvironmentStartError::RegistryNotStarted {
+                        name: name.clone(),
+                        reason: error.to_string(),
+                    });
+                }
+            },
+            None => None,
+        };
+        let clock = PacedClock::new(clock_speed);
+        let listeners = &engine.listeners;
+        let (backend, task) = simulated::start(
+            broker,
+            clock.clone(),
+            listeners.advertised_host().clone(),
+            listeners.advertised_listeners().clone(),
+            name.clone(),
+            self.changes.clone(),
+        );
+        let lies = Arc::clone(&self.lies);
+        match Engine::start(engine, Arc::new(backend), clock, lies, self.recordings.clone()).await {
+            Ok(engine) => {
+                // The events first, and the open sessions after them, so no session is in neither.
+                let events = engine.every_event();
+                task.follow(events, engine.sessions());
+                Ok(Proxy::InFrontOfBroker {
+                    engine,
+                    broker: task,
+                    registry,
+                })
+            }
+            Err(error) => {
+                task.stop().await;
+                if let Some(registry) = registry {
+                    registry.stop().await;
+                }
+                Err(EnvironmentStartError::ProxyNotStarted {
+                    name: name.clone(),
+                    error,
+                })
+            }
+        }
+    }
+
+    /// The world of that name from the workspace, read with its files into the start of a World, its virtual topics
+    /// and its subjects.
+    #[cfg(feature = "simulated")]
+    async fn read_world(
+        &self,
+        name: &EnvironmentName,
+        world: &WorldName,
+    ) -> Result<(World, Vec<VirtualTopic>, Subjects), EnvironmentStartError> {
+        let store_failed = |error| EnvironmentStartError::WorldStoreFailed {
+            name: name.clone(),
+            world: world.clone(),
+            reason: unread::<WorldDefinition>(error),
+        };
+        let not_found = || EnvironmentStartError::WorldNotFound {
+            name: name.clone(),
+            world: world.clone(),
+        };
+        let does_not_fit = |reason: String| EnvironmentStartError::WorldDoesNotFit {
+            name: name.clone(),
+            world: world.clone(),
+            reason,
+        };
+        // A world of the workspace has a name of its own there, which follows the same rule.
+        let Ok(of_the_workspace) = world.as_str().parse::<gaslightmq_world::WorldName>() else {
+            return Err(not_found());
+        };
+        let (definition, files) = {
+            let workspace = self.workspace.lock().await;
+            let worlds = workspace.stores().worlds();
+            let definition = worlds
+                .get(&of_the_workspace)
+                .await
+                .map_err(store_failed)?
+                .ok_or_else(not_found)?;
+            let files = worlds.files_of(&definition).await.map_err(store_failed)?;
+            (definition, files)
+        };
+        let read = definition.read(&files).map_err(|error| {
+            let misfits: Vec<String> = error.errors.iter().map(ToString::to_string).collect();
+            does_not_fit(misfits.join("; "))
+        })?;
+        let (start, virtual_topics, subjects) = read.into_parts();
+        let world = World::new(start).map_err(|error| does_not_fit(error.to_string()))?;
+        Ok((world, virtual_topics, subjects))
+    }
+}
