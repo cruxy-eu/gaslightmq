@@ -32,15 +32,22 @@
 //! │   └── background-noise.yaml  # a list of rules
 //! ├── scenarios/
 //! │   └── leader-election.yaml # one scenario
-//! └── layouts/
-//!     └── order-desk.yaml      # one pad layout
+//! ├── layouts/
+//! │   └── order-desk.yaml      # one pad layout
+//! ├── worlds/
+//! │   └── orders-world.yaml    # one world
+//! ├── templates/               # the files that worlds name
+//! ├── schemas/
+//! └── data/
 //! ```
 //!
 //! A file of one definition carries the name of its definition, and a new rule goes to a file of its name.
 //! The name inside the file is the one that counts. A directory reads its files that end in `.yaml`, and none
 //! whose name starts with a `.`. A file or a directory that is not there holds nothing.
 //! The settings in `gaslight.yaml` are no definitions: a [`SettingsFile`] reads them, and no store holds them.
-//! The worlds, the templates, the schemas and the data files are not read here.
+//! The templates, the schemas and the data files that a world names are files of their own: the store of the worlds
+//! hands each out by its path when someone asks, and never writes one. A template that a world holds itself keeps
+//! the text of its numbers, as `5.00`.
 //!
 //! # Reading
 //!
@@ -109,6 +116,7 @@ mod scratch;
 mod settings;
 mod store;
 mod stores;
+mod template_text;
 mod text;
 
 pub use access::Access;

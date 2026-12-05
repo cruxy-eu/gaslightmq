@@ -48,6 +48,46 @@ pub(crate) fn read(directory: &Path, file: &Path) -> Result<Option<Vec<u8>>, Str
     }
 }
 
+/// The path of a file that a definition names, below the directory of the workspace, or `None` for a path that
+/// leaves it: an absolute path, or one that goes up with `..`.
+pub(crate) fn below(path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    path.components()
+        .all(|component| {
+            matches!(
+                component,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+        .then(|| path.to_path_buf())
+}
+
+/// The bytes of a file that a definition names, below the directory of the workspace, or `None` when no file is
+/// there: a directory is no file, and neither is a file that a symbolic link on the way leads out of the workspace.
+///
+/// The canonical path of the file, with every link followed, lies below the canonical path of the directory.
+///
+/// # Errors
+///
+/// What the system said, when the file is there and could not be read.
+pub(crate) fn read_file(directory: &Path, file: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = directory.join(file);
+    let canonical = match fs::canonicalize(&path) {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let workspace = fs::canonicalize(directory).map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&workspace) || canonical.is_dir() {
+        return Ok(None);
+    }
+    match fs::read(&canonical) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Replaces a file by `text` in one step: the text goes to a temporary file next to it, which is renamed over it.
 ///
 /// A reader never sees half a file, and a crash leaves the old file or the new one.

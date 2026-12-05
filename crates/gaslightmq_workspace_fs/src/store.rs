@@ -10,6 +10,8 @@ use gaslightmq_rule::{Preset, PresetStore, Rule, RuleStore};
 use gaslightmq_scenario::{Scenario, ScenarioStore};
 use gaslightmq_selector::{Selector, SelectorStore};
 use gaslightmq_surface::{LayoutStore, PadLayout};
+use gaslightmq_virtual_log::FilePath;
+use gaslightmq_world::{WorldDefinition, WorldStore};
 
 use crate::held::{self, After, Edit, Held, Pending};
 use crate::{Access, FileDefinition, FileError, disk, error};
@@ -438,6 +440,32 @@ impl LayoutStore for FileStore<PadLayout> {}
 
 /// A store of environments in the files is an [`EnvironmentStore`].
 impl EnvironmentStore for FileStore<Environment> {}
+
+/// A store of worlds in the files is a [`WorldStore`]: it hands out the files that a world names, below the directory
+/// of the workspace.
+///
+/// It reads a file when someone asks for it, and keeps nothing of it: a template that someone edits counts from the
+/// next reading of its world. A path that leaves the directory of the workspace, as `../secrets/key`, an absolute
+/// one or a symbolic link that leads out of it, names no file of the workspace, and neither does a directory.
+/// The store never writes such a file.
+impl WorldStore for FileStore<WorldDefinition> {
+    async fn file(&self, path: &FilePath) -> Result<Option<bytes::Bytes>, StoreReadError> {
+        let Some(file) = disk::below(path.as_str()) else {
+            return Ok(None);
+        };
+        let directory = self.shared.directory.clone();
+        let read = tokio::task::spawn_blocking(move || disk::read_file(&directory, &file));
+        match read.await {
+            Ok(Ok(bytes)) => Ok(bytes.map(bytes::Bytes::from)),
+            Ok(Err(reason)) => Err(StoreReadError::Failed {
+                reason: format!("{path}: {reason}"),
+            }),
+            Err(stopped) => Err(StoreReadError::Failed {
+                reason: format!("{path}: the reading stopped before it ended: {stopped}"),
+            }),
+        }
+    }
+}
 
 /// Writes the word for the kind of the store, its directory, and the names it holds.
 impl<D: FileDefinition<Name: fmt::Debug>> fmt::Debug for FileStore<D> {

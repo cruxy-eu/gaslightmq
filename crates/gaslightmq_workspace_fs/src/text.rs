@@ -53,7 +53,7 @@ pub(crate) fn read<D: FileDefinition>(text: &str) -> Result<Read<D>, Vec<String>
 ///
 /// What the writer said, when it could not write the definition.
 pub(crate) fn written<D: FileDefinition>(definition: &D) -> Result<String, String> {
-    serde_saphyr::to_string(definition).map_err(|error| error.to_string())
+    definition.written_text()
 }
 
 /// Reads the text of `gaslight.yaml` as the settings of a workspace.
@@ -82,7 +82,7 @@ struct Misread {
 
 /// Reads one item alone, with the lines and the columns it has in its file, as every text of a definition is read.
 fn read_item<D: FileDefinition>(text: &str, item: &Item) -> Result<D, Misread> {
-    gaslightmq_definition_text::read(&item.alone(text)).map_err(|error| Misread {
+    D::read_text(&item.alone(text)).map_err(|error| Misread {
         path: error.path,
         message: error.reason,
     })
