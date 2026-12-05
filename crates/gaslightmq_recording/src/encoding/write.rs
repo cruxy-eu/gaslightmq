@@ -571,6 +571,8 @@ fn change(change: &Change) -> stored::Change {
         },
         Change::CaptureStarted => stored::Change::CaptureStarted,
         Change::CaptureStopped => stored::Change::CaptureStopped,
+        Change::ClockSpeedSet { speed } => stored::Change::ClockSpeedSet { speed: speed.factor() },
+        Change::ClockStepped { by } => stored::Change::ClockStepped { by: by.as_millis() },
     }
 }
 

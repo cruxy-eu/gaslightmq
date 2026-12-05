@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use gaslightmq_clock::{Speed, TimeSpan};
 use gaslightmq_incident::ExpandedIncident;
 
 use crate::{RecordedDefinition, RecordedName};
@@ -19,6 +20,8 @@ use crate::{RecordedDefinition, RecordedName};
 /// | [`IncidentApplied`](Self::IncidentApplied), [`IncidentEmulated`](Self::IncidentEmulated) | The incident and its consequences. |
 /// | [`RecordingStopped`](Self::RecordingStopped) | Why the recording of the environment stopped by itself. |
 /// | [`CaptureStarted`](Self::CaptureStarted), [`CaptureStopped`](Self::CaptureStopped) | Nothing more: a capture of the environment started or stopped. |
+/// | [`ClockSpeedSet`](Self::ClockSpeedSet) | How fast the clock of the broker runs from here on. |
+/// | [`ClockStepped`](Self::ClockStepped) | How far someone stepped the clock of the broker. |
 ///
 /// An entry names a rule and a definition by the [name it had](RecordedName).
 /// A name can go and come back, so a journal records every creation and every deletion:
@@ -120,6 +123,12 @@ pub enum Change {
     /// Someone stopped the capture of the environment, which turned what it marked into the steps of a Sequence.
     /// The entry holds no revision.
     CaptureStopped,
+    /// Someone set the speed of the clock of the broker of the environment: it runs `speed` times real time from here
+    /// on, and [`Speed::PAUSED`] stands it still. Time that passed has passed, so the entry holds no revision.
+    ClockSpeedSet { speed: Speed },
+    /// Someone stepped the clock of the broker of the environment forward by `by`, at once.
+    /// The time of the entry is the time after the step. The entry holds no revision.
+    ClockStepped { by: TimeSpan },
 }
 
 /// Why a recording stopped by itself.

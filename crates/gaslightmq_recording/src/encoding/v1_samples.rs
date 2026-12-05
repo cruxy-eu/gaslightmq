@@ -680,6 +680,8 @@ fn changes() -> Vec<Change> {
         },
         Change::CaptureStarted => Change::CaptureStarted,
         Change::CaptureStopped => Change::CaptureStopped,
+        Change::ClockSpeedSet { .. } => Change::ClockSpeedSet { speed: 10 },
+        Change::ClockStepped { .. } => Change::ClockStepped { by: 30_000 },
     });
     // Every parameter, every kind of definition, every incident and every reason for a recording to stop.
     changes.extend(parameters.into_iter().map(|parameter| Change::ParameterChanged {
@@ -727,7 +729,13 @@ fn journal_entries() -> Vec<JournalEntry> {
         cause: causes[index % causes.len()],
         change,
     };
-    changes().into_iter().enumerate().map(entry).collect()
+    let of_v0_2_0 = changes().into_iter().filter(|change| !added(change));
+    of_v0_2_0.enumerate().map(entry).collect()
+}
+
+/// Whether `change` is a case that came to version 1 after v0.2.0: a change of the clock.
+fn added(change: &Change) -> bool {
+    matches!(change, Change::ClockSpeedSet { .. } | Change::ClockStepped { .. })
 }
 
 fn descriptions() -> Vec<Description> {
@@ -880,24 +888,33 @@ fn samples() -> Samples {
     }
 }
 
-/// A sample of every case that came to version 1 after v0.2.0: the creation of a definition of each added kind.
+/// A sample of every case that came to version 1 after v0.2.0: the creation of a definition of each added kind, and
+/// every change of the clock.
 fn additions() -> Samples {
+    // A creation is a change of what someone set, with a revision. A change of the clock has none.
     let created = every_definition()
         .into_iter()
         .filter(|definition| ADDED_DEFINITION_KINDS.contains(&definition.kind))
+        .map(|definition| (Change::DefinitionCreated { definition }, ChangeSurface::Ui, true));
+    let of_the_clock = changes()
+        .into_iter()
+        .filter(added)
+        .map(|change| (change, ChangeSurface::Test, false));
+    let entries = created
+        .chain(of_the_clock)
         .zip(1_u64..)
-        .map(|(definition, id)| JournalEntry {
+        .map(|((change, surface, revised), id)| JournalEntry {
             id,
             at: 40_000_000_000 + id,
-            revision: Some(31 + id),
-            surface: ChangeSurface::Ui,
+            revision: revised.then_some(31 + id),
+            surface,
             cause: None,
-            change: Change::DefinitionCreated { definition },
+            change,
         });
     Samples {
         session_events: Vec::new(),
         calls: Vec::new(),
-        journal_entries: created.collect(),
+        journal_entries: entries.collect(),
         descriptions: Vec::new(),
         summaries: Vec::new(),
         ends: Vec::new(),
