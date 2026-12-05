@@ -7,7 +7,7 @@
 //! | Part | Is |
 //! |---|---|
 //! | [`SimulatedBackend`] | The handle that the engine of the proxy holds: it keeps the backend contract with messages to the task. |
-//! | [`BrokerTask`] | The handle that the host holds: it changes the clock, hands the task the events of the proxy, and stops the task. |
+//! | [`BrokerTask`] | The handle that the host holds: it changes the clock, reads the World, hands the task the events of the proxy, and stops the task. |
 //! | [`PacedClock`] | The clock of the environment, which the engine reads and the task moves. |
 //!
 //! The task hands the broker what happened: a request, a call that nobody waits for any more, a connection that
@@ -29,6 +29,12 @@
 //!   The host hands the task the events together with the sessions that are open by then, and the broker hears those
 //!   sessions open before it takes the calls that the task kept.
 //!
+//! # An incident that a rule fires on a call
+//!
+//! A rule of the proxy fires an incident on a call, and the engine says so with an event.
+//! The task takes that event before its next message too, so the incident is in force before the broker takes the
+//! next request, and the task records what the broker applied in the journal of the environment.
+//!
 //! # The clock
 //!
 //! The clock of the environment runs at its speed against real time, so a call is timed as it happens and a delay of
@@ -41,10 +47,11 @@
 //! # The messages to the task have no bound, and need none
 //!
 //! A message waits only until the task takes it, and the task never waits while it handles one: the broker does no
-//! IO. Whoever sends a call, a listener, an incident or a change of the clock waits for the reply, so each of them
-//! has one message on its way at most. A call that the engine drops and a connection that closes send one message
-//! more, and wait for nothing. The messages on their way are therefore at most two for every call that the sessions
-//! have in flight and one for every connection that closes, and the engine holds each of those calls already.
+//! IO. Whoever sends a call, a listener, an incident, a change of the clock or a question about the World waits for
+//! the reply, so each of them has one message on its way at most. A call that the engine drops and a connection that
+//! closes send one message more, and wait for nothing. The messages on their way are therefore at most two for every
+//! call that the sessions have in flight and one for every connection that closes, and the engine holds each of
+//! those calls already.
 //!
 //! # A failure of the task
 //!
@@ -64,15 +71,18 @@ use gaslightmq_broker::{AddressRejection, Broker, BrokerAddress, Input, Output, 
 use gaslightmq_call::CallId;
 use gaslightmq_clock::{Clock, Duration, Instant, Speed};
 use gaslightmq_clock_waitable::WaitableClock;
-use gaslightmq_engine::{EngineEvent, EveryEvent, OpenSession, SessionEvent};
-use gaslightmq_environment::{AdvertisedListeners, EnvironmentName, HostName};
+use gaslightmq_engine::{EngineEvent, EveryEvent, Journal, OpenSession, SessionEvent};
+use gaslightmq_environment::{AdvertisedListeners, EnvironmentName, HostName, Listeners};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
 use gaslightmq_incident::{ExpandedIncident, Incident, IncidentSupport, Requirements};
+use gaslightmq_journal::{Change, ChangeSurface};
+use gaslightmq_kernel::{Offset, TopicPartition};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 pub(crate) use self::clock::PacedClock;
-use crate::{ClockState, HostChange};
+use crate::world::ValueFormats;
+use crate::{ClockState, HostChange, PreviewedRecord, PreviewedRecords, WorldState};
 
 /// Why a call has no answer once the task of the broker ended.
 const STOPPED: &str = "the broker stopped";
@@ -134,8 +144,22 @@ enum Message {
         by: Duration,
         reply: oneshot::Sender<ClockState>,
     },
-    /// The proxy in front of the broker started: its events from now on, and the sessions that are open by now.
-    Follow { events: EveryEvent, open: Vec<OpenSession> },
+    /// Someone reads the state of the World.
+    World { reply: oneshot::Sender<WorldState> },
+    /// Someone reads the records of a partition from an offset on, `count` of them at most.
+    Records {
+        partition: TopicPartition,
+        offset: Offset,
+        count: usize,
+        reply: oneshot::Sender<Option<PreviewedRecords>>,
+    },
+    /// The proxy in front of the broker started: its events from now on, the sessions that are open by now, and the
+    /// journal of its environment.
+    Follow {
+        events: EveryEvent,
+        open: Vec<OpenSession>,
+        journal: Journal,
+    },
     /// The proxy stopped, and the broker stops with it.
     Stop,
 }
@@ -143,15 +167,16 @@ enum Message {
 /// Starts the task that drives `broker` on `clock`, on the runtime of the caller, and returns the backend that the
 /// engine of the proxy holds, and the handle of the host.
 ///
-/// The backend sends clients to `advertised_host`, or to the advertised listener of the port of a listener.
-/// The task tells `changes` when the World of `environment` changed.
+/// The backend sends clients to the advertised host of `listeners`, or to the advertised listener of the port of a
+/// listener. The task tells `changes` when the World of `environment` changed, and decodes the values of the records
+/// that someone reads with `formats`.
 pub(crate) fn start(
     broker: Broker,
     clock: PacedClock,
-    advertised_host: HostName,
-    advertised_listeners: AdvertisedListeners,
+    listeners: &Listeners,
     environment: EnvironmentName,
     changes: broadcast::Sender<HostChange>,
+    formats: ValueFormats,
 ) -> (SimulatedBackend, BrokerTask) {
     let (task, messages) = mpsc::unbounded_channel();
     let (endpoints, known) = watch::channel(broker.endpoints().clone());
@@ -162,13 +187,15 @@ pub(crate) fn start(
         endpoints,
         environment,
         changes,
+        formats,
+        journal: None,
     };
     let running = tokio::spawn(driving.run(messages));
     let backend = SimulatedBackend {
         task: task.clone(),
         endpoints: known,
-        advertised_host,
-        advertised_listeners,
+        advertised_host: listeners.advertised_host().clone(),
+        advertised_listeners: listeners.advertised_listeners().clone(),
     };
     (backend, BrokerTask { task, running })
 }
@@ -283,7 +310,6 @@ impl Backend for SimulatedBackend {
     /// - [`IncidentRejection::Impossible`] for an incident that cannot happen in the World as it is, and for every
     ///   incident once the task of the broker ended.
     async fn apply(&self, incident: Incident) -> Result<ExpandedIncident, IncidentRejection> {
-        self.incident_support().check(&Requirements::from(&incident))?;
         let kind = incident.kind();
         let (reply, replied) = oneshot::channel();
         let stopped = || IncidentRejection::Impossible {
@@ -336,14 +362,40 @@ impl BrokerTask {
         self.ask(move |reply| Message::Step { by, reply })
     }
 
+    /// The state of the World at the instant of the clock, or `None` when the task ended.
+    ///
+    /// The task takes the question at once, and the future waits for its answer without the handle.
+    pub(crate) fn world(&self) -> impl Future<Output = Option<WorldState>> + use<> {
+        self.ask(|reply| Message::World { reply })
+    }
+
+    /// The records of `partition` from `offset` on, `count` of them at most, with where its log starts and ends.
+    /// The inner `None` says that the World has no such partition, and the outer one that the task ended.
+    ///
+    /// The task takes the question at once, and the future waits for its answer without the handle.
+    pub(crate) fn records(
+        &self,
+        partition: TopicPartition,
+        offset: Offset,
+        count: usize,
+    ) -> impl Future<Output = Option<Option<PreviewedRecords>>> + use<> {
+        self.ask(move |reply| Message::Records {
+            partition,
+            offset,
+            count,
+            reply,
+        })
+    }
+
     /// The task follows the proxy in front of the broker from now on: `events` are its events from here on, and
     /// `open` the sessions that are open at this moment. The broker hears each of those open, and every session
     /// after them, with the host of its client, and then takes the calls that the task kept until now.
+    /// The task applies every incident that a rule of the proxy fires on a call, and records it in `journal`.
     ///
     /// Whoever calls this takes `events` first and `open` after it, so no session is in neither.
-    pub(crate) fn follow(&self, events: EveryEvent, open: Vec<OpenSession>) {
+    pub(crate) fn follow(&self, events: EveryEvent, open: Vec<OpenSession>, journal: Journal) {
         // A task that ended follows nothing.
-        let _ = self.task.send(Message::Follow { events, open });
+        let _ = self.task.send(Message::Follow { events, open, journal });
     }
 
     /// Stops the task, once the proxy in front of it stopped, and waits until it has. The World goes with it.
@@ -376,6 +428,10 @@ struct Driving {
     endpoints: watch::Sender<Endpoints>,
     environment: EnvironmentName,
     changes: broadcast::Sender<HostChange>,
+    /// How the values of the records of the World decode, for whoever reads them.
+    formats: ValueFormats,
+    /// The journal of the environment, from the moment the task follows the proxy.
+    journal: Option<Journal>,
 }
 
 impl Driving {
@@ -422,7 +478,8 @@ impl Driving {
         let mut kept = Vec::new();
         loop {
             match messages.recv().await? {
-                Message::Follow { events, open } => {
+                Message::Follow { events, open, journal } => {
+                    self.journal = Some(journal);
                     for session in &open {
                         self.opened(session);
                     }
@@ -449,7 +506,7 @@ impl Driving {
         }
     }
 
-    /// Hands the broker the start or the end of a session.
+    /// Hands the broker the start or the end of a session, and an incident that a rule fired on a call.
     fn happened(&mut self, event: EngineEvent) {
         match event {
             EngineEvent::Session(SessionEvent::Opened(session)) => self.opened(&session),
@@ -457,8 +514,59 @@ impl Driving {
             EngineEvent::Session(SessionEvent::Closed { connection, .. }) => {
                 self.handle(Input::ConnectionClosed { connection });
             }
+            EngineEvent::IncidentFired(incident) => self.fired(incident),
             _ => {}
         }
+    }
+
+    /// Applies an incident that a rule fired on a call, before the broker takes the next request.
+    ///
+    /// The journal records what the broker applied with the surface `step` and without a revision: a rule fired,
+    /// and no request asked for the incident. A rejected incident changed nothing, and the log says why.
+    fn fired(&mut self, incident: Incident) {
+        match self.apply(incident) {
+            Ok(applied) => {
+                if let Some(journal) = &self.journal {
+                    journal.record(Change::IncidentApplied { incident: applied }, ChangeSurface::Step, None);
+                }
+            }
+            Err(rejection) => tracing::warn!(
+                "environment {:?}: an incident that a rule fired changed nothing: {rejection}",
+                self.environment.as_str()
+            ),
+        }
+    }
+
+    /// Applies an incident with its consequences at the instant of the clock, and does what follows.
+    fn apply(&mut self, incident: Incident) -> Result<ExpandedIncident, IncidentRejection> {
+        Broker::incident_support().check(&Requirements::from(&incident))?;
+        self.catch_up();
+        let (applied, outputs) = self.broker.apply(incident)?;
+        self.perform(outputs);
+        Ok(applied)
+    }
+
+    /// The records of a partition from an offset on, each with its value decoded where its topic says how.
+    /// `None` when the World has no such partition.
+    fn records(&mut self, partition: &TopicPartition, offset: Offset, count: usize) -> Option<PreviewedRecords> {
+        self.catch_up();
+        let read = self.broker.records(partition, offset, count)?;
+        let world = self.broker.world();
+        let log = world.partition(partition)?.log();
+        let records = read.into_iter().map(|found| PreviewedRecord {
+            decoded: found
+                .record
+                .value
+                .as_deref()
+                .and_then(|value| self.formats.decode(world, partition.topic(), value)),
+            record: found.record,
+            made_up: found.made_up,
+        });
+        Some(PreviewedRecords {
+            log_start: log.log_start(),
+            end: log.high_watermark(),
+            records: records.collect(),
+        })
     }
 
     /// The broker hears that a session opened, with the host of its client.
@@ -498,12 +606,7 @@ impl Driving {
                 let _ = reply.send(self.broker.listens(endpoint, address));
             }
             Message::Apply { incident, reply } => {
-                self.catch_up();
-                let applied = self.broker.apply(incident).map(|(expanded, outputs)| {
-                    self.perform(outputs);
-                    expanded
-                });
-                let _ = reply.send(applied);
+                let _ = reply.send(self.apply(incident));
             }
             Message::SetSpeed { speed, reply } => {
                 self.clock.set_speed(speed);
@@ -515,6 +618,23 @@ impl Driving {
             Message::Step { by, reply } => {
                 self.step(by);
                 let _ = reply.send(self.clock_state());
+            }
+            Message::World { reply } => {
+                self.catch_up();
+                let state = WorldState {
+                    definition: self.formats.definition().cloned(),
+                    world: self.broker.world_now().clone(),
+                    clock: self.clock_state(),
+                };
+                let _ = reply.send(state);
+            }
+            Message::Records {
+                partition,
+                offset,
+                count,
+                reply,
+            } => {
+                let _ = reply.send(self.records(&partition, offset, count));
             }
             // The task follows one proxy, from its start on, and the loop takes the stop itself.
             Message::Follow { .. } | Message::Stop => {}

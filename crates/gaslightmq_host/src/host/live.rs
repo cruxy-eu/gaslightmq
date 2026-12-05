@@ -8,7 +8,7 @@ use gaslightmq_rule::{Rule, RuleName, RuleState};
 use gaslightmq_scenario::{Scenario, ScenarioName};
 use gaslightmq_workspace::{CreateError, Revision, Stores, Workspace, WorkspaceContext};
 
-use super::{Host, Unresolvable, resolve, unread};
+use super::{Host, Unresolvable, resolve, supported, unread};
 use crate::{
     CreateLiveRuleError, DeleteLiveRuleError, EnvironmentRule, EnvironmentRulesError, Expects, HostChange,
     KeepRuleError, RuleHolder, UpdateLiveRuleError, journaling,
@@ -134,7 +134,9 @@ impl<C: WorkspaceContext> Host<C> {
     /// # Errors
     ///
     /// The errors of [`create_live_rule`](Self::create_live_rule).
-    /// [`CreateLiveRuleError::NameTaken`] also comes when a rule of that name is armed in the environment already.
+    /// [`CreateLiveRuleError::NameTaken`] also comes when a rule of that name is armed in the environment already,
+    /// and [`CreateLiveRuleError::Unsupported`] when the rule fires an incident that the backend of the environment
+    /// cannot apply: incidents need a broker.
     pub async fn create_live_rule_armed(
         &self,
         environment: &EnvironmentName,
@@ -211,6 +213,11 @@ impl<C: WorkspaceContext> Host<C> {
             }
             let rules = running.proxy.rules();
             if armed {
+                supported(running, &resolved).map_err(|error| CreateLiveRuleError::Unsupported {
+                    environment: environment.clone(),
+                    rule: name.clone(),
+                    error,
+                })?;
                 rules.arm(resolved).map_err(|ArmError::AlreadyArmed { .. }| here())?;
             }
             running.live.insert(name.clone(), rule);
@@ -252,6 +259,8 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`UpdateLiveRuleError::NotFound`] when the environment has no live rule of that name.
     /// - [`UpdateLiveRuleError::StoreFailed`], [`UpdateLiveRuleError::WorkspaceInvalid`] and
     ///   [`UpdateLiveRuleError::Unresolved`] when the rule does not resolve against the workspace.
+    /// - [`UpdateLiveRuleError::Unsupported`] when the live rule is armed, and would fire an incident that the
+    ///   backend of the environment cannot apply.
     /// - [`UpdateLiveRuleError::Changed`] when the live rule has another revision than the change expects.
     pub async fn update_live_rule(
         &self,
@@ -311,9 +320,9 @@ impl<C: WorkspaceContext> Host<C> {
             })?;
         let not_running = |environment| UpdateLiveRuleError::NotRunning { environment };
         let revision = self.change_rules(environment, not_running, |running, revisions| {
-            let Some(live) = running.live.get_mut(&name) else {
+            if !running.live.contains_key(&name) {
                 return Err(not_found());
-            };
+            }
             let revision = revisions.of(&name);
             if expects.is_some_and(|expected| expected != revision) {
                 return Err(UpdateLiveRuleError::Changed {
@@ -322,6 +331,17 @@ impl<C: WorkspaceContext> Host<C> {
                     revision,
                 });
             }
+            // An armed rule goes on with the change, so the backend applies what it fires from now on.
+            if running.proxy.rules().snapshot().get(&name).is_some() {
+                supported(running, &resolved).map_err(|error| UpdateLiveRuleError::Unsupported {
+                    environment: environment.clone(),
+                    rule: name.clone(),
+                    error,
+                })?;
+            }
+            let Some(live) = running.live.get_mut(&name) else {
+                return Err(not_found());
+            };
             *live = rule;
             self.scratch_changed(environment, running);
             let armed = running.proxy.rules();

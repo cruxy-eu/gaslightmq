@@ -200,9 +200,25 @@ mod next_to_the_others {
         let no_broker: WorldError = WorldError::NoBroker {
             environment: "staging-proxy".parse().unwrap(),
         };
-        let not_applied: ApplyIncidentError = ApplyIncidentError::NotRunning { environment: orders };
+        let not_applied: ApplyIncidentError = ApplyIncidentError::NotRunning {
+            environment: orders.clone(),
+        };
+        let limit: PreviewLimit = PreviewLimit::DEFAULT;
+        let no_limit: PreviewLimitError = PreviewLimit::new(0).unwrap_err();
+        let no_partition: PreviewRecordsError = PreviewRecordsError::UnknownPartition {
+            environment: orders,
+            partition: "orders.eu/9".parse().unwrap(),
+        };
+        let preview: PreviewedRecords = PreviewedRecords {
+            log_start: gaslightmq_kernel::Offset::from(0),
+            end: gaslightmq_kernel::Offset::from(0),
+            records: Vec::<PreviewedRecord>::new(),
+        };
+        let state: Option<WorldState> = None;
         assert!(std::error::Error::source(&no_broker).is_none());
         assert!(std::error::Error::source(&not_applied).is_none());
+        assert!(std::error::Error::source(&no_limit).is_none());
+        assert!(std::error::Error::source(&no_partition).is_none());
         vec![
             format!(
                 "in front of a broker: {}, at {speed}",
@@ -211,6 +227,9 @@ mod next_to_the_others {
             clock.now.to_string(),
             no_broker.to_string(),
             not_applied.to_string(),
+            format!("{limit}, and {} of them, of {}", preview.records.len(), state.is_some()),
+            no_limit.to_string(),
+            no_partition.to_string(),
         ]
     }
 
@@ -321,6 +340,9 @@ fn the_prelude_names_every_item_of_the_world() {
             "2026-01-01T00:00:30.000Z",
             "environment \"staging-proxy\" has no broker: a real cluster holds its own truth",
             "environment \"orders-sim\" does not run",
+            "100 records, and 0 of them, of false",
+            "a preview holds at least one record",
+            "the World of environment \"orders-sim\" has no partition orders.eu/9",
         ]
     );
 }

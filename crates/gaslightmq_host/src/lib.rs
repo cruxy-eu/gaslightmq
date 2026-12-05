@@ -30,7 +30,10 @@
 //! | [`CaptureStartError`], [`CaptureStopError`], [`CaptureSaveError`] | Why a capture of an environment did not start or stop, and why it was not saved as a scenario. |
 //! | [`Scratch`], [`ScratchReadError`], [`ScratchWriteError`] | Where a host keeps the definitions of the live rules of each environment, so that a crash does not lose them, and why it did not read or write them. |
 //! | [`BackendConfiguration`], [`SimulatedBackendConfiguration`] | The backend of an environment: a real cluster, or a broker that starts from a world, with its built-in schema registry. |
-//! | [`ClockState`], [`WorldError`], [`ApplyIncidentError`] | Where the clock of an environment with a broker stands, why its clock was not changed, and why an incident by hand was not applied. |
+//! | [`ClockState`], [`WorldError`], [`ApplyIncidentError`] | Where the clock of an environment with a broker stands, why its World was not read or its clock not changed, and why an incident by hand was not applied. |
+//! | [`WorldState`] | The World of an environment at one instant of its clock, with the definition that it started from. |
+//! | [`PreviewedRecords`], [`PreviewedRecord`], [`PreviewRecordsError`] | The records of a partition of a World from an offset on, each decoded where its topic says how, and why they were not read. |
+//! | [`PreviewLimit`], [`PreviewLimitError`] | How many records one preview holds at most. |
 //!
 //! The [`prelude`] holds all of them.
 //!
@@ -193,6 +196,15 @@
 //!   no revision.
 //! - **An incident by hand goes to the broker.** [`Host::apply_incident`] hands it over, and the journal records what
 //!   the broker applied. In front of a real cluster the backend rejects every incident.
+//! - **An incident of a rule goes to the broker too.** A rule that someone [fires](Host::fire) by hand hands its
+//!   incident over at once. One that a rule fires on a call is in force before the broker takes its next request,
+//!   and the journal records it with the surface `step`: nobody asked for it.
+//! - **A rule that fires an incident arms where a broker applies it.** [`Host::arm`] refuses it in front of a real
+//!   cluster, as [`Host::activate_scenario`] refuses a scenario with such a rule.
+//! - **The World is read through the host.** [`Host::world`] hands out its state at this instant of its clock, as
+//!   the crate of the World has it, and [`Host::preview_records`] the records of a partition from an offset on, as
+//!   a consumer reads them. Reading changes nothing, and it waits for no call of a client. The worlds of the
+//!   workspace are definitions like every other: [`Host::workspace`] lists them, with their revisions.
 //! - **A change of the World reaches whoever follows the host**, as a [`HostChange::WorldChanged`].
 //! - **A built-in schema registry is a listener of its environment.** It serves the subjects of the World, starts and
 //!   stops with the environment, and its address meets no listener of its own proxy, and none of another
@@ -201,7 +213,9 @@
 //!
 //! # What is not here yet
 //!
-//! - **The World to read.** Its state, the records of a partition and the worlds of the workspace come next.
+//! - **Saving and seeding a world.** A save writes the [`WorldState`] of an environment as a world definition, which
+//!   [`Host::create`] takes as it takes every definition, and a seed writes one from a recording. Both come next,
+//!   with what makes a world definition from a World and from a recording.
 //! - **What a process configures.** No workspace setting reaches an environment by itself:
 //!   whoever starts one sets its seed and its other properties in its [`EnvironmentConfiguration`].
 //! - **The control plane** stands in front of the host, in the crate `gaslightmq_control_server`.
@@ -214,18 +228,19 @@
 //! |---|---|---|
 //! | [`EnvironmentConfiguration::new`] | [`EnvironmentConfigurationError`] | The build of the host does not run the backend of the environment. |
 //! | [`Host::start`], [`Host::start_with`] | [`EnvironmentStartError`] | The environment runs already, its listeners meet those of another or its own registry, its world is not there, was not handed out or does not fit, or its backend, its proxy or its registry did not start. |
-//! | [`Host::set_clock_speed`], [`Host::step_clock`] | [`WorldError`] | The environment does not run, has no broker, or its broker stopped. |
+//! | [`Host::world`], [`Host::set_clock_speed`], [`Host::step_clock`] | [`WorldError`] | The environment does not run, has no broker, or its broker stopped. |
+//! | [`Host::preview_records`] | [`PreviewRecordsError`] | The environment does not run, has no broker, its broker stopped, or its World has no such partition. |
 //! | [`Host::apply_incident`] | [`ApplyIncidentError`] | The environment does not run, or its backend rejected the incident. |
 //! | [`Host::stop`], and every question about an environment that runs | [`NotRunningError`] | No environment of that name runs. |
 //! | [`Host::update`] | [`UpdateDefinitionError`] | The change expects another run, a scenario would own a rule with the name of a live rule, an armed live rule would not resolve with it, or the workspace did not take the update. |
 //! | [`Host::delete`] | [`DeleteDefinitionError`] | The change expects another run, an armed live rule uses the definition, or the workspace did not take the delete. |
-//! | [`Host::arm`] | [`ArmRuleError`] | The environment does not run, the workspace could not be read or is not valid, the rule does not resolve, it is armed already, or it changed since. |
+//! | [`Host::arm`] | [`ArmRuleError`] | The environment does not run, the workspace could not be read or is not valid, the rule does not resolve, it fires an incident that the backend cannot apply, it is armed already, or it changed since. |
 //! | [`Host::disarm`] | [`DisarmRuleError`] | The environment does not run, the rule is not armed, or it changed since. |
 //! | [`Host::fire`] | [`FireRuleError`] | The environment does not run, the rule is not armed or fires no more, its incident needs a call, or the backend rejects it. |
 //! | [`Host::read_sentence`] | [`ReadSentenceError`] | The environment does not run, or the workspace could not be read. |
 //! | [`Host::rules_of`], [`Host::rule_of`] | [`EnvironmentRulesError`] | The environment does not run, or the rules could not be read. |
-//! | [`Host::create_live_rule`], [`Host::create_live_rule_armed`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, or the rule does not resolve. |
-//! | [`Host::update_live_rule`] | [`UpdateLiveRuleError`] | The environment does not run, it has no live rule of the name, the rule does not resolve, or it changed since. |
+//! | [`Host::create_live_rule`], [`Host::create_live_rule_armed`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not resolve, or it was to arm and fires an incident that the backend cannot apply. |
+//! | [`Host::update_live_rule`] | [`UpdateLiveRuleError`] | The environment does not run, it has no live rule of the name, the rule does not resolve, it is armed and would fire an incident that the backend cannot apply, or it changed since. |
 //! | [`Host::delete_live_rule`] | [`DeleteLiveRuleError`] | The environment does not run, it has no live rule of the name, or it changed since. |
 //! | [`Host::create`] | [`CreateDefinitionError`] | A live rule of an environment that runs has the name of the rule, or the workspace did not take the definition. |
 //! | [`Host::reload`] | [`ReloadWorkspaceError`] | A rule of the files has the name of a live rule, an armed rule would not resolve against the files, the workspace holds changes that nobody saved, or the workspace did not take the reload. |
@@ -293,15 +308,15 @@ pub use changes::{HostChange, HostChanges, HostChangesError};
 pub use configuration::SimulatedBackendConfiguration;
 pub use configuration::{
     BackendConfiguration, CallBacklog, CallBacklogError, ChangeBacklog, ChangeBacklogError, EnvironmentConfiguration,
-    EnvironmentConfigurationError, HostConfiguration,
+    EnvironmentConfigurationError, HostConfiguration, PreviewLimit, PreviewLimitError,
 };
 pub use error::{
     ApplyIncidentError, ArmRuleError, CaptureSaveError, CaptureStartError, CaptureStopError, CloseSessionError,
     CreateDefinitionError, CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError,
     EnvironmentRulesError, EnvironmentStartError, FireRuleError, FollowCallsError, IntentError, KeepRuleError,
-    NotRunningError, ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError,
-    ReloadWorkspaceError, RuleHolder, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
-    UpdateDefinitionError, UpdateLiveRuleError, WorldError,
+    NotRunningError, PreviewRecordsError, ReadSentenceError, RecordingQueryError, RecordingStartError,
+    RecordingStopError, ReloadWorkspaceError, RuleHolder, ScenarioActivationError, ScenarioDeactivationError,
+    ScenarioStepError, UpdateDefinitionError, UpdateLiveRuleError, WorldError,
 };
 pub use host::{EnvironmentClient, Host, Scratch, ScratchReadError, ScratchWriteError};
 pub use reloaded::{Reloaded, Unsaved};
@@ -309,6 +324,8 @@ pub use rules::{EnvironmentRule, IntentEffect};
 pub use run::{Expects, RunId, RunIdError};
 pub use scenario::EnvironmentScenario;
 pub use world::ClockState;
+#[cfg(feature = "simulated")]
+pub use world::{PreviewedRecord, PreviewedRecords, WorldState};
 
 /// Every item of this crate.
 ///
@@ -325,9 +342,6 @@ pub use world::ClockState;
 /// assert_eq!(HostConfiguration::default().quick_inject.completion_limit, 5);
 /// ```
 pub mod prelude {
-    #[cfg(feature = "simulated")]
-    #[doc(no_inline)]
-    pub use crate::SimulatedBackendConfiguration;
     #[doc(no_inline)]
     pub use crate::{
         ApplyIncidentError, ArmRuleError, BackendConfiguration, CallBacklog, CallBacklogError, CallSubscription,
@@ -336,8 +350,12 @@ pub mod prelude {
         DisarmRuleError, EnvironmentClient, EnvironmentConfiguration, EnvironmentConfigurationError, EnvironmentRule,
         EnvironmentRulesError, EnvironmentStartError, Expects, FireRuleError, FollowCallsError, Host, HostChange,
         HostChanges, HostChangesError, HostConfiguration, IntentEffect, IntentError, KeepRuleError, NotRunningError,
-        ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError,
-        Reloaded, RuleHolder, RunId, RunIdError, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
-        Scratch, ScratchReadError, ScratchWriteError, Unsaved, UpdateDefinitionError, UpdateLiveRuleError, WorldError,
+        PreviewLimit, PreviewLimitError, PreviewRecordsError, ReadSentenceError, RecordingQueryError,
+        RecordingStartError, RecordingStopError, ReloadWorkspaceError, Reloaded, RuleHolder, RunId, RunIdError,
+        ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError, Scratch, ScratchReadError,
+        ScratchWriteError, Unsaved, UpdateDefinitionError, UpdateLiveRuleError, WorldError,
     };
+    #[cfg(feature = "simulated")]
+    #[doc(no_inline)]
+    pub use crate::{PreviewedRecord, PreviewedRecords, SimulatedBackendConfiguration, WorldState};
 }

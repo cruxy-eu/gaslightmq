@@ -161,6 +161,8 @@ as it does after an election that brought the leadership back.
 A scenario declares the incidents it needs.
 A backend rejects a scenario that needs incidents it cannot apply,
 when someone activates the scenario, not halfway through a run.
+A rule that fires an incident is checked the same way when someone arms it:
+in front of a real cluster it does not arm.
 The check includes each incident's [consequences](../domains/lies-and-incidents.md#consequences):
 "broker goes down" with `failover: true` needs "leader moves".
 

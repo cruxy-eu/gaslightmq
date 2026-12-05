@@ -18,7 +18,7 @@ use gaslightmq_engine::{ArmError, DisarmError, EveryEvent, LiveEvents, NotOpenEr
 use gaslightmq_engine::{Engine, EngineConfiguration};
 use gaslightmq_environment::{EnvironmentName, ListenAddress, Listeners, RecordingMode};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
-use gaslightmq_incident::IncidentSupport;
+use gaslightmq_incident::{IncidentSupport, Requirements, UnsupportedIncidents};
 use gaslightmq_journal::{Change, ChangeSource, JournalEntry, JournalEntryId};
 use gaslightmq_lie_api::Lies;
 use gaslightmq_quick_inject::{KnownNames, QuickInject, Sentence};
@@ -40,6 +40,8 @@ use self::follow::Unfollowed;
 use self::proxy::Proxy;
 use self::scratch::ScratchKeeper;
 pub use self::scratch::{Scratch, ScratchReadError, ScratchWriteError};
+#[cfg(feature = "simulated")]
+use crate::PreviewLimit;
 use crate::calls::{Watched, lock};
 use crate::holds::Holds;
 use crate::journaling::Uncounted;
@@ -204,6 +206,9 @@ pub struct Host<C: WorkspaceContext> {
     traffic: TrafficConfiguration,
     /// How many calls a follower of the calls of an environment may fall behind.
     call_backlog: CallBacklog,
+    /// How many records one preview of a partition of a World holds at most.
+    #[cfg(feature = "simulated")]
+    preview_records: PreviewLimit,
     /// How many holds the presses of every environment added, which numbers the next one.
     holds_given: AtomicU64,
     /// The presences that are open: the clients of a control surface that are there, whose holds end with them.
@@ -290,6 +295,8 @@ impl<C: WorkspaceContext> Host<C> {
             encoders: configuration.encoders,
             traffic: configuration.traffic,
             call_backlog: configuration.call_backlog,
+            #[cfg(feature = "simulated")]
+            preview_records: configuration.preview_records,
             holds_given: AtomicU64::new(0),
             presences: Mutex::new(BTreeSet::new()),
             recordings: Recordings::new(SegmentStorage::new(MemoryBacking::new(), SegmentConfiguration::new())),
@@ -912,6 +919,8 @@ impl<C: WorkspaceContext> Host<C> {
     ///   or could never fire.
     /// - [`ArmRuleError::NotRunning`] when no environment of that name runs.
     /// - [`ArmRuleError::Changed`] when the rule has another revision in the environment than the change expects.
+    /// - [`ArmRuleError::Unsupported`] when the rule fires an incident that the backend of the environment cannot
+    ///   apply, with every such incident: incidents need a broker, so no such rule arms in front of a real cluster.
     /// - [`ArmRuleError::AlreadyArmed`] when a rule of that name is armed in the environment.
     pub async fn arm(
         &self,
@@ -950,6 +959,11 @@ impl<C: WorkspaceContext> Host<C> {
                     revision,
                 });
             }
+            supported(running, &resolved).map_err(|error| ArmRuleError::Unsupported {
+                environment: environment.clone(),
+                rule: name.clone(),
+                error,
+            })?;
             let armed = running.proxy.rules();
             armed
                 .arm(resolved)
@@ -1037,7 +1051,7 @@ impl<C: WorkspaceContext> Host<C> {
     /// once the backend did.
     ///
     /// `from` says where the firing comes from, and the journal of the environment records it:
-    /// every incident that the backend applied or emulated, with its consequences, and that the rule fired by hand.
+    /// every incident that the backend applied, with its consequences, and that the rule fired by hand.
     /// A firing is what happens, and no change of what someone set, so its entries hold no revision.
     ///
     /// # Errors
@@ -1046,8 +1060,8 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`FireRuleError::NotArmed`] when no rule of that name is armed in the environment.
     /// - [`FireRuleError::NotFired`] when the lifetime of the rule has ended, or its budget has no firing free.
     /// - [`FireRuleError::NeedsCall`] when the incident of the rule leaves its subject to a call.
-    /// - [`FireRuleError::IncidentRejected`] when the backend cannot apply the incident.
-    ///   The firing goes back to the budget.
+    /// - [`FireRuleError::IncidentRejected`] when the backend rejected the incident, such as one that cannot happen
+    ///   in the World as it is. The firing goes back to the budget.
     pub async fn fire(
         &self,
         environment: &EnvironmentName,
@@ -1423,6 +1437,15 @@ fn caught_up<T>(running: &mut Running, change: impl FnOnce(&mut Running, &mut Ru
     let taken = running.proxy.rules().take_steps();
     let uncounted = journaling::catch_up(&mut revisions, &taken, running.proxy.journal());
     (change(running, &mut revisions), uncounted)
+}
+
+/// Checks that the backend of an environment applies the incident that `rule` fires, when it fires one.
+///
+/// A rule that fires an incident arms where a broker applies it, and nowhere else: a scenario with such a rule
+/// activates under the same check.
+fn supported(running: &Running, rule: &ResolvedRule) -> Result<(), UnsupportedIncidents> {
+    let requirements: Requirements = rule.action().incident().into_iter().collect();
+    running.proxy.backend().incident_support().check(&requirements)
 }
 
 /// Where the built-in schema registry of an environment listens, when it has one.

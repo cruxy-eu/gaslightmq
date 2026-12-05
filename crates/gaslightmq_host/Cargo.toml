@@ -22,6 +22,7 @@ simulated = [
     "dep:gaslightmq_schema",
     "dep:gaslightmq_schema_registry",
     "dep:gaslightmq_virtual_log",
+    "dep:gaslightmq_wire",
     "dep:gaslightmq_world",
 ]
 
@@ -58,6 +59,8 @@ gaslightmq_traffic.workspace = true
 gaslightmq_trigger.workspace = true
 # The cluster ID of the empty World, which follows from the seed of a world and the empty text.
 gaslightmq_virtual_log = { workspace = true, optional = true }
+# The records of a partition of a World, as a consumer reads them, which a preview hands out.
+gaslightmq_wire = { workspace = true, optional = true }
 gaslightmq_workspace.workspace = true
 gaslightmq_world = { workspace = true, optional = true }
 futures.workspace = true
