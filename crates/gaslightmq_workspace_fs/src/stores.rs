@@ -8,6 +8,7 @@ use gaslightmq_scenario::Scenario;
 use gaslightmq_selector::Selector;
 use gaslightmq_surface::PadLayout;
 use gaslightmq_workspace::{Stores, WorkspaceContext};
+use gaslightmq_world::WorldDefinition;
 
 use crate::{Access, FileStore, OpenError};
 
@@ -23,6 +24,7 @@ pub struct FileStores {
     scenarios: FileStore<Scenario>,
     layouts: FileStore<PadLayout>,
     environments: FileStore<Environment>,
+    worlds: FileStore<WorldDefinition>,
 }
 
 impl FileStores {
@@ -30,7 +32,8 @@ impl FileStores {
     ///
     /// A directory without the files of a kind holds no definition of that kind, so an empty directory is an
     /// empty workspace.
-    /// The worlds, the templates, the schemas and the data files of the workspace are not read here.
+    /// The templates, the schemas and the data files that the worlds name are not read here: the store of the worlds
+    /// hands each out when someone asks for it.
     ///
     /// # Errors
     ///
@@ -43,7 +46,8 @@ impl FileStores {
             rules: FileStore::new(directory.clone(), access),
             scenarios: FileStore::new(directory.clone(), access),
             layouts: FileStore::new(directory.clone(), access),
-            environments: FileStore::new(directory, access),
+            environments: FileStore::new(directory.clone(), access),
+            worlds: FileStore::new(directory, access),
         };
         let loads = [
             stores.selectors.load().await,
@@ -52,6 +56,7 @@ impl FileStores {
             stores.scenarios.load().await,
             stores.layouts.load().await,
             stores.environments.load().await,
+            stores.worlds.load().await,
         ];
         let errors: Vec<_> = loads.into_iter().filter_map(Result::err).flatten().collect();
         if errors.is_empty() {
@@ -59,6 +64,13 @@ impl FileStores {
         } else {
             Err(OpenError { errors })
         }
+    }
+}
+
+impl FileStores {
+    /// The store of the worlds, which hands out the files that a world names too.
+    pub fn worlds(&self) -> &FileStore<WorldDefinition> {
+        &self.worlds
     }
 }
 

@@ -283,7 +283,8 @@ gaslight/
 `gmq init` creates this layout with a `.gitignore` for the three ignored directories.
 
 `selectors.yaml` and `presets.yaml` hold a list each, and so does every file in `rules/`.
-A file in `environments/`, `scenarios/` or `layouts/` holds one definition.
+A file in `environments/`, `scenarios/`, `layouts/` or `worlds/` holds one definition.
+The templates, the schemas and the data files are files of their own, which the worlds name by their paths below the directory of the workspace.
 A directory holds the files in it that end in `.yaml` and whose name does not start with a `.`, and no file below them.
 A file or a directory that is not there holds nothing, so an empty directory is an empty workspace.
 

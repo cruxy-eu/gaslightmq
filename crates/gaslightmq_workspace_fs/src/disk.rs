@@ -48,6 +48,33 @@ pub(crate) fn read(directory: &Path, file: &Path) -> Result<Option<Vec<u8>>, Str
     }
 }
 
+/// The path of a file that a definition names, below the directory of the workspace, or `None` for a path that
+/// leaves it: an absolute path, or one that goes up with `..`.
+pub(crate) fn below(path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    path.components()
+        .all(|component| {
+            matches!(
+                component,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+        .then(|| path.to_path_buf())
+}
+
+/// The bytes of a file that a definition names, below the directory of the workspace, or `None` when no file is
+/// there: a directory is no file.
+///
+/// # Errors
+///
+/// What the system said, when the file is there and could not be read.
+pub(crate) fn read_file(directory: &Path, file: &Path) -> Result<Option<Vec<u8>>, String> {
+    if directory.join(file).is_dir() {
+        return Ok(None);
+    }
+    read(directory, file)
+}
+
 /// Replaces a file by `text` in one step: the text goes to a temporary file next to it, which is renamed over it.
 ///
 /// A reader never sees half a file, and a crash leaves the old file or the new one.

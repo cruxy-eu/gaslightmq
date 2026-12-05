@@ -9,9 +9,10 @@ use gaslightmq_rule::{Preset, Rule};
 use gaslightmq_scenario::Scenario;
 use gaslightmq_selector::Selector;
 use gaslightmq_surface::PadLayout;
+use gaslightmq_world::WorldDefinition;
 
-/// A kind of definition that the files of a workspace hold: a selector, a preset, a rule, a scenario, a pad layout
-/// or an environment.
+/// A kind of definition that the files of a workspace hold: a selector, a preset, a rule, a scenario, a pad layout,
+/// an environment or a world.
 ///
 /// Each kind has its place in the workspace:
 ///
@@ -23,6 +24,7 @@ use gaslightmq_surface::PadLayout;
 /// | [`Scenario`] | `scenarios/<name>.yaml` | One scenario. |
 /// | [`PadLayout`] | `layouts/<name>.yaml` | One pad layout. |
 /// | [`Environment`] | `environments/<name>.yaml` | One environment. |
+/// | [`WorldDefinition`] | `worlds/<name>.yaml` | One world. The templates, the schemas and the data files that it names are files of their own, which the store hands out and never writes. |
 ///
 /// Nothing outside this crate implements the trait.
 ///
@@ -38,6 +40,7 @@ pub trait FileDefinition: Definition + sealed::Placed {}
 
 /// Where the files of a kind are, and how a definition reads and writes. Only this crate says it.
 pub(crate) mod sealed {
+    use gaslightmq_definition_text::ReadDefinitionError;
     use serde::Serialize;
     use serde::de::DeserializeOwned;
 
@@ -48,6 +51,16 @@ pub(crate) mod sealed {
     {
         /// Where the files of the kind are.
         const PLACE: Place;
+
+        /// Reads the text of one definition, as every text of a definition is read.
+        fn read_text(text: &str) -> Result<Self, ReadDefinitionError> {
+            gaslightmq_definition_text::read(text)
+        }
+
+        /// The one written form of the definition: a mapping at column zero, its keys in the order of its type.
+        fn written_text(&self) -> Result<String, String> {
+            serde_saphyr::to_string(self).map_err(|error| error.to_string())
+        }
     }
 }
 
@@ -107,6 +120,21 @@ placed! {
     Scenario => Place::Each("scenarios");
     PadLayout => Place::Each("layouts");
     Environment => Place::Each("environments");
+}
+
+impl FileDefinition for WorldDefinition {}
+
+/// A world reads and writes as every definition does, and its inline templates keep the text of their numbers.
+impl sealed::Placed for WorldDefinition {
+    const PLACE: Place = Place::Each("worlds");
+
+    fn read_text(text: &str) -> Result<Self, gaslightmq_definition_text::ReadDefinitionError> {
+        gaslightmq_definition_text::read(text).map(|world| crate::template_text::kept(world, text))
+    }
+
+    fn written_text(&self) -> Result<String, String> {
+        crate::template_text::written(self)
+    }
 }
 
 #[cfg(test)]

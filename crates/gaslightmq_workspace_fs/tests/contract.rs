@@ -11,6 +11,7 @@ use gaslightmq_scenario_conformance::assert_scenario_store;
 use gaslightmq_selector_conformance::assert_selector_store;
 use gaslightmq_surface_conformance::assert_layout_store;
 use gaslightmq_workspace_fs::prelude::*;
+use gaslightmq_world_conformance::assert_world_store;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_of_selectors_in_files_keeps_the_contract_and_says_who_includes_a_selector() -> anyhow::Result<()> {
@@ -88,5 +89,24 @@ async fn a_store_of_environments_in_files_keeps_the_contract() -> anyhow::Result
     };
 
     assert_environment_store(empty).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_of_worlds_in_files_keeps_the_contract_and_hands_out_the_files_below_the_workspace()
+-> anyhow::Result<()> {
+    let workspaces = tempfile::tempdir()?;
+    let made = AtomicUsize::new(0);
+    let holding = |files: gaslightmq_world::WorldFiles| {
+        let workspace = workspaces.path().join(made.fetch_add(1, Ordering::Relaxed).to_string());
+        for (path, bytes) in files.iter() {
+            let file = workspace.join(path.as_str());
+            std::fs::create_dir_all(file.parent().expect("a file lies in a directory")).expect("a directory");
+            std::fs::write(file, bytes).expect("a file");
+        }
+        FileStore::new(workspace, Access::ReadWrite)
+    };
+
+    assert_world_store(holding).await;
     Ok(())
 }

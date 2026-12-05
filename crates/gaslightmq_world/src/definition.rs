@@ -113,6 +113,13 @@ impl WorldDefinition {
         self
     }
 
+    /// The same world, with these topics in place of the ones it had.
+    #[must_use]
+    pub fn with_topics(mut self, topics: impl IntoIterator<Item = TopicDefinition>) -> Self {
+        self.topics = topics.into_iter().collect();
+        self
+    }
+
     /// The same world, with that group after the others.
     #[must_use]
     pub fn with_group(mut self, group: GroupId) -> Self {

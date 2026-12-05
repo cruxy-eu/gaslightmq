@@ -10,7 +10,7 @@ workspace = true
 [package.metadata.gaslightmq]
 # The layout of a file, what its text reads as, and what a store holds: plain functions over text.
 # The stores and the files themselves do IO.
-sans_io_modules = ["access", "document", "error", "held", "kind", "text"]
+sans_io_modules = ["access", "document", "error", "held", "kind", "template_text", "text"]
 
 [dependencies]
 gaslightmq_definition_api.workspace = true
@@ -22,6 +22,11 @@ gaslightmq_scenario = { workspace = true, features = ["serde"] }
 gaslightmq_selector = { workspace = true, features = ["serde"] }
 gaslightmq_surface = { workspace = true, features = ["serde"] }
 gaslightmq_workspace.workspace = true
+# The worlds, with the templates, the schemas and the data files they name.
+gaslightmq_schema.workspace = true
+gaslightmq_virtual_log.workspace = true
+gaslightmq_world = { workspace = true, features = ["serde"] }
+bytes.workspace = true
 serde.workspace = true
 # Writes the one form of a definition. Its parser says where each definition and each comment is,
 # so a write replaces one definition and leaves every other byte.
@@ -38,6 +43,7 @@ gaslightmq_rule_conformance.workspace = true
 gaslightmq_scenario_conformance.workspace = true
 gaslightmq_selector_conformance.workspace = true
 gaslightmq_surface_conformance.workspace = true
+gaslightmq_world_conformance.workspace = true
 # What the definitions of the tests are made of.
 gaslightmq_clock.workspace = true
 gaslightmq_kernel.workspace = true
