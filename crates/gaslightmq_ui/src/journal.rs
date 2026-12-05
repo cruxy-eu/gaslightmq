@@ -278,7 +278,7 @@ pub enum ChangeKind {
     Definitions,
     /// The scenario was activated or deactivated, or advanced a step.
     Scenario,
-    /// A backend applied or emulated an incident.
+    /// A backend applied an incident.
     Incidents,
     /// A capture started or stopped.
     Capture,
@@ -319,7 +319,7 @@ impl ChangeKind {
             Change::ScenarioActivated { .. } | Change::ScenarioDeactivated { .. } | Change::StepAdvanced { .. } => {
                 ChangeKind::Scenario
             }
-            Change::IncidentApplied { .. } | Change::IncidentEmulated { .. } => ChangeKind::Incidents,
+            Change::IncidentApplied { .. } => ChangeKind::Incidents,
             Change::CaptureStarted | Change::CaptureStopped => ChangeKind::Capture,
             Change::RecordingStopped { .. } => ChangeKind::Recording,
             Change::ClockSpeedSet { .. } | Change::ClockStepped { .. } => ChangeKind::Clock,
@@ -381,7 +381,6 @@ impl EntrySubject {
             | Change::ScenarioDeactivated { scenario, .. }
             | Change::StepAdvanced { scenario, .. } => RecordedDefinition::Scenario(scenario.clone()),
             Change::IncidentApplied { .. }
-            | Change::IncidentEmulated { .. }
             | Change::RecordingStopped { .. }
             | Change::CaptureStarted
             | Change::CaptureStopped

@@ -602,6 +602,8 @@ pub(crate) enum Change {
     IncidentApplied {
         incident: ExpandedIncident,
     },
+    /// Nobody writes it any more: nothing emulates an incident. A recording that holds one reads it as an incident
+    /// that was applied.
     IncidentEmulated {
         incident: ExpandedIncident,
     },

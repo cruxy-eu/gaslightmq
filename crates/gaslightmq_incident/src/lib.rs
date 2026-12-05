@@ -11,7 +11,7 @@
 //! | [`Topology`] | What an expansion asks the cluster: who leads what, and who hosts which coordinator. |
 //! | [`Consequence`] | What an incident brings about besides its own effect. |
 //! | [`ExpandedIncident`] | An incident with its consequences. |
-//! | [`Support`] | What a backend does with a kind of incident: apply it, emulate it, or neither. |
+//! | [`Support`] | What a backend does with a kind of incident: apply it, or not. |
 //! | [`IncidentSupport`] | The support a backend declares for every kind. |
 //! | [`Requirements`], [`Requirement`] | The kinds of incidents a scenario needs, and why. |
 //! | [`UnsupportedIncidents`] | The incidents a scenario needs and its backend cannot do. |
@@ -115,7 +115,7 @@
 //! | [`Incident`] | The map of a definition that names every subject. |
 //! | [`Consequence`] | `{ consequence: leaderless, partition: orders.eu/3 }`, `{ consequence: coordinator-unavailable, group: payments }`, or the map of the incident that follows. |
 //! | [`ExpandedIncident`] | The map of the incident, with a `consequences` list when it has any. |
-//! | [`Support`] | `applied`, `emulated` or `unsupported`. |
+//! | [`Support`] | `applied` or `unsupported`. |
 //! | [`IncidentSupport`] | A map of every kind to its support. Reading takes a kind that is left out as unsupported. |
 //! | [`PartitionCount`], [`RecordCount`] | A number. |
 //!

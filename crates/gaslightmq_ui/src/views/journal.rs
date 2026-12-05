@@ -649,11 +649,6 @@ impl TextPart {
                 }
                 parts
             }
-            Change::IncidentEmulated { incident } => vec![
-                words("Incident"),
-                TextPart::Subject(incident.incident().kind().to_string()),
-                TextPart::Aside("emulated".to_owned()),
-            ],
             Change::RecordingStopped { why } => vec![
                 words("The recording stopped by itself"),
                 TextPart::Aside(format!("· {why}")),
@@ -710,7 +705,7 @@ fn EntryInspector(environment: EnvironmentName, picked: Signal<Option<JournalEnt
         .map_or_else(|| "none".to_owned(), |revision| revision.to_string());
     let revision_note = match (&entry.revision, &entry.change) {
         (Some(_), _) => "The revision the change left. The answer to the change holds the same one.",
-        (None, Change::RuleFiredByHand { .. } | Change::IncidentApplied { .. } | Change::IncidentEmulated { .. }) => {
+        (None, Change::RuleFiredByHand { .. } | Change::IncidentApplied { .. }) => {
             "A firing and an incident are what happens, not a change of what someone set."
         }
         (None, Change::CaptureStarted | Change::CaptureStopped) => "A capture changes nothing that someone set.",
@@ -959,7 +954,6 @@ fn change_name(change: &Change) -> &'static str {
         Change::ScenarioDeactivated { .. } => "scenario-deactivated",
         Change::StepAdvanced { .. } => "step-advanced",
         Change::IncidentApplied { .. } => "incident-applied",
-        Change::IncidentEmulated { .. } => "incident-emulated",
         Change::RecordingStopped { .. } => "recording-stopped",
         Change::CaptureStarted => "capture-started",
         Change::CaptureStopped => "capture-stopped",

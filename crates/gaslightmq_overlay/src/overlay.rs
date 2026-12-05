@@ -131,8 +131,8 @@ impl Overlay {
 
     /// The support the Upstream backend declares for each kind of incident.
     ///
-    /// The backend cannot change a real cluster, so it applies no incident.
-    /// It supports the kinds that the overlay emulates, and the overlay emulates none yet.
+    /// The backend cannot change a real cluster, so it applies no incident, and the overlay stands in for none:
+    /// incidents need a broker.
     /// A scenario that needs an incident is therefore rejected when it loads, and not halfway through a run.
     pub fn incident_support() -> IncidentSupport {
         IncidentSupport::none()

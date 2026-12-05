@@ -1011,6 +1011,40 @@ fn the_file_of_version_1_passes_the_check_and_reads_as_its_samples() {
 }
 
 #[test]
+fn an_incident_that_v0_2_0_recorded_as_emulated_reads_as_the_incident_that_it_was() {
+    // Nothing emulates an incident any more, and the journal has no word for it. The file of v0.2.0 still holds one.
+    let emulated = samples()
+        .journal_entries
+        .iter()
+        .filter(|entry| matches!(entry.change, Change::IncidentEmulated { .. }))
+        .count();
+    let mut aligned = Aligned::with_capacity(FILE.len());
+    aligned.extend_from_slice(FILE);
+    let mut read_as_applied = 0;
+    let mut at = 0;
+    while at < aligned.len() {
+        let head = Head::read(&aligned[at..]).unwrap();
+        let message = &aligned[at + Head::LEN..at + Head::LEN + head.len];
+        if matches!(head.kind, Kind::Journal) {
+            check::<ArchivedJournalEntry>(message).unwrap();
+            let stored = rkyv::access::<ArchivedJournalEntry, rancor::Error>(message).unwrap();
+            if matches!(stored.change, ArchivedChange::IncidentEmulated { .. }) {
+                let entry = super::read::journal_entry(stored).unwrap();
+                assert!(
+                    matches!(entry.change, gaslightmq_journal::Change::IncidentApplied { .. }),
+                    "{entry:?}"
+                );
+                read_as_applied += 1;
+            }
+        }
+        at += head.stride();
+    }
+
+    assert!(emulated > 0, "the samples of v0.2.0 hold an emulated incident");
+    assert_eq!(read_as_applied, emulated);
+}
+
+#[test]
 fn the_same_samples_give_the_same_bytes() {
     assert!(samples().archive() == samples().archive());
 }

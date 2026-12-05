@@ -12,7 +12,7 @@ pub struct Requirement {
 }
 
 impl Requirement {
-    /// The kind of incident the backend must apply or emulate.
+    /// The kind of incident the backend must apply.
     pub fn kind(&self) -> IncidentKind {
         self.kind
     }

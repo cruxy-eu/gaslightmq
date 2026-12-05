@@ -61,7 +61,7 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`ScenarioActivationError::Changed`] when the scenario of the environment has another revision than the change
     ///   expects.
     /// - [`ScenarioActivationError::AlreadyActive`] when a scenario is active in the environment.
-    /// - [`ScenarioActivationError::Unsupported`] when the backend can neither apply nor emulate an incident of the
+    /// - [`ScenarioActivationError::Unsupported`] when the backend cannot apply an incident of the
     ///   scenario, with every such incident.
     pub async fn activate_scenario(
         &self,

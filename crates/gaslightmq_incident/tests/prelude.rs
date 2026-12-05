@@ -66,7 +66,7 @@ mod next_to_std_and_the_kernel {
 
         vec![
             IncidentKind::LeaderMoves.to_string(),
-            Support::Emulated.to_string(),
+            Support::Applied.to_string(),
             missing.to_string(),
             unsupported.to_string(),
             format!("{incident:?} {consequences:?} {requirement:?} {coordinator:?}"),
@@ -99,9 +99,9 @@ mod next_to_std_and_the_kernel {
 fn the_prelude_names_every_type_next_to_std_and_the_kernel() {
     let items = next_to_std_and_the_kernel::every_item();
     assert_eq!(items[0], "leader-moves");
-    assert_eq!(items[1], "emulated");
+    assert_eq!(items[1], "applied");
     assert_eq!(items[2], "partition-added needs a topic, and none is named");
-    assert_eq!(items[3], "the backend cannot apply or emulate: partition-added");
+    assert_eq!(items[3], "the backend cannot apply: partition-added");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn the_prelude_holds_every_error() {
             "rebalance needs a group, and none is named",
             "partition count 0 is not between 1 and 9",
             "record count 0 is not between 1 and 9",
-            "the backend cannot apply or emulate: rebalance",
+            "the backend cannot apply: rebalance",
         ]
     );
 }

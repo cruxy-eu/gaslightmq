@@ -18,7 +18,7 @@ use gaslightmq_engine::{ArmError, DisarmError, EveryEvent, LiveEvents, NotOpenEr
 use gaslightmq_engine::{Engine, EngineConfiguration};
 use gaslightmq_environment::{EnvironmentName, ListenAddress, Listeners, RecordingMode};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
-use gaslightmq_incident::{IncidentSupport, Support};
+use gaslightmq_incident::IncidentSupport;
 use gaslightmq_journal::{Change, ChangeSource, JournalEntry, JournalEntryId};
 use gaslightmq_lie_api::Lies;
 use gaslightmq_quick_inject::{KnownNames, QuickInject, Sentence};
@@ -822,7 +822,8 @@ impl<C: WorkspaceContext> Host<C> {
         self.with_running(name, |running| running.proxy.endpoints())
     }
 
-    /// What the backend of an environment does with each kind of incident: apply it, emulate it, or neither.
+    /// What the backend of an environment does with each kind of incident: a broker applies it, and a backend in
+    /// front of a real cluster does not.
     ///
     /// # Errors
     ///
@@ -1091,9 +1092,7 @@ impl<C: WorkspaceContext> Host<C> {
                 rule: rule.clone(),
             }),
             HandFiring::Incidents { incidents, firing } => {
-                let support = backend.incident_support();
                 for incident in incidents {
-                    let kind = incident.kind();
                     // The firing goes back to the budget when it is dropped before it is confirmed.
                     let incident = match backend.apply(incident).await {
                         Ok(applied) => applied,
@@ -1105,11 +1104,7 @@ impl<C: WorkspaceContext> Host<C> {
                         }
                     };
                     // What the backend did has happened, also when a later incident of the rule is rejected.
-                    let happened = match support.support(kind) {
-                        Support::Emulated => Change::IncidentEmulated { incident },
-                        Support::Applied | Support::Unsupported => Change::IncidentApplied { incident },
-                    };
-                    journal.record(happened, from, None);
+                    journal.record(Change::IncidentApplied { incident }, from, None);
                 }
                 firing.confirm();
                 journal.record(fired_by_hand(), from, None);

@@ -12,7 +12,7 @@
 //! | [`BackendFailure`] | Why a backend has no answer for a call. |
 //! | [`Endpoints`] | The endpoints that accept connections now, and how often each one opened. |
 //! | [`ListenerRejection`] | Why a backend does not send clients to the listener of an endpoint. |
-//! | [`IncidentRejection`] | Why a backend did not apply or emulate an incident. |
+//! | [`IncidentRejection`] | Why a backend did not apply an incident. |
 //!
 //! The [`prelude`] holds every type of the table.
 //!
@@ -67,7 +67,7 @@
 //!     }
 //!
 //!     fn incident_support(&self) -> IncidentSupport {
-//!         IncidentSupport::none().emulates([IncidentKind::Rebalance])
+//!         IncidentSupport::none().applies([IncidentKind::Rebalance])
 //!     }
 //!
 //!     async fn apply(&self, incident: Incident) -> Result<ExpandedIncident, IncidentRejection> {
@@ -103,7 +103,7 @@
 //!
 //! let down = Incident::BrokerGoesDown { broker: BrokerId::from(1), failover: false };
 //! let rejection = block_on(Calm.apply(down)).unwrap_err();
-//! assert_eq!(rejection.to_string(), "the backend cannot apply or emulate: broker-goes-down");
+//! assert_eq!(rejection.to_string(), "the backend cannot apply: broker-goes-down");
 //! # Ok::<(), IncidentRejection>(())
 //! ```
 //!
@@ -142,7 +142,7 @@
 //! |---|---|---|
 //! | [`BackendFailure`] | Has no answer for a [call](Backend::call), and none will come. | Ends the session, as closed by the backend. |
 //! | [`ListenerRejection`] | Does not send clients to a [listener](Backend::listens). | Closes that listener. |
-//! | [`IncidentRejection`] | Did not [apply](Backend::apply) or emulate an incident. | Records that the incident changed nothing. |
+//! | [`IncidentRejection`] | Did not [apply](Backend::apply) an incident. | Records that the incident changed nothing. |
 //!
 //! Every backend returns these errors and no other, whatever stands behind it.
 //! Each says everything in one message, and has no [`source`](std::error::Error::source).

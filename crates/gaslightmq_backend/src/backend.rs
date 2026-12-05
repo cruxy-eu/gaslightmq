@@ -19,8 +19,8 @@ use crate::{BackendAnswer, BackendRequest, Endpoints, IncidentRejection, Listene
 /// | Lets go of a connection that ended. | [`close`](Self::close) |
 /// | Reports the endpoints clients connect to. | [`endpoints`](Self::endpoints) |
 /// | Sends clients to the address on which the engine listens for an endpoint. | [`listens`](Self::listens) |
-/// | Declares which incidents it applies, and which it can only emulate. | [`incident_support`](Self::incident_support) |
-/// | Applies or emulates an incident. | [`apply`](Self::apply) |
+/// | Declares which incidents it applies. | [`incident_support`](Self::incident_support) |
+/// | Applies an incident. | [`apply`](Self::apply) |
 ///
 /// A backend never lies.
 /// Whatever it answers is the truth: rules match on it, and explanations compare the delivered response with it.
@@ -114,14 +114,17 @@ pub trait Backend: Send + Sync {
         address: SocketAddr,
     ) -> impl Future<Output = Result<(), ListenerRejection>> + Send;
 
-    /// Which kinds of incidents the backend applies, and which it can only emulate.
+    /// Which kinds of incidents the backend applies.
+    ///
+    /// A broker applies incidents to its World. A backend in front of a real cluster applies none, and nothing
+    /// emulates one.
     ///
     /// The support of a backend never changes.
     /// The engine checks the requirements of a scenario against it when the scenario loads,
     /// so a scenario is rejected then, and not halfway through a run.
     fn incident_support(&self) -> IncidentSupport;
 
-    /// Applies or emulates an incident, and returns it with the consequences it had.
+    /// Applies an incident, and returns it with the consequences it had.
     ///
     /// The backend [expands](Incident::expand) the incident with the topology of its own cluster,
     /// and applies the incident and its consequences in one step.
@@ -142,7 +145,7 @@ pub trait Backend: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`IncidentRejection`] when the backend can neither apply nor emulate the incident or one of its consequences,
+    /// [`IncidentRejection`] when the backend cannot apply the incident or one of its consequences,
     /// or when the incident cannot happen in the cluster as it is.
     /// A rejected incident changed nothing.
     fn apply(&self, incident: Incident) -> impl Future<Output = Result<ExpandedIncident, IncidentRejection>> + Send;

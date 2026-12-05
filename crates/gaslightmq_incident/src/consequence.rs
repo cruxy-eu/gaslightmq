@@ -32,7 +32,7 @@ pub enum Consequence {
     Incident(Incident),
 }
 
-/// An incident with its consequences: what a backend applies or emulates, and what the journal records.
+/// An incident with its consequences: what a backend applies, and what the journal records.
 ///
 /// [`Incident::expand`] is the only way to make one, apart from reading back one that was written:
 /// from its `serde` form, or with [`from_parts`](Self::from_parts).

@@ -640,22 +640,25 @@ fn an_expanded_incident_without_consequences_writes_the_incident_alone() {
 #[test]
 fn support_writes_its_name() {
     writes(&Support::Applied, r#""applied""#);
-    writes(&Support::Emulated, r#""emulated""#);
     writes(&Support::Unsupported, r#""unsupported""#);
     rejects::<Support>(r#""partly""#, "unknown variant `partly`");
+    // Nothing emulates an incident, so no backend says that it does.
+    rejects::<Support>(r#""emulated""#, "unknown variant `emulated`");
 }
 
 #[test]
 fn incident_support_writes_every_kind_with_its_support() {
-    let backend = IncidentSupport::none()
-        .applies([IncidentKind::RecordsAppended])
-        .emulates([IncidentKind::BrokerGoesDown, IncidentKind::Rebalance]);
+    let backend = IncidentSupport::none().applies([
+        IncidentKind::RecordsAppended,
+        IncidentKind::BrokerGoesDown,
+        IncidentKind::Rebalance,
+    ]);
     writes(
         &backend,
         concat!(
-            r#"{"leader-moves":"unsupported","broker-goes-down":"emulated","#,
+            r#"{"leader-moves":"unsupported","broker-goes-down":"applied","#,
             r#""broker-goes-unresponsive":"unsupported","broker-comes-back":"unsupported","#,
-            r#""rebalance":"emulated","coordinator-moves":"unsupported","partition-added":"unsupported","#,
+            r#""rebalance":"applied","coordinator-moves":"unsupported","partition-added":"unsupported","#,
             r#""topic-deleted":"unsupported","records-appended":"applied","records-expired":"unsupported","#,
             r#""log-truncated":"unsupported","committed-offset-reset":"unsupported","#,
             r#""producer-fenced":"unsupported"}"#,
@@ -666,15 +669,13 @@ fn incident_support_writes_every_kind_with_its_support() {
 #[test]
 fn incident_support_reads_a_kind_that_is_left_out_as_unsupported() {
     reads(
-        r#"{"rebalance":"emulated","leader-moves":"applied","log-truncated":"unsupported"}"#,
-        &IncidentSupport::none()
-            .applies([IncidentKind::LeaderMoves])
-            .emulates([IncidentKind::Rebalance]),
+        r#"{"rebalance":"applied","leader-moves":"applied","log-truncated":"unsupported"}"#,
+        &IncidentSupport::none().applies([IncidentKind::LeaderMoves, IncidentKind::Rebalance]),
     );
     reads("{}", &IncidentSupport::none());
     rejects::<IncidentSupport>(r#"{"leader-move":"applied"}"#, "no incident is called \"leader-move\"");
     rejects::<IncidentSupport>(
-        r#"{"rebalance":"emulated","rebalance":"applied"}"#,
+        r#"{"rebalance":"unsupported","rebalance":"applied"}"#,
         "duplicate kind `rebalance`",
     );
 }

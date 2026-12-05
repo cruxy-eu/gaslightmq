@@ -24,7 +24,7 @@ pub enum BackendKind {
 
 /// The backend of an environment as it is now: its kind, its endpoints, its brokers and the incidents it can do.
 ///
-/// A surface hides what a backend cannot do, and marks what it only emulates.
+/// A surface hides what a backend cannot do.
 ///
 /// With `serde`, a backend that knows no broker yet leaves `brokers` out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ pub struct BackendStatus {
     /// the real cluster that its answers named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub brokers: Vec<BrokerStatus>,
-    /// What the backend does with each kind of incident: apply it, emulate it, or neither.
+    /// What the backend does with each kind of incident: apply it, or not.
     pub incidents: IncidentSupport,
 }
 
