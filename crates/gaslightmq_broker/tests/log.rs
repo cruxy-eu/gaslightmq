@@ -345,3 +345,106 @@ fn a_fetch_at_the_end_of_arriving_records_wakes_at_the_tick_at_which_they_are_th
     );
     Ok(())
 }
+
+#[test]
+fn whoever_shows_the_world_reads_the_records_of_a_partition_without_a_call() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+    let orders_0 = TopicName::new("orders")?.partition(PartitionNumber::from(0));
+    let mut call = CallId::FIRST;
+    for (order, correlation) in [("order 1", 1), ("order 2", 2), ("order 3", 3)] {
+        broker.handle(Input::Request(BackendRequest::new(
+            call,
+            PRODUCER,
+            leader,
+            Request::new(PRODUCE_V11, correlation, Some("producer"), &produce_order(order)?)?,
+        )));
+        call = call.next();
+    }
+    // No node leads orders/0 any more, so no client reads it. Its log is still there.
+    for node in [1, 2, 3] {
+        broker.apply(Incident::BrokerGoesDown {
+            broker: BrokerId::from(node),
+            failover: false,
+        })?;
+    }
+
+    let read = |broker: &mut Broker, offset: u32, count: usize| {
+        broker.records(&orders_0, Offset::from(offset), count).map(|records| {
+            records
+                .into_iter()
+                .map(|found| {
+                    (
+                        found.record.offset.map(|offset| offset.value()),
+                        found.record.value,
+                        found.made_up,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let held = |offset: u64, order: &'static str| (Some(offset), Some(Bytes::from(order)), false);
+    assert_eq!(
+        read(&mut broker, 0, 10),
+        Some(vec![held(0, "order 1"), held(1, "order 2"), held(2, "order 3")])
+    );
+    // A read takes as many records as it is asked for, from the offset on.
+    assert_eq!(read(&mut broker, 1, 1), Some(vec![held(1, "order 2")]));
+    // The end of the log holds no record, and neither does an offset beyond it.
+    assert_eq!(read(&mut broker, 3, 10), Some(vec![]));
+    assert_eq!(read(&mut broker, 9, 10), Some(vec![]));
+    // A partition that the World does not have has no log.
+    let orders_9 = TopicName::new("orders")?.partition(PartitionNumber::from(9));
+    assert_eq!(broker.records(&orders_9, Offset::from(0), 10), None);
+    Ok(())
+}
+
+#[test]
+fn the_world_at_the_instant_of_the_clock_holds_the_virtual_records_that_arrived_by_then() -> anyhow::Result<()> {
+    let start = UtcInstant::new(1_767_225_600_000)?;
+    let clicks = TopicName::new("clicks")?;
+    let clicks_0 = clicks.partition(PartitionNumber::from(0));
+    let world = World::new(WorldStart::new(CLUSTER).starting_at(start).with_topic(
+        TopicStart::new(clicks.clone(), TopicId::new([2; 16])?).with_records(TopicRecords::Virtual { existing: 0 }),
+    ))?;
+    let fifty_a_second = Rate::per_second(NonZeroU64::new(50).ok_or_else(|| anyhow::anyhow!("fifty"))?);
+    let arriving = VirtualTopic::new(
+        WorldTopic {
+            seed: Seed::new(7),
+            start,
+            topic: clicks,
+            partitions: NonZeroU32::MIN,
+        },
+        &VirtualRecords::new(0, Some(fifty_a_second))?,
+        BatchSize::DEFAULT,
+        RecordValues {
+            template: Some(Template::from_json(r#"{"id": "click-{{seq}}"}"#)?),
+            schema: None,
+        },
+        &Lists::default(),
+    )?;
+    let mut broker = Broker::start(world, BrokerConfiguration::default()).with_virtual_topic(arriving);
+    let end = |world: &World| world.partition(&clicks_0).map(|found| found.log().high_watermark());
+
+    // A click arrives every 20 milliseconds, and the clicks of each tenth of a second are there at the next tick.
+    // No client asked since, so the World is as the last call left it: without them.
+    let outputs = broker.advance_to(Instant::ZERO + Duration::from_millis(100));
+    assert!(outputs.is_empty(), "{outputs:?}");
+    assert_eq!(end(broker.world()), Some(Offset::from(0)));
+
+    assert_eq!(end(broker.world_now()), Some(Offset::from(5)));
+    // The broker made the clicks up, and a read says so.
+    let read: Vec<(Option<Bytes>, bool)> = broker
+        .records(&clicks_0, Offset::from(3), 10)
+        .ok_or_else(|| anyhow::anyhow!("the World has clicks/0"))?
+        .into_iter()
+        .map(|found| (found.record.value, found.made_up))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Some(Bytes::from(r#"{"id":"click-3"}"#)), true),
+            (Some(Bytes::from(r#"{"id":"click-4"}"#)), true),
+        ]
+    );
+    Ok(())
+}

@@ -2,6 +2,7 @@
 
 use bytes::Bytes;
 use gaslightmq_clock::{Duration, Instant};
+use gaslightmq_incident::Incident;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
 use gaslightmq_wire::{Record, RecordBatch};
@@ -186,5 +187,63 @@ fn a_fetch_takes_whole_batches_up_to_its_limits_and_always_the_first_one() -> an
         let records = fetched.responses[0].partitions[0].records.clone().unwrap_or_default();
         assert_eq!(records.len(), batch.len() * batches, "{case}");
     }
+    Ok(())
+}
+
+#[test]
+fn whoever_reads_a_log_without_being_a_client_takes_it_batch_by_batch_also_while_no_node_leads() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    let orders_0 = orders.partition(PartitionNumber::from(0));
+    let broker = BrokerId::from(1);
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16]))
+            .with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?)),
+    )?;
+    let log = ClusterLog::new();
+    let first = RecordBatch::new(vec![Record::new("order 1"), Record::new("order 2")]);
+    let second = RecordBatch::new(vec![Record::new("order 3")]);
+    for batch in [&first, &second] {
+        let asked = Asked {
+            node: broker,
+            version: PRODUCE_V11,
+            at: Instant::ZERO,
+        };
+        log.produce(&mut world, asked, &orders_0.produce(batch.encode()?));
+    }
+    // The one node of the cluster goes down, and nothing takes over: a client reads nothing from orders/0 now.
+    let down = Incident::BrokerGoesDown {
+        broker,
+        failover: false,
+    };
+    world
+        .apply(down, Instant::ZERO)
+        .map_err(|error| anyhow::anyhow!(error))?;
+
+    let values_at = |world: &mut World, offset: u32| -> anyhow::Result<Vec<(Option<u64>, Option<Bytes>)>> {
+        let batch = log
+            .batch_at(world, &orders_0, Offset::from(offset), Instant::ZERO)
+            .ok_or_else(|| anyhow::anyhow!("the World has orders/0"))?;
+        Ok(RecordBatch::decode_all(&batch)?
+            .into_iter()
+            .flat_map(|batch| batch.records)
+            .map(|record| (record.offset.map(|offset| offset.value()), record.value))
+            .collect())
+    };
+    // The batch of offset 1 is the whole batch that holds it, and no batch after it.
+    assert_eq!(
+        values_at(&mut world, 1)?,
+        [
+            (Some(0), Some(Bytes::from("order 1"))),
+            (Some(1), Some(Bytes::from("order 2")))
+        ]
+    );
+    assert_eq!(values_at(&mut world, 2)?, [(Some(2), Some(Bytes::from("order 3")))]);
+    // The end of the log holds no batch, and a partition that the World does not have has no log.
+    assert_eq!(values_at(&mut world, 3)?, []);
+    let orders_9 = orders.partition(PartitionNumber::from(9));
+    assert_eq!(
+        log.batch_at(&mut world, &orders_9, Offset::from(0), Instant::ZERO),
+        None
+    );
     Ok(())
 }
