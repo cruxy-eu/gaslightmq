@@ -9,6 +9,7 @@ use gaslightmq_rule::{Preset, PresetSet, Rule, RuleName};
 use gaslightmq_scenario::Scenario;
 use gaslightmq_selector::{Selector, SelectorName, SelectorSet};
 use gaslightmq_surface::PadLayout;
+use gaslightmq_world::WorldDefinition;
 
 use crate::kind::AnyDefinition;
 use crate::{DefinitionChange, DefinitionName, WorkspaceDefinition, WorkspaceError};
@@ -21,7 +22,7 @@ pub(crate) struct Contents {
 }
 
 impl Contents {
-    /// The contents of six stores.
+    /// The contents of seven stores.
     pub(crate) fn new(
         selectors: Vec<Selector>,
         presets: Vec<Preset>,
@@ -29,6 +30,7 @@ impl Contents {
         scenarios: Vec<Scenario>,
         layouts: Vec<PadLayout>,
         environments: Vec<Environment>,
+        worlds: Vec<WorldDefinition>,
     ) -> Self {
         let mut definitions: Vec<AnyDefinition> = (selectors.into_iter().map(AnyDefinition::Selector))
             .chain(presets.into_iter().map(AnyDefinition::Preset))
@@ -36,6 +38,7 @@ impl Contents {
             .chain(scenarios.into_iter().map(AnyDefinition::Scenario))
             .chain(layouts.into_iter().map(AnyDefinition::Layout))
             .chain(environments.into_iter().map(AnyDefinition::Environment))
+            .chain(worlds.into_iter().map(AnyDefinition::World))
             .collect();
         definitions.sort_by_cached_key(AnyDefinition::name);
         Self { definitions }

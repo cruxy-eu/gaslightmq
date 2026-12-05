@@ -13,7 +13,9 @@ use gaslightmq_rule::prelude::*;
 use gaslightmq_scenario::prelude::*;
 use gaslightmq_selector::prelude::*;
 use gaslightmq_surface::prelude::*;
+use gaslightmq_virtual_log::{Records, Source, Template, TemplateSource, VirtualRecords};
 use gaslightmq_workspace::prelude::*;
+use gaslightmq_world::{MemoryWorldStore, TopicDefinition, WorldDefinition};
 
 /// The definitions of an order desk, as someone wrote them.
 pub struct OrderDesk;
@@ -96,7 +98,19 @@ impl OrderDesk {
         .with_title("Order desk".parse().unwrap())
     }
 
-    /// The environment `orders-sim`: a proxy in front of a broker.
+    /// The world `orders-sim`: one topic, whose records a template that the world holds makes up.
+    pub fn world() -> WorldDefinition {
+        let template = Template::from_json(r#"{"id": "order-{{seq}}"}"#).unwrap();
+        let records = VirtualRecords::new(1000, None)
+            .unwrap()
+            .with_template(TemplateSource::Inline(template));
+        WorldDefinition::new("orders-sim".parse().unwrap()).with_topic(
+            TopicDefinition::new(TopicName::new("orders").unwrap())
+                .with_records(Records::new(Source::Virtual(records)).unwrap()),
+        )
+    }
+
+    /// The environment `orders-sim`: a proxy in front of a broker, which starts from the world `orders-sim`.
     pub fn environment() -> Environment {
         let listen = Listeners::new(
             "0.0.0.0:29092".parse().unwrap(),
@@ -145,6 +159,7 @@ pub struct ReadOnlyPresets {
     scenarios: MemoryStore<Scenario>,
     layouts: MemoryStore<PadLayout>,
     environments: MemoryStore<Environment>,
+    worlds: MemoryWorldStore,
 }
 
 impl ReadOnlyPresets {
@@ -157,6 +172,7 @@ impl ReadOnlyPresets {
             scenarios: MemoryStore::new(),
             layouts: MemoryStore::new(),
             environments: MemoryStore::new(),
+            worlds: MemoryWorldStore::new(),
         }
     }
 }
@@ -168,6 +184,7 @@ impl Stores for ReadOnlyPresets {
     type Scenarios = MemoryStore<Scenario>;
     type Layouts = MemoryStore<PadLayout>;
     type Environments = MemoryStore<Environment>;
+    type Worlds = MemoryWorldStore;
 
     fn selectors(&self) -> &MemoryStore<Selector> {
         &self.selectors
@@ -192,6 +209,10 @@ impl Stores for ReadOnlyPresets {
     fn environments(&self) -> &MemoryStore<Environment> {
         &self.environments
     }
+
+    fn worlds(&self) -> &MemoryWorldStore {
+        &self.worlds
+    }
 }
 
 /// The stores of a workspace whose rules cannot be read. Every other store is in memory, and holds nothing.
@@ -203,6 +224,7 @@ pub struct UnreadableRules {
     scenarios: MemoryStore<Scenario>,
     layouts: MemoryStore<PadLayout>,
     environments: MemoryStore<Environment>,
+    worlds: MemoryWorldStore,
 }
 
 impl UnreadableRules {
@@ -218,6 +240,7 @@ impl Stores for UnreadableRules {
     type Scenarios = MemoryStore<Scenario>;
     type Layouts = MemoryStore<PadLayout>;
     type Environments = MemoryStore<Environment>;
+    type Worlds = MemoryWorldStore;
 
     fn selectors(&self) -> &MemoryStore<Selector> {
         &self.selectors
@@ -241,6 +264,10 @@ impl Stores for UnreadableRules {
 
     fn environments(&self) -> &MemoryStore<Environment> {
         &self.environments
+    }
+
+    fn worlds(&self) -> &MemoryWorldStore {
+        &self.worlds
     }
 }
 

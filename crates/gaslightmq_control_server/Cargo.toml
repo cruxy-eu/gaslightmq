@@ -33,6 +33,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
 
 [dev-dependencies]
+# The world that the broker of an environment of the tests starts from.
+gaslightmq_world.workspace = true
 anyhow.workspace = true
 # Every test speaks to the server through the client, as the UI, the CLI and tests do.
 gaslightmq_control_client.workspace = true

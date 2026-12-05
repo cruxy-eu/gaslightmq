@@ -7,30 +7,39 @@
 //!   and a value that is missing and one that is there.
 //!   It names every field and matches every choice in full, so a new field or a new case does not compile until it
 //!   has a sample.
-//! - `v1.samples`, next to this file, holds the bytes of those samples, and it is committed.
+//! - `v1.samples`, next to this file, holds the bytes of those samples as v0.2.0 wrote them, and it is committed.
+//! - `v1_additions.samples` holds the bytes of [`additions`]: a sample of every case that came to version 1 after
+//!   v0.2.0, which `v1.samples` does not have.
 //!
 //! A stored type that changes gives other bytes, and so does a release of the library that archives which lays a
 //! type out in another way. Either is a new version of the encoding.
 //!
-//! # The file of a released version is never written again
+//! # Version 1 is closed
 //!
-//! Version 1 is open until a release writes it, so its stored types still change in place.
-//! While it is open, this command writes its file anew:
+//! v0.2.0 wrote version 1, so the recordings that it wrote keep reading, and nobody writes `v1.samples` again.
+//! Only an additive change still comes to version 1: a case after the last case of a choice, whose discriminant no
+//! earlier case had. Every earlier value keeps its bytes, and the samples of v0.2.0 still read and still write as
+//! their file. The new case gets its sample in [`additions`], and this command writes `v1_additions.samples` anew:
 //!
 //! ```text
-//! cargo test -p gaslightmq_recording --lib -- --ignored --exact encoding::v1_samples::write_the_file_of_the_samples
+//! cargo test -p gaslightmq_recording --lib -- --ignored --exact encoding::v1_samples::write_the_file_of_the_additions
 //! ```
 //!
-//! With the release that first writes version 1, that test goes away, and nobody writes `v1.samples` again.
-//! The module of the next version brings its own samples, its own file and its own command.
+//! Any other change is a new version: its module brings its own samples, its own file and its own command.
 
 use rkyv::rancor;
 
 use super::v1::*;
 use super::{ALIGNMENT, Aligned, Framed, Head, Kind, check};
 
-/// The bytes of the samples of version 1, as a build wrote them.
+/// The bytes of the samples of version 1, as v0.2.0 wrote them.
 const FILE: &[u8] = include_bytes!("v1.samples");
+
+/// The bytes of the samples of the cases that came to version 1 after v0.2.0.
+const ADDITIONS_FILE: &[u8] = include_bytes!("v1_additions.samples");
+
+/// The kinds of definitions that came to version 1 after v0.2.0, each at the end of its choice.
+const ADDED_DEFINITION_KINDS: [DefinitionKind; 1] = [DefinitionKind::World];
 
 /// The samples of a choice: every case with a sample of it.
 /// A case without an arm does not compile, and an arm does not compile without its sample.
@@ -554,7 +563,16 @@ fn session_events() -> Vec<SessionEvent> {
     changes.into_iter().enumerate().map(event).collect()
 }
 
+/// A definition of every kind that version 1 had in v0.2.0.
 fn definitions() -> Vec<Definition> {
+    every_definition()
+        .into_iter()
+        .filter(|definition| !ADDED_DEFINITION_KINDS.contains(&definition.kind))
+        .collect()
+}
+
+/// A definition of every kind, of v0.2.0 and after it.
+fn every_definition() -> Vec<Definition> {
     let kinds = every_case!(DefinitionKind {
         DefinitionKind::Selector => DefinitionKind::Selector,
         DefinitionKind::Preset => DefinitionKind::Preset,
@@ -562,6 +580,7 @@ fn definitions() -> Vec<Definition> {
         DefinitionKind::Scenario => DefinitionKind::Scenario,
         DefinitionKind::Layout => DefinitionKind::Layout,
         DefinitionKind::Environment => DefinitionKind::Environment,
+        DefinitionKind::World => DefinitionKind::World,
     });
     let definition = |kind| Definition {
         kind,
@@ -861,6 +880,30 @@ fn samples() -> Samples {
     }
 }
 
+/// A sample of every case that came to version 1 after v0.2.0: the creation of a definition of each added kind.
+fn additions() -> Samples {
+    let created = every_definition()
+        .into_iter()
+        .filter(|definition| ADDED_DEFINITION_KINDS.contains(&definition.kind))
+        .zip(1_u64..)
+        .map(|(definition, id)| JournalEntry {
+            id,
+            at: 40_000_000_000 + id,
+            revision: Some(31 + id),
+            surface: ChangeSurface::Ui,
+            cause: None,
+            change: Change::DefinitionCreated { definition },
+        });
+    Samples {
+        session_events: Vec::new(),
+        calls: Vec::new(),
+        journal_entries: created.collect(),
+        descriptions: Vec::new(),
+        summaries: Vec::new(),
+        ends: Vec::new(),
+    }
+}
+
 impl Samples {
     /// The samples as their bytes: every sample as a message behind its head, one after the other.
     fn archive(&self) -> Vec<u8> {
@@ -956,10 +999,30 @@ fn the_same_samples_give_the_same_bytes() {
 }
 
 #[test]
-#[ignore = "it writes the file of the samples of version 1, which is open until a release writes it"]
-fn write_the_file_of_the_samples() {
-    let written = samples().archive();
-    assert_eq!(Samples::read(&written), samples());
+fn writing_the_additions_to_version_1_gives_the_bytes_of_their_file() {
+    let written = additions().archive();
 
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/encoding/v1.samples"), written).unwrap();
+    assert!(
+        written == ADDITIONS_FILE,
+        "a case that came to version 1 after v0.2.0 changed, or the library that archives lays one out in another \
+         way: either is a new version of the encoding"
+    );
+}
+
+#[test]
+fn the_file_of_the_additions_passes_the_check_and_reads_as_its_samples() {
+    assert_eq!(Samples::read(ADDITIONS_FILE), additions());
+}
+
+#[test]
+#[ignore = "it writes the file of the cases that came to version 1 after v0.2.0, when an additive case comes"]
+fn write_the_file_of_the_additions() {
+    let written = additions().archive();
+    assert_eq!(Samples::read(&written), additions());
+
+    std::fs::write(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/src/encoding/v1_additions.samples"),
+        written,
+    )
+    .unwrap();
 }

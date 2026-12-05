@@ -36,7 +36,7 @@
 //! | [`ApplyIncident`] | An incident by hand: one incident for the broker of an environment, without a rule. |
 //! | [`SetClock`], [`ClockChange`] | The clock of an environment with a broker: its speed, and a step. |
 //! | [`PreviewRecords`], [`PreviewedRecords`], [`PreviewedRecord`], [`RecordData`], [`RecordHeader`] | The records of a partition of the World from an offset on, decoded. |
-//! | [`ListWorlds`], [`SaveWorld`], [`SeedWorld`], [`WorldSummary`], [`SeededWorld`] | The worlds of the workspace by their names: listing them, saving a World as one, and seeding one from a recording. |
+//! | [`ListWorlds`], [`SaveWorld`], [`SeedWorld`], [`WorldSummary`], [`WorldHeading`], [`SeededWorld`] | The worlds of the workspace by their names: listing them, saving a World as one, and seeding one from a recording. |
 //! | [`StartRecording`], [`StopRecording`], [`ListRecordings`], [`OpenRecording`] | The recordings of the environments: starting and stopping one, listing them, and opening one. |
 //! | [`RecordingStatus`], [`RecordingDescription`], [`RecordedScenario`], [`RecordingEnd`], [`RecordingEnding`] | A recording as the process keeps it: what it is, how far it goes, and how it ended. |
 //! | [`QueryRecording`], [`RecordedCalls`] | The calls of a recording that a selector matches, saved or a draft, and their count over the whole recording. |
@@ -229,7 +229,8 @@
 //! An environment with a broker has a World, and the control plane holds its own view of it: [`WorldState`] and the
 //! types it is made of. The view shares no type with the crate of the World, which compiles to no WebAssembly.
 //! A world definition travels by its name alone: no operation creates, updates, reads or deletes one, and a
-//! [`WorldSummary`] holds its name, its title and its revision.
+//! [`WorldSummary`] holds its name, its title and its revision: `list-worlds` and the snapshot carry it, and
+//! `definition-changed` carries a [`WorldHeading`] with the revision beside it.
 //!
 //! # What the control plane does not hold yet
 //!
@@ -329,7 +330,9 @@ pub use world::{
     RatePeriod, RecordFormat, TopicRecords, TopicState, WorldError, WorldState,
 };
 pub use world_clock::{ClockChange, ClockChangeError, SetClock};
-pub use worlds::{ListWorlds, SaveWorld, SaveWorldError, SeedWorld, SeedWorldError, SeededWorld, WorldSummary};
+pub use worlds::{
+    ListWorlds, SaveWorld, SaveWorldError, SeedWorld, SeedWorldError, SeededWorld, WorldHeading, WorldSummary,
+};
 
 /// Every type of this crate, with its error.
 ///
@@ -370,6 +373,6 @@ pub mod prelude {
         StepScenarioError, StopCapture, StopCaptureError, StopEnvironment, StopRecording, StopRecordingError,
         StreamMessage, Subscription, TopicRecords, TopicState, Unhealthy, UnreadWord, UpdateDefinition,
         UpdateDefinitionError, UpdateLiveRule, UpdateLiveRuleError, WordCompletion, WordKind, WorkspaceStatus,
-        WorldError, WorldState, WorldSummary, WriteBack,
+        WorldError, WorldHeading, WorldState, WorldSummary, WriteBack,
     };
 }

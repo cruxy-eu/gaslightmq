@@ -561,6 +561,7 @@ fn definition(definition: &stored::ArchivedDefinition) -> Result<RecordedDefinit
         stored::ArchivedDefinitionKind::Scenario => RecordedDefinition::Scenario(name),
         stored::ArchivedDefinitionKind::Layout => RecordedDefinition::Layout(name),
         stored::ArchivedDefinitionKind::Environment => RecordedDefinition::Environment(name),
+        stored::ArchivedDefinitionKind::World => RecordedDefinition::World(name),
     })
 }
 

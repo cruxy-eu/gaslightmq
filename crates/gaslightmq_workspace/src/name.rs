@@ -8,6 +8,7 @@ use gaslightmq_rule::{Preset, PresetName, Rule, RuleName};
 use gaslightmq_scenario::{Scenario, ScenarioName};
 use gaslightmq_selector::{Selector, SelectorName};
 use gaslightmq_surface::{LayoutName, PadLayout};
+use gaslightmq_world::{WorldDefinition, WorldName};
 
 /// The name of one definition of a workspace, of whichever kind: `rule "slow-order-producers"`.
 ///
@@ -43,6 +44,8 @@ pub enum DefinitionName {
     Layout(LayoutName),
     /// The name of an environment.
     Environment(EnvironmentName),
+    /// The name of a world.
+    World(WorldName),
 }
 
 /// Writes the word for the kind, and the name in quotes: `rule "slow-order-producers"`.
@@ -55,6 +58,7 @@ impl fmt::Display for DefinitionName {
             DefinitionName::Scenario(name) => (Scenario::LABEL, name.as_str()),
             DefinitionName::Layout(name) => (PadLayout::LABEL, name.as_str()),
             DefinitionName::Environment(name) => (Environment::LABEL, name.as_str()),
+            DefinitionName::World(name) => (WorldDefinition::LABEL, name.as_str()),
         };
         write!(f, "{label} {name:?}")
     }
@@ -93,6 +97,12 @@ impl From<LayoutName> for DefinitionName {
 impl From<EnvironmentName> for DefinitionName {
     fn from(name: EnvironmentName) -> Self {
         DefinitionName::Environment(name)
+    }
+}
+
+impl From<WorldName> for DefinitionName {
+    fn from(name: WorldName) -> Self {
+        DefinitionName::World(name)
     }
 }
 

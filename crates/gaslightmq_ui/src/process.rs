@@ -32,6 +32,8 @@ pub struct WorkspaceDefinitions {
     pub layouts: Vec<PadLayout>,
     /// Every environment, whether it runs or not.
     pub environments: Vec<Environment>,
+    /// Every world, by its name and its title.
+    pub worlds: Vec<WorldHeading>,
 }
 
 /// What the process holds, as far as the live stream told it: every definition of the workspace,
@@ -99,6 +101,17 @@ impl Process {
                 &mut losing_comments,
                 |environment| environment.name().clone().into(),
             ),
+            worlds: definitions
+                .worlds
+                .into_iter()
+                .map(|world| {
+                    revisions.insert(world.world.clone().into(), world.revision);
+                    WorldHeading {
+                        name: world.world,
+                        title: world.title,
+                    }
+                })
+                .collect(),
         };
         Self {
             run,
@@ -234,6 +247,12 @@ impl Process {
                 .iter()
                 .find(|selector| selector.name().as_str() == name)
                 .and_then(|selector| selector.title().map(ToString::to_string)),
+            RecordedDefinition::World(_) => self
+                .definitions
+                .worlds
+                .iter()
+                .find(|world| world.name.as_str() == name)
+                .and_then(|world| world.title.as_ref().map(ToString::to_string)),
             RecordedDefinition::Preset(_) | RecordedDefinition::Layout(_) | RecordedDefinition::Environment(_) => None,
         };
         title.unwrap_or_else(|| name.to_owned())
@@ -424,6 +443,9 @@ impl Process {
                     held.name() == environment.name()
                 });
             }
+            AnyDefinition::World(world) => {
+                put(&mut definitions.worlds, world.clone(), |held| held.name == world.name);
+            }
             AnyDefinition::Rule(rule) => {
                 put(&mut definitions.rules, rule.clone(), |held| held.name() == rule.name());
                 for running in &mut self.environments {
@@ -455,6 +477,7 @@ impl Process {
             DefinitionRef::Scenario(name) => definitions.scenarios.retain(|held| held.name() != name),
             DefinitionRef::Layout(name) => definitions.layouts.retain(|held| held.name() != name),
             DefinitionRef::Environment(name) => definitions.environments.retain(|held| held.name() != name),
+            DefinitionRef::World(name) => definitions.worlds.retain(|held| held.name != *name),
             DefinitionRef::Rule(name) => {
                 definitions.rules.retain(|held| held.name() != name);
                 for running in &mut self.environments {

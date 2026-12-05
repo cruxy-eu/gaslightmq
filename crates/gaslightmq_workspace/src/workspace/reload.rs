@@ -5,6 +5,8 @@ use std::fmt;
 use gaslightmq_definition_api::{Store, StoreReadError};
 
 use super::{Unread, Workspace};
+use gaslightmq_world::WorldDefinition;
+
 use crate::contents::Contents;
 use crate::{DefinitionName, ReloadError, Revision, Stores, WorkspaceContext, WorkspaceDefinition};
 
@@ -116,6 +118,7 @@ impl<C: WorkspaceContext> Reload<'_, C> {
         stores.scenarios().take_reading().await;
         stores.layouts().take_reading().await;
         stores.environments().take_reading().await;
+        stores.worlds().take_reading().await;
 
         let revision = self.workspace.counter.next_revision();
         for change in self.changes {
@@ -164,6 +167,7 @@ impl<C: WorkspaceContext> Workspace<C> {
             read_again(stores.scenarios(), &mut failures).await,
             read_again(stores.layouts(), &mut failures).await,
             read_again(stores.environments(), &mut failures).await,
+            read_again(stores.worlds(), &mut failures).await,
         );
         if !failures.is_empty() {
             return Err(ReloadError::StoreFailed {
@@ -171,7 +175,11 @@ impl<C: WorkspaceContext> Workspace<C> {
             });
         }
 
-        let errors = after.errors();
+        let mut errors = after.errors();
+        match self.reading_errors(after.of::<WorldDefinition>()).await {
+            Ok(unreadable) => errors.extend(unreadable),
+            Err(Unread { reason }) => return Err(ReloadError::StoreFailed { reason }),
+        }
         if !errors.is_empty() {
             return Err(ReloadError::Invalid { errors });
         }

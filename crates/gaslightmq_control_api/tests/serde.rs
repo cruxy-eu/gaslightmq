@@ -1684,6 +1684,57 @@ fn an_environment_with_brokers_travels_inside_a_message() {
 }
 
 #[test]
+fn a_world_travels_by_its_name_its_title_and_its_revision() {
+    let world = WorldHeading {
+        name: "orders-world".parse().unwrap(),
+        title: Some("The order cluster".parse().unwrap()),
+    };
+
+    Form(StreamMessage::Snapshot(ProcessState {
+        run: RUN.parse().unwrap(),
+        definitions: Definitions {
+            worlds: vec![WorldSummary {
+                world: world.name.clone(),
+                title: world.title.clone(),
+                revision: NOW,
+            }],
+            ..Definitions::default()
+        },
+        environments: Vec::new(),
+        workspace: WorkspaceStatus::default(),
+    }))
+    .writes(json!({
+        "message": "snapshot",
+        "run": RUN,
+        "definitions": {
+            "selectors": [],
+            "presets": [],
+            "rules": [],
+            "scenarios": [],
+            "layouts": [],
+            "environments": [],
+            "worlds": [{ "world": "orders-world", "title": "The order cluster", "revision": NOW.number() }],
+        },
+        "workspace": { "write-back": "each-change" },
+        "environments": [],
+    }));
+    Form(StreamMessage::DefinitionChanged {
+        definition: AnyDefinition::World(world.clone()),
+        revision: NOW,
+        loses_comment: false,
+    })
+    .writes(json!({
+        "message": "definition-changed",
+        "definition": { "world": { "name": "orders-world", "title": "The order cluster" } },
+        "revision": NOW.number(),
+    }));
+    Form(StreamMessage::DefinitionDeleted {
+        name: world.name.into(),
+    })
+    .writes(json!({ "message": "definition-deleted", "name": { "world": "orders-world" } }));
+}
+
+#[test]
 fn a_call_travels_with_its_environment() {
     let fields = Fields::new().with(ConnectionNumber::new(7)).without_truth();
     let explanation = Explanation::new(Vec::<RuleExplanation>::new()).unwrap();

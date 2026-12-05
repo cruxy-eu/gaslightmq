@@ -3,6 +3,7 @@
 use gaslightmq_rule::{RuleError, RuleName};
 use gaslightmq_scenario::ScenarioName;
 use gaslightmq_selector::SelectorSetError;
+use gaslightmq_world::{WorldName, WorldReadError};
 
 use crate::{DefinitionName, Revision};
 
@@ -53,6 +54,10 @@ pub enum WorkspaceError {
     /// A rule that a scenario owns names what exists, and could still never work. The error names the rule.
     #[error("scenario {:?}: {error}", .scenario.as_str())]
     InvalidOwnedRule { scenario: ScenarioName, error: RuleError },
+    /// A world does not read with the files that it names: the validation of a world. The error says everything
+    /// that does not fit, each with the path of its key, and the file and the place in it.
+    #[error("world {:?}: {error}", .world.as_str())]
+    UnreadableWorld { world: WorldName, error: WorldReadError },
 }
 
 /// Why a workspace did not [create](crate::Workspace::create) a definition.

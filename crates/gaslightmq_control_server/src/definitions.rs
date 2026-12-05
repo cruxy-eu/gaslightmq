@@ -149,6 +149,11 @@ pub(crate) async fn loses_comment<C: WorkspaceContext>(
             .would_lose_comment(name)
             .await
             .map_err(unread::<Environment>),
+        DefinitionName::World(name) => stores
+            .worlds()
+            .would_lose_comment(name)
+            .await
+            .map_err(|StoreReadError::Failed { reason }| format!("the world store could not be read: {reason}")),
     }
 }
 
@@ -165,7 +170,48 @@ pub(crate) async fn every<C: WorkspaceContext>(workspace: &Workspace<C>) -> Resu
         scenarios: list_with_revisions(workspace).await?,
         layouts: list_with_revisions(workspace).await?,
         environments: list_with_revisions(workspace).await?,
+        worlds: worlds(workspace).await?,
     })
+}
+
+/// Every world of the workspace, by its name, with its title and its revision, and nothing of its content.
+///
+/// # Errors
+///
+/// What the store of the worlds said when it could not read.
+pub(crate) async fn worlds<C: WorkspaceContext>(workspace: &Workspace<C>) -> Result<Vec<WorldSummary>, String> {
+    let worlds = workspace
+        .stores()
+        .worlds()
+        .list()
+        .await
+        .map_err(|StoreReadError::Failed { reason }| format!("the world store could not be read: {reason}"))?;
+    Ok(worlds
+        .iter()
+        .map(|world| {
+            let WorldHeading { name, title } = heading(world.name().as_str(), world.title().map(ToString::to_string));
+            WorldSummary {
+                world: name,
+                title,
+                revision: revision(workspace.revision(world.name().clone())),
+            }
+        })
+        .collect())
+}
+
+/// A world as the control plane writes it: the name and the title that a world has, as the control plane holds them.
+///
+/// Both follow the rules of every name and every title, so the text of the one is always the other.
+fn heading(name: &str, title: Option<String>) -> WorldHeading {
+    let name = match name.parse() {
+        Ok(name) => name,
+        Err(error) => unreachable!("the name of a world is a name that the control plane carries: {error}"),
+    };
+    let title = title.map(|title| match title.parse() {
+        Ok(title) => title,
+        Err(error) => unreachable!("the title of a world is a title that the control plane carries: {error}"),
+    });
+    WorldHeading { name, title }
 }
 
 /// The operations on the definitions of one kind, over the workspace of a host.
@@ -367,6 +413,13 @@ pub(crate) async fn named<C: WorkspaceContext>(
         DefinitionName::Environment(name) => get::<Environment, C>(workspace, name)
             .await?
             .map(AnyDefinition::Environment),
+        DefinitionName::World(name) => workspace
+            .stores()
+            .worlds()
+            .get(name)
+            .await
+            .map_err(|StoreReadError::Failed { reason }| format!("the world store could not be read: {reason}"))?
+            .map(|world| AnyDefinition::World(heading(world.name().as_str(), world.title().map(ToString::to_string)))),
     })
 }
 
@@ -387,6 +440,7 @@ pub(crate) fn reference(name: DefinitionName) -> DefinitionRef {
         DefinitionName::Scenario(name) => name.into(),
         DefinitionName::Layout(name) => name.into(),
         DefinitionName::Environment(name) => name.into(),
+        DefinitionName::World(name) => heading(name.as_str(), None).name.into(),
     }
 }
 

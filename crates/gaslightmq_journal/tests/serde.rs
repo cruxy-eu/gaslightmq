@@ -96,7 +96,11 @@ fn a_recorded_name_is_its_text_and_a_definition_is_its_kind_and_its_name() {
         &RecordedDefinition::Environment("orders-sim".parse().unwrap()),
         r#"{"environment":"orders-sim"}"#,
     );
-    rejects::<RecordedDefinition>(r#"{"world":"shop"}"#, "unknown variant");
+    writes(
+        &RecordedDefinition::World("orders-world".parse().unwrap()),
+        r#"{"world":"orders-world"}"#,
+    );
+    rejects::<RecordedDefinition>(r#"{"selection":"shop"}"#, "unknown variant");
 }
 
 #[test]

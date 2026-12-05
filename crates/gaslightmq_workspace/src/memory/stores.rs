@@ -6,6 +6,7 @@ use gaslightmq_rule::{Preset, Rule};
 use gaslightmq_scenario::Scenario;
 use gaslightmq_selector::Selector;
 use gaslightmq_surface::PadLayout;
+use gaslightmq_world::{MemoryWorldStore, WorldFiles};
 
 use crate::Stores;
 
@@ -36,12 +37,22 @@ pub struct MemoryStores {
     scenarios: MemoryStore<Scenario>,
     layouts: MemoryStore<PadLayout>,
     environments: MemoryStore<Environment>,
+    worlds: MemoryWorldStore,
 }
 
 impl MemoryStores {
     /// Stores that hold no definition.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Stores that hold no definition, whose store of the worlds holds these files: the templates, the schemas and
+    /// the data files that worlds name.
+    pub fn holding(files: WorldFiles) -> Self {
+        Self {
+            worlds: MemoryWorldStore::holding(files),
+            ..Self::default()
+        }
     }
 }
 
@@ -52,6 +63,7 @@ impl Stores for MemoryStores {
     type Scenarios = MemoryStore<Scenario>;
     type Layouts = MemoryStore<PadLayout>;
     type Environments = MemoryStore<Environment>;
+    type Worlds = MemoryWorldStore;
 
     fn selectors(&self) -> &MemoryStore<Selector> {
         &self.selectors
@@ -75,5 +87,9 @@ impl Stores for MemoryStores {
 
     fn environments(&self) -> &MemoryStore<Environment> {
         &self.environments
+    }
+
+    fn worlds(&self) -> &MemoryWorldStore {
+        &self.worlds
     }
 }

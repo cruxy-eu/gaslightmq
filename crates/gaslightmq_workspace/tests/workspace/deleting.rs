@@ -148,6 +148,7 @@ fn rules_layouts_and_environments_are_deleted_whenever_someone_asks() -> anyhow:
         workspace.create(OrderDesk::blackhole()).await?;
         workspace.create(OrderDesk::slow_order_producers()).await?;
         workspace.create(OrderDesk::layout()).await?;
+        workspace.create(OrderDesk::world()).await?;
         workspace.create(OrderDesk::environment()).await?;
 
         // Nothing refers to a rule, a layout or an environment by name.

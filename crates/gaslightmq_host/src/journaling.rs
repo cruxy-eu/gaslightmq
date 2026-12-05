@@ -30,6 +30,7 @@ pub(crate) fn definition(name: &DefinitionName) -> RecordedDefinition {
         DefinitionName::Scenario(name) => RecordedDefinition::Scenario(recorded(name.as_str())),
         DefinitionName::Layout(name) => RecordedDefinition::Layout(recorded(name.as_str())),
         DefinitionName::Environment(name) => RecordedDefinition::Environment(recorded(name.as_str())),
+        DefinitionName::World(name) => RecordedDefinition::World(recorded(name.as_str())),
     }
 }
 

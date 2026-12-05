@@ -1325,6 +1325,7 @@ dependencies = [
  "gaslightmq_scenario",
  "gaslightmq_selector",
  "gaslightmq_surface",
+ "gaslightmq_world",
  "thiserror",
 ]
 
@@ -1357,6 +1358,7 @@ dependencies = [
  "bytes",
  "gaslightmq_clock",
  "gaslightmq_definition_api",
+ "gaslightmq_definition_memory",
  "gaslightmq_incident",
  "gaslightmq_kernel",
  "gaslightmq_resource",

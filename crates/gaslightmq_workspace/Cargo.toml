@@ -16,6 +16,7 @@ memory = [
     "gaslightmq_scenario/memory",
     "gaslightmq_selector/memory",
     "gaslightmq_surface/memory",
+    "gaslightmq_world/memory",
 ]
 
 [dependencies]
@@ -27,6 +28,7 @@ gaslightmq_rule.workspace = true
 gaslightmq_scenario.workspace = true
 gaslightmq_selector.workspace = true
 gaslightmq_surface.workspace = true
+gaslightmq_world.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -41,6 +43,7 @@ gaslightmq_definition_memory.workspace = true
 gaslightmq_clock.workspace = true
 gaslightmq_field.workspace = true
 gaslightmq_kernel.workspace = true
+gaslightmq_virtual_log.workspace = true
 gaslightmq_lie.workspace = true
 # The preludes that code imports next to this one. `tests/prelude.rs` checks that no name clashes.
 gaslightmq_incident.workspace = true

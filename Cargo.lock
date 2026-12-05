@@ -1991,6 +1991,7 @@ dependencies = [
  "gaslightmq_wire",
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
+ "gaslightmq_world",
  "getrandom 0.4.3",
  "rust-embed",
  "serde",
@@ -2797,7 +2798,9 @@ dependencies = [
  "gaslightmq_selector",
  "gaslightmq_surface",
  "gaslightmq_trigger",
+ "gaslightmq_virtual_log",
  "gaslightmq_workspace",
+ "gaslightmq_world",
  "thiserror 2.0.21",
 ]
 
