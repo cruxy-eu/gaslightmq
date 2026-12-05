@@ -616,7 +616,8 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `configs` | None. | The properties of the topic that differ from their defaults, by their names in Kafka. |
 | `records` | None: the topic starts empty. | [Where its records come from](#records). |
 
-A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property that the broker does not act on.
+A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property of the cluster that the broker does not act on.
+A topic takes every property of a topic of Kafka, as the broker takes it from a client: it acts on [three](../architecture/backends.md#the-configuration-of-a-simulated-cluster) and keeps the rest, and a name that Kafka does not know or a value that Kafka refuses is a reading error.
 A world reads as the start of a World, or it does not read:
 a template that its file does not hold, a list that nobody names and a schema that a template does not fit are errors of the world,
 each with the path of its key.

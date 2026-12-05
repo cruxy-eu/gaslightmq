@@ -2,7 +2,8 @@
 //!
 //! The keys of a world come in the order of the table of the specification when GaslightMQ writes one:
 //! `name`, `title`, `seed`, `start`, `brokers`, `configs`, `lists`, `topics` and `groups`.
-//! A key that the tables do not have is a reading error, and so is a property that the broker does not act on.
+//! A key that the tables do not have is a reading error, and so is a property of the cluster that the broker does not
+//! act on. A topic takes every property of a topic of Kafka, with the checks of Kafka.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -13,7 +14,7 @@ use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_virtual_log::{Lists, Records, Seed};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde::ser::{self, SerializeMap, SerializeSeq, Serializer};
+use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
@@ -487,24 +488,10 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
     Ok(())
 }
 
-/// The name that Kafka writes for a timestamp type.
-fn timestamp_type(timestamp: TimestampType) -> &'static str {
-    match timestamp {
-        TimestampType::CreateTime => "CreateTime",
-        TimestampType::LogAppendTime => "LogAppendTime",
-    }
-}
-
-/// Writes the properties that the topic sets, by their names in Kafka.
-///
-/// A property that the broker keeps and does not act on cannot be written: a world could not read it.
+/// Writes the properties that the topic sets, by their names in Kafka: those that the World acts on, and then the
+/// others that it keeps, as their text.
 impl Serialize for TopicConfigs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Some(name) = self.others.keys().next() {
-            return Err(ser::Error::custom(format!(
-                "`{name}` is no property of a topic that the broker acts on, so a world cannot hold it"
-            )));
-        }
         let mut properties: Vec<(&str, Written)> = Vec::new();
         if let Some(bytes) = self.max_message_bytes {
             properties.push((MAX_MESSAGE_BYTES, Written::Number(u64::from(bytes))));
@@ -515,8 +502,11 @@ impl Serialize for TopicConfigs {
         if self.message_timestamp_type != TimestampType::default() {
             properties.push((
                 MESSAGE_TIMESTAMP_TYPE,
-                Written::Text(timestamp_type(self.message_timestamp_type).to_owned()),
+                Written::Text(self.message_timestamp_type.name().to_owned()),
             ));
+        }
+        for (name, value) in &self.others {
+            properties.push((name, Written::Text(value.clone())));
         }
         let mut map = serializer.serialize_map(Some(properties.len()))?;
         for (name, value) in &properties {
@@ -526,8 +516,8 @@ impl Serialize for TopicConfigs {
     }
 }
 
-/// Reads the properties of a topic by their names in Kafka. A property that the broker does not act on is an
-/// error.
+/// Reads the properties of a topic by their names in Kafka, with the checks of Kafka: every property of a topic of
+/// Kafka reads, and a name that Kafka does not know or a value that Kafka does not take is an error.
 impl<'de> Deserialize<'de> for TopicConfigs {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Properties;
@@ -542,7 +532,7 @@ impl<'de> Deserialize<'de> for TopicConfigs {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<TopicConfigs, A::Error> {
                 let mut configs = TopicConfigs::default();
                 while let Some((name, value)) = map.next_entry::<String, PropertyValue>()? {
-                    topic_property(&mut configs, &name, &value).map_err(de::Error::custom)?;
+                    configs.set(&name, &value.text()).map_err(de::Error::custom)?;
                 }
                 Ok(configs)
             }
@@ -550,27 +540,6 @@ impl<'de> Deserialize<'de> for TopicConfigs {
 
         deserializer.deserialize_map(Properties)
     }
-}
-
-/// Sets the property of that name, or says what is wrong with it.
-fn topic_property(configs: &mut TopicConfigs, name: &str, value: &PropertyValue) -> Result<(), String> {
-    match name {
-        MAX_MESSAGE_BYTES => configs.max_message_bytes = Some(value.int(name)?),
-        MIN_INSYNC_REPLICAS => configs.min_insync_replicas = Some(value.at_least_one(name)?),
-        MESSAGE_TIMESTAMP_TYPE => {
-            configs.message_timestamp_type = match value.word(name)?.as_str() {
-                "CreateTime" => TimestampType::CreateTime,
-                "LogAppendTime" => TimestampType::LogAppendTime,
-                other => {
-                    return Err(format!(
-                        "`{name}` is `CreateTime` or `LogAppendTime`, and not {other:?}"
-                    ));
-                }
-            };
-        }
-        _ => return Err(format!("`{name}` is no property of a topic that the broker acts on")),
-    }
-    Ok(())
 }
 
 /// The start of a world as its text: to the second or to the millisecond.

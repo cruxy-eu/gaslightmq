@@ -11,7 +11,7 @@
 //! | [`World`] | The state of a simulated cluster: nodes, topics, partitions, logs, groups and producers. |
 //! | [`WorldStart`], [`TopicStart`], [`TopicRecords`], [`StoredLog`] | The start of a World, as its definition gives it. |
 //! | [`Node`], [`NodeState`], [`EndpointState`] | A broker node, whether it is live, unresponsive or down, and whether its endpoint is open. |
-//! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`] | The properties of the cluster and of a topic, as Kafka names them. |
+//! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`], [`ConfigType`] | The properties of the cluster and of a topic, as Kafka names them, and the types of their values. |
 //! | [`Topic`], [`RecordSource`], [`Placement`] | A topic, where its records come from, and where the replicas of a new topic go. |
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
 //! | [`Log`], [`Stretch`], [`StoredBatch`] | The log of a partition: its start, its end, and where its records lie. |
@@ -22,6 +22,7 @@
 //! |---|---|
 //! | [`WorldReadError`], [`WorldMisfit`] | Why a world definition does not read: everything that does not fit, each with the path of its key. |
 //! | [`WorldNameError`], [`WorldTitleError`], [`BrokersError`] | Why a value of a world definition is not valid. |
+//! | [`TopicConfigError`] | Why a property of a topic cannot be set, in the words of Kafka. |
 //! | [`WorldStartError`] | Why a [`WorldStart`] does not start a World. |
 //! | [`ImpossibleIncident`] | Why an incident cannot happen in the World as it is. |
 //! | [`TopicCreationError`] | Why the World creates no topic. |
@@ -84,7 +85,9 @@ mod topic;
 mod world;
 
 pub use cluster::{EndpointState, Node, NodeState};
-pub use config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+pub use config::{
+    ClusterConfigs, ConfigType, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigError, TopicConfigs,
+};
 pub use definition::{Brokers, BrokersError, TopicDefinition, WorldDefinition};
 pub use files::WorldFiles;
 pub use group::{

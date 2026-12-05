@@ -237,8 +237,12 @@ fn a_key_or_a_property_that_the_tables_do_not_have_is_a_reading_error() {
         "configs: `log.retention.ms` is no property of the cluster that the broker acts on"
     );
     assert_eq!(
-        read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "cleanup.policy": "compact" } }] })),
-        "topics[0].configs: `cleanup.policy` is no property of a topic that the broker acts on"
+        read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "cleanup.policy.max": "compact" } }] })),
+        "topics[0].configs: Unknown topic config name: cleanup.policy.max"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "segment.bytes": 1024 } }] })),
+        "topics[0].configs: Invalid value 1024 for configuration segment.bytes: Value must be at least 1048576"
     );
     assert_eq!(
         read(json!({ "name": "w", "topics": [{ "name": "t", "retention": 3 }] })),
@@ -268,15 +272,31 @@ fn a_key_or_a_property_that_the_tables_do_not_have_is_a_reading_error() {
 }
 
 #[test]
-fn a_topic_with_a_property_that_the_broker_only_keeps_cannot_be_written() {
-    let mut configs = TopicConfigs::default();
-    configs.others.insert("cleanup.policy".to_owned(), "compact".to_owned());
-    let world = WorldDefinition::new(WorldName::new("w").expect("a world name"))
-        .with_topic(TopicDefinition::new(TopicName::new("t").expect("a topic name")).with_configs(configs));
+fn a_topic_takes_every_property_of_a_topic_of_kafka_and_keeps_those_that_the_world_does_not_act_on() {
+    let world: WorldDefinition = serde_json::from_value(json!({
+        "name": "w",
+        "topics": [{
+            "name": "t",
+            "configs": { "cleanup.policy": "compact", "retention.ms": 86_400_000, "min.insync.replicas": 2 },
+        }],
+    }))
+    .expect("a world reads");
+    let configs = world.topics()[0].configs();
 
+    assert_eq!(configs.min_insync_replicas, NonZeroU32::new(2));
     assert_eq!(
-        serde_json::to_value(&world).expect_err("an error").to_string(),
-        "`cleanup.policy` is no property of a topic that the broker acts on, so a world cannot hold it"
+        configs.others.get("cleanup.policy").map(String::as_str),
+        Some("compact")
+    );
+    assert_eq!(configs.others.get("retention.ms").map(String::as_str), Some("86400000"));
+    let written = serde_json::to_value(&world).expect("a world writes");
+    assert_eq!(
+        written["topics"][0]["configs"],
+        json!({ "min.insync.replicas": 2, "cleanup.policy": "compact", "retention.ms": "86400000" })
+    );
+    assert_eq!(
+        serde_json::from_value::<WorldDefinition>(written).expect("a world reads"),
+        world
     );
 }
 
