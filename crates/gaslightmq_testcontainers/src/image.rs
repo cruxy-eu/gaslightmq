@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-/// The image of GaslightMQ that a container runs, as `repository:tag`: `ghcr.io/cruxy-eu/gaslightmq:0.2.0`.
+/// The image of GaslightMQ that a container runs, as `repository:tag`: `ghcr.io/cruxy-eu/gaslightmq:0.2.2`.
 ///
 /// The default is the release of GaslightMQ that this crate belongs to.
 /// Another tag of that repository runs another release, and `latest` the one that `just image` builds.
