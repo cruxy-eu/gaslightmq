@@ -9,17 +9,26 @@ workspace = true
 
 # The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.gaslightmq]
-sans_io_modules = ["configuration", "error", "holds", "reloaded", "run"]
+sans_io_modules = ["configuration", "error", "holds", "reloaded", "run", "world"]
 
 # One feature per backend, and a build needs one of them.
 [features]
-default = ["upstream"]
+default = ["upstream", "simulated"]
 # A proxy in front of a real cluster.
 upstream = ["dep:gaslightmq_backend_upstream"]
+# A proxy in front of a broker in the same process, with the built-in schema registry next to it.
+simulated = [
+    "dep:gaslightmq_broker",
+    "dep:gaslightmq_schema",
+    "dep:gaslightmq_schema_registry",
+    "dep:gaslightmq_virtual_log",
+    "dep:gaslightmq_world",
+]
 
 [dependencies]
 gaslightmq_backend.workspace = true
 gaslightmq_backend_upstream = { workspace = true, optional = true }
+gaslightmq_broker = { workspace = true, optional = true }
 gaslightmq_call.workspace = true
 gaslightmq_clock.workspace = true
 gaslightmq_clock_waitable.workspace = true
@@ -39,20 +48,33 @@ gaslightmq_recording_segments = { workspace = true, features = ["memory"] }
 gaslightmq_resource.workspace = true
 gaslightmq_rule.workspace = true
 gaslightmq_scenario.workspace = true
+# The subjects of a World that starts empty: none.
+gaslightmq_schema = { workspace = true, optional = true }
+gaslightmq_schema_registry = { workspace = true, optional = true }
 gaslightmq_selector.workspace = true
 gaslightmq_session.workspace = true
 gaslightmq_surface.workspace = true
 gaslightmq_traffic.workspace = true
 gaslightmq_trigger.workspace = true
+# The cluster ID of the empty World, which follows from the seed of a world and the empty text.
+gaslightmq_virtual_log = { workspace = true, optional = true }
 gaslightmq_workspace.workspace = true
+gaslightmq_world = { workspace = true, optional = true }
 futures.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 # Says which live rules of the scratch an environment left out, and a write of the scratch that failed.
 tracing.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+# The worlds of `tests/simulated`, read from the files of an example as a workspace reads them.
+gaslightmq_definition_text.workspace = true
+gaslightmq_virtual_log.workspace = true
+gaslightmq_world.workspace = true
+# Where the built-in schema registry of a test listens, and a client of it, over HTTP.
+gaslightmq_schema_registry.workspace = true
+reqwest.workspace = true
 # The workspace of every test: stores in memory, and the files of a workspace in a temporary directory for the
 # tests that reload it.
 gaslightmq_workspace = { workspace = true, features = ["memory"] }
@@ -60,9 +82,12 @@ gaslightmq_workspace_fs.workspace = true
 tempfile.workspace = true
 # The proxies of `tests/real_cluster`: a real client in front, and real Kafka brokers behind.
 gaslightmq_kafka_client_native.workspace = true
+# The raw client, for a request that the clients of a test do not send: `DescribeGroups`.
+gaslightmq_kafka_client_api.workspace = true
 gaslightmq_test_kafka.workspace = true
 # What a test arms and reads: the definitions of lies, the refusal that the build of a test registers, and the records
 # of Kafka.
 gaslightmq_lie_refusal.workspace = true
 gaslightmq_wire.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "time"] }
+# A clock of a test that real time does not move.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "time", "test-util"] }

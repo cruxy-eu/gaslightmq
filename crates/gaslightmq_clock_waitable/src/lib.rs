@@ -4,7 +4,7 @@
 //! |---|---|
 //! | [`WaitableClock`] | A clock that a task waits on: it tells the time, and it says when it reaches an instant. |
 //! | [`WallClock`] | Real time. The clock of a proxy in front of a real cluster, and the [`UtcClock`] of a process: the instant in UTC that names a recording. |
-//! | [`SteppedClock`] | A clock that moves when its owner moves it. The clock of a test, and of a proxy in front of a broker. |
+//! | [`SteppedClock`] | A clock that moves when its owner moves it. The clock of a test. |
 //!
 //! `gaslightmq_clock` is sans-IO, so its [`Clock`] tells the time and nothing waits on it:
 //! a wait is a future, which the timer of a runtime or another task ends.
@@ -13,7 +13,8 @@
 //!
 //! An engine waits on the clock it is handed.
 //! Whoever starts an engine picks that clock: a host picks the wall clock for a proxy in front of a real cluster,
-//! and a test picks a stepped one. So the clocks stand in a crate of their own, and not in the engine.
+//! and a test picks a stepped one. A proxy in front of a broker waits on a clock of its host, which runs at the speed
+//! of the broker's clock and steps with it. So the clocks stand in a crate of their own, and not in the engine.
 //!
 //! # IO
 //!
@@ -37,7 +38,7 @@ use tokio::sync::watch;
 /// | Clock | Is |
 /// |---|---|
 /// | [`WallClock`] | Real time. The clock of a proxy in front of a real cluster. |
-/// | [`SteppedClock`] | A clock that moves when its owner moves it. The clock of a test, and of a proxy in front of a broker. |
+/// | [`SteppedClock`] | A clock that moves when its owner moves it. The clock of a test. |
 ///
 /// The trait stands next to the [`Clock`] it extends, and not in its crate:
 /// that crate is sans-IO, and a wait is a future that a runtime ends.
@@ -136,7 +137,6 @@ impl WaitableClock for WallClock {
 /// A wait ends when someone moves the clock to its instant or past it, and no real time has to pass.
 ///
 /// A test steps it, so a delay of a minute takes no time.
-/// The task that drives a broker moves it as fast as the clock of the broker runs.
 ///
 /// ```
 /// use gaslightmq_clock::{Clock, Duration, Instant};

@@ -610,6 +610,14 @@ pub(crate) enum Change {
     },
     CaptureStarted,
     CaptureStopped,
+    /// Came to version 1 after v0.2.0. How many times real time the clock runs, and 0 for a clock that stands still.
+    ClockSpeedSet {
+        speed: u32,
+    },
+    /// Came to version 1 after v0.2.0. How far the clock stepped, in milliseconds.
+    ClockStepped {
+        by: u64,
+    },
 }
 
 /// One entry of the journal of an environment.

@@ -6,7 +6,6 @@
 //! and asks it what it asks of every engine. Which shapes a host runs, its features say.
 
 use std::net::SocketAddr;
-#[cfg(feature = "upstream")]
 use std::sync::Arc;
 
 use gaslightmq_backend::{Backend, IncidentRejection};
@@ -18,13 +17,27 @@ use gaslightmq_clock_waitable::WallClock;
 use gaslightmq_engine::{ArmedRules, Engine, EveryEvent, Journal, LiveEvents, NotOpenError, OpenSession, Recorder};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
 use gaslightmq_incident::{ExpandedIncident, Incident, IncidentSupport};
+use gaslightmq_recording::RecordedBackend;
+#[cfg(feature = "simulated")]
+use gaslightmq_schema_registry::RegistryServer;
 use gaslightmq_session::ClientContexts;
+
+#[cfg(feature = "simulated")]
+use super::simulated::{BrokerTask, PacedClock, SimulatedBackend};
 
 /// The proxy of an environment that runs: its engine, over the backend and the clock of its shape.
 pub(super) enum Proxy {
     /// A proxy in front of a real cluster, on the wall clock.
     #[cfg(feature = "upstream")]
     InFrontOfCluster(Engine<Arc<UpstreamBackend>, WallClock>),
+    /// A proxy in front of a broker, on the clock that the task of the broker moves, with the built-in schema registry
+    /// of the environment when it names one.
+    #[cfg(feature = "simulated")]
+    InFrontOfBroker {
+        engine: Engine<Arc<SimulatedBackend>, PacedClock>,
+        broker: BrokerTask,
+        registry: Option<RegistryServer>,
+    },
 }
 
 /// Runs `$body` with `$engine` bound to the engine of the shape that `$proxy` has.
@@ -33,6 +46,8 @@ macro_rules! each_shape {
         match $proxy {
             #[cfg(feature = "upstream")]
             Proxy::InFrontOfCluster($engine) => $body,
+            #[cfg(feature = "simulated")]
+            Proxy::InFrontOfBroker { engine: $engine, .. } => $body,
         }
     };
 }
@@ -98,12 +113,59 @@ impl Proxy {
         match self {
             #[cfg(feature = "upstream")]
             Self::InFrontOfCluster(engine) => Behind::Cluster(Arc::clone(engine.backend())),
+            #[cfg(feature = "simulated")]
+            Self::InFrontOfBroker { engine, .. } => Behind::Broker(Arc::clone(engine.backend())),
         }
     }
 
-    /// Stops the proxy, and waits until it has stopped.
+    /// The backend of the proxy, as a recording of its environment names it.
+    pub(super) fn recorded_backend(&self) -> RecordedBackend {
+        match self {
+            #[cfg(feature = "upstream")]
+            Self::InFrontOfCluster(_) => RecordedBackend::Upstream,
+            #[cfg(feature = "simulated")]
+            Self::InFrontOfBroker { .. } => RecordedBackend::Simulated,
+        }
+    }
+
+    /// The task of the broker behind the proxy, or `None` in front of a real cluster.
+    #[cfg(feature = "simulated")]
+    pub(super) fn broker(&self) -> Option<&BrokerTask> {
+        match self {
+            #[cfg(feature = "upstream")]
+            Self::InFrontOfCluster(_) => None,
+            Self::InFrontOfBroker { broker, .. } => Some(broker),
+        }
+    }
+
+    /// The address on which the built-in schema registry of the environment listens, when it has one.
+    pub(super) fn registry_address(&self) -> Option<SocketAddr> {
+        match self {
+            #[cfg(feature = "upstream")]
+            Self::InFrontOfCluster(_) => None,
+            #[cfg(feature = "simulated")]
+            Self::InFrontOfBroker { registry, .. } => registry.as_ref().map(RegistryServer::address),
+        }
+    }
+
+    /// Stops the proxy, and waits until it has stopped. A broker stops after its proxy, and the World goes with it.
     pub(super) async fn stop(self) {
-        each_shape!(self, engine => engine.stop().await);
+        match self {
+            #[cfg(feature = "upstream")]
+            Self::InFrontOfCluster(engine) => engine.stop().await,
+            #[cfg(feature = "simulated")]
+            Self::InFrontOfBroker {
+                engine,
+                broker,
+                registry,
+            } => {
+                engine.stop().await;
+                broker.stop().await;
+                if let Some(registry) = registry {
+                    registry.stop().await;
+                }
+            }
+        }
     }
 }
 
@@ -112,6 +174,9 @@ pub(super) enum Behind {
     /// The backend in front of a real cluster.
     #[cfg(feature = "upstream")]
     Cluster(Arc<UpstreamBackend>),
+    /// The backend in front of the broker of the environment.
+    #[cfg(feature = "simulated")]
+    Broker(Arc<SimulatedBackend>),
 }
 
 impl Behind {
@@ -120,6 +185,8 @@ impl Behind {
         match self {
             #[cfg(feature = "upstream")]
             Self::Cluster(backend) => backend.incident_support(),
+            #[cfg(feature = "simulated")]
+            Self::Broker(backend) => backend.incident_support(),
         }
     }
 
@@ -128,6 +195,8 @@ impl Behind {
         match self {
             #[cfg(feature = "upstream")]
             Self::Cluster(backend) => backend.apply(incident).await,
+            #[cfg(feature = "simulated")]
+            Self::Broker(backend) => backend.apply(incident).await,
         }
     }
 }

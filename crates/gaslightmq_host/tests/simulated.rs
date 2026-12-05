@@ -1,0 +1,910 @@
+//! A host runs a proxy in front of a broker in the same process: the broker starts from a world of the workspace, or
+//! from the empty World, and a real client produces and fetches through the proxy. The clock of the broker is the
+//! clock of the environment, someone pauses and steps it, an incident by hand changes the World, the built-in schema
+//! registry answers on its listener, and the journal records every change of the clock and every incident.
+//!
+//! The tests need no Docker: the broker is in the process of the test.
+//! Every listener of a test takes a free port of `127.0.0.1`, unless the test names one.
+//! The clients are those of `gaslightmq_kafka_client_native`, which know the bootstrap address of the environment and
+//! nothing else, and the raw client of `gaslightmq_kafka_client_api` for a request that they do not send.
+
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::num::NonZeroU32;
+use std::time::Instant as RealInstant;
+
+use anyhow::Context;
+use gaslightmq_backend::IncidentRejection;
+use gaslightmq_clock::{Duration, Instant, Speed, TimeSpan};
+use gaslightmq_definition_api::prelude::*;
+use gaslightmq_definition_text::DefinitionText;
+use gaslightmq_environment::prelude::*;
+use gaslightmq_field::prelude::*;
+use gaslightmq_host::prelude::*;
+use gaslightmq_incident::prelude::*;
+use gaslightmq_journal::prelude::*;
+use gaslightmq_kafka_client_api::RawKafkaClient;
+use gaslightmq_kafka_client_native::{ClientError, ConsumerConfiguration, KafkaConsumer, KafkaProducer};
+use gaslightmq_kernel::prelude::*;
+use gaslightmq_lie::prelude::*;
+use gaslightmq_lie_api::prelude::*;
+use gaslightmq_recording::RecordedBackend;
+use gaslightmq_rule::prelude::*;
+use gaslightmq_schema_registry::RegistryServerConfiguration;
+use gaslightmq_selector::prelude::*;
+use gaslightmq_virtual_log::FilePath;
+use gaslightmq_wire::messages::{DescribeGroupsRequest, GroupId as WireGroupId};
+use gaslightmq_wire::{Offset, Partition, Record, ResponseError};
+use gaslightmq_workspace::prelude::*;
+use gaslightmq_world::ClusterConfigs;
+use gaslightmq_world::prelude::*;
+
+/// The world of example 11: three broker nodes, two topics of virtual orders, a topic of payments from a file, and
+/// a topic that holds what clients produce.
+const ORDERS_WORLD_FILE: &str =
+    include_str!("../../../examples/11-complete-orders-setup/gaslight/worlds/orders-world.yaml");
+
+/// The files that the world of example 11 names, each with the path that the world names it by.
+const ORDER_TEMPLATE: (&str, &str) = (
+    "templates/order.json",
+    include_str!("../../../examples/11-complete-orders-setup/gaslight/templates/order.json"),
+);
+const ORDER_SCHEMA: (&str, &str) = (
+    "schemas/order.avsc",
+    include_str!("../../../examples/11-complete-orders-setup/gaslight/schemas/order.avsc"),
+);
+const SETTLED_PAYMENTS: (&str, &str) = (
+    "data/payments.jsonl",
+    include_str!("../../../examples/11-complete-orders-setup/gaslight/data/payments.jsonl"),
+);
+
+/// The name that the file of example 11 gives its world.
+const ORDERS_WORLD: &str = "orders-world";
+
+/// The topic of the world of example 11 that starts empty, and holds what clients produce.
+const AUDIT_LOG: &str = "audit.log";
+
+/// A topic of the world of example 11 whose records the broker makes up: a hundred million orders that are there
+/// when the World starts.
+const ORDERS_EU: &str = "orders.eu";
+
+/// The key of the first order of `orders.eu/0`. The world of example 11 gives that topic the key `order-{{seq}}`,
+/// and the first record of a partition has the sequence number 0.
+const FIRST_ORDER_KEY: &[u8] = b"order-0";
+
+/// The subjects of the world of example 11: both topics of virtual orders have the schema of `schemas/order.avsc`.
+const ORDER_SUBJECTS: &str = r#"["orders.eu-value","orders.us-value"]"#;
+
+/// The environment of a test: a proxy in front of a broker.
+const ORDERS_SIM: &str = "orders-sim";
+
+/// A second environment of that shape, for a test that runs two.
+const PAYMENTS_SIM: &str = "payments-sim";
+
+/// A topic that no world of a test has until a client names it.
+const PAYMENTS: &str = "payments";
+
+/// The world of two broker nodes, and its one topic, whose partition has a replica on both of them.
+const PAIR_WORLD: &str = "pair-world";
+const ORDERS: &str = "orders";
+
+/// The world whose groups rebalance at once, and the group of the consumer of a test.
+const GROUPS_WORLD: &str = "groups-world";
+const ANALYTICS_ETL: &str = "analytics-etl";
+
+/// The address that the listeners of a test listen on, and that its clients connect to.
+const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// The host of the clients of a test, as a broker of Kafka writes the host of a member of a group.
+const HOST_OF_THE_CLIENTS: &str = "/127.0.0.1";
+
+/// Port 0: the system picks a free port.
+const ANY_PORT: u16 = 0;
+
+/// The version of `DescribeGroups` that the raw client of a test asks with.
+const DESCRIBE_GROUPS_VERSION: i16 = 5;
+
+/// The run of the host of a test. A test names its own, and `gmq` makes one from the randomness of the system.
+const RUN: RunId = RunId::from_random_bits(0x4be0_643f_1d98_573b_97cd_ca98_a653_47dd);
+
+/// When the orders of these tests were placed, in milliseconds since 1970.
+/// A record with a timestamp of its own reads back as it was written.
+const PLACED_AT: i64 = 1_700_000_000_000;
+
+/// The session timeout of the consumer of a test: the shortest that a broker of Kafka takes by default.
+const SESSION_TIMEOUT: TimeSpan = TimeSpan::from_secs(6);
+
+/// A step of the clock well past the session timeout of the consumer.
+const PAST_THE_SESSION: TimeSpan = TimeSpan::from_secs(30);
+
+/// The instant in UTC at which a clock stands that started with the empty World, at the start of a world that names
+/// none, and stepped once past the session: `2026-01-01T00:00:00Z` and thirty seconds.
+const START_OF_THE_EMPTY_WORLD_AND_A_STEP: &str = "2026-01-01T00:00:30.000Z";
+
+/// How fast the clock of a test runs, when the test speeds it up.
+const TEN_TIMES: Speed = Speed::times(10);
+
+/// How long the slow rule of a test holds a Produce, and how fast the clock runs while it does: ten minutes of the
+/// clock are one second of the test.
+const SLOW_PRODUCE: TimeSpan = TimeSpan::from_secs(600);
+const SIX_HUNDRED_TIMES: Speed = Speed::times(600);
+
+/// How long a test waits for something that happens at once, before it fails.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+#[tokio::test]
+async fn a_client_produces_and_fetches_through_the_proxy_into_the_broker_of_a_world() -> anyhow::Result<()> {
+    let files = WorldFiles::new()
+        .with(FilePath::new(ORDER_TEMPLATE.0), ORDER_TEMPLATE.1)
+        .with(FilePath::new(ORDER_SCHEMA.0), ORDER_SCHEMA.1)
+        .with(FilePath::new(SETTLED_PAYMENTS.0), SETTLED_PAYMENTS.1);
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::over(MemoryStores::holding(files)),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
+    host.create(orders_world, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    // Every broker node of the World is an endpoint of the proxy.
+    let broker = |id: u16| Endpoint::Broker(BrokerId::from(id));
+    assert_eq!(
+        host.endpoints(orders_sim.name())?,
+        [Endpoint::Bootstrap, broker(1), broker(2), broker(3)]
+    );
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let audited = Record::new("order o-1 placed")
+        .with_key("o-1")
+        .with_timestamp(PLACED_AT);
+
+    let written = KafkaProducer::from(bootstrap)
+        .send(AUDIT_LOG, Partition::new(0), std::slice::from_ref(&audited))
+        .await;
+    let consumer = KafkaConsumer::from(bootstrap);
+    let read = consumer.fetch(AUDIT_LOG, Partition::new(0), Offset::new(0)).await?;
+    let made_up = consumer.fetch(ORDERS_EU, Partition::new(0), Offset::new(0)).await?;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    assert_eq!(read, [audited.with_offset(Offset::new(0))]);
+    // The broker makes up the orders of the World when a consumer asks for them.
+    let first = made_up
+        .first()
+        .context("orders.eu/0 holds records when the World starts")?;
+    assert_eq!(first.offset, Some(Offset::new(0)));
+    assert_eq!(first.key.as_deref(), Some(FIRST_ORDER_KEY));
+
+    host.stop_all().await;
+    assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_creates_its_topic_in_the_empty_world() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    // `broker: {}`: no world, and so no file and nothing of the workspace.
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    // The empty World has one broker node, with the ID 1.
+    assert_eq!(
+        host.endpoints(orders_sim.name())?,
+        [Endpoint::Bootstrap, Endpoint::Broker(BrokerId::from(1))]
+    );
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let payment = Record::new("settled").with_key("p-1").with_timestamp(PLACED_AT);
+
+    // The producer names a topic that is not there, and the broker creates it as a broker of Kafka does.
+    let written = KafkaProducer::from(bootstrap)
+        .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&payment))
+        .await;
+    let read = KafkaConsumer::from(bootstrap)
+        .fetch(PAYMENTS, Partition::new(0), Offset::new(0))
+        .await?;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    assert_eq!(read, [payment.with_offset(Offset::new(0))]);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_incident_by_hand_moves_a_leader_and_the_client_follows_it() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // Two broker nodes, and one partition on both of them, which broker 1 leads.
+    let two = NonZeroU32::new(2).context("two is no zero")?;
+    let orders = TopicDefinition::new(ORDERS.parse()?).with_replication(two);
+    let pair = WorldDefinition::new(PAIR_WORLD.parse()?)
+        .with_brokers(Brokers::count(2)?)
+        .with_topic(orders);
+    host.create(pair, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(PAIR_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let mut changes = host.changes();
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let producer = KafkaProducer::from(bootstrap);
+    let placed = Record::new("placed").with_key("o-1").with_timestamp(PLACED_AT);
+    let shipped = Record::new("shipped").with_key("o-1").with_timestamp(PLACED_AT);
+    let before = producer
+        .send(ORDERS, Partition::new(0), std::slice::from_ref(&placed))
+        .await;
+    let orders_0 = TopicPartition::new(ORDERS.parse()?, PartitionNumber::from(0));
+    let to_broker_2 = Incident::LeaderMoves {
+        partition: orders_0.clone(),
+        to: Some(BrokerId::from(2)),
+    };
+
+    let applied = host
+        .apply_incident(orders_sim.name(), to_broker_2.clone(), ChangeSurface::Test)
+        .await?;
+    // The producer still sends to broker 1, which no longer leads: it learns the new leader, and sends again there.
+    let after = producer
+        .send(ORDERS, Partition::new(0), std::slice::from_ref(&shipped))
+        .await;
+
+    assert_eq!(applied.incident(), &to_broker_2);
+    assert_eq!(before, Ok(Offset::new(0)));
+    assert_eq!(after, Ok(Offset::new(1)));
+    let read = KafkaConsumer::from(bootstrap)
+        .fetch(ORDERS, Partition::new(0), Offset::new(0))
+        .await?;
+    assert_eq!(
+        read,
+        [placed.with_offset(Offset::new(0)), shipped.with_offset(Offset::new(1))]
+    );
+    // The journal records what the broker applied, with the surface of the request and no revision.
+    let journal = host.journal(orders_sim.name(), None)?;
+    let incident = journal
+        .iter()
+        .find(|entry| matches!(entry.change, Change::IncidentApplied { .. }))
+        .context("the journal records the incident")?;
+    assert_eq!(incident.change, Change::IncidentApplied { incident: applied });
+    assert_eq!(incident.from, ChangeSource::from(ChangeSurface::Test));
+    assert_eq!(incident.revision, None);
+    // Whoever follows the host learns that the World changed.
+    let world_changed = loop {
+        let change = tokio::time::timeout(PATIENCE, changes.next()).await??;
+        if let HostChange::WorldChanged { environment } = change {
+            break environment;
+        }
+    };
+    assert_eq!(&world_changed, orders_sim.name());
+    // An incident that cannot happen changes nothing, and the host answers with why.
+    let to_broker_9 = Incident::LeaderMoves {
+        partition: orders_0,
+        to: Some(BrokerId::from(9)),
+    };
+    let rejected = host
+        .apply_incident(orders_sim.name(), to_broker_9, ChangeSurface::Test)
+        .await;
+    assert!(
+        matches!(
+            rejected,
+            Err(ApplyIncidentError::Rejected {
+                error: IncidentRejection::Impossible { .. },
+                ..
+            })
+        ),
+        "{rejected:?}"
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_of_a_clock_that_stands_still_ends_a_session_without_a_wait() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // An empty group rebalances at once, so the consumer joins without a wait of the clock.
+    let configs = ClusterConfigs {
+        group_initial_rebalance_delay: Duration::ZERO,
+        ..ClusterConfigs::default()
+    };
+    let groups = WorldDefinition::new(GROUPS_WORLD.parse()?).with_configs(configs);
+    host.create(groups, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(GROUPS_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let mut configuration = ConsumerConfiguration::new(bootstrap);
+    configuration.session_timeout = SESSION_TIMEOUT;
+    let consumer = KafkaConsumer::new(configuration);
+    consumer.join_group(ANALYTICS_ETL).await?;
+    consumer.sync_group(ANALYTICS_ETL).await?;
+    consumer.heartbeat(ANALYTICS_ETL).await?;
+    let started = RealInstant::now();
+
+    let paused = host
+        .set_clock_speed(orders_sim.name(), Speed::PAUSED, ChangeSurface::Test)
+        .await?;
+    let stepped = host
+        .step_clock(orders_sim.name(), PAST_THE_SESSION, ChangeSurface::Test)
+        .await?;
+    let late = consumer.heartbeat(ANALYTICS_ETL).await;
+
+    // The session of the member ended on the clock of the broker, and no real time passed for it.
+    assert_eq!(
+        late,
+        Err(ClientError::Refused {
+            error: ResponseError::UnknownMemberId
+        })
+    );
+    assert!(
+        started.elapsed() < SESSION_TIMEOUT.duration(),
+        "the test waited for the session to end"
+    );
+    assert_eq!(paused.speed, Speed::PAUSED);
+    assert_eq!(stepped.speed, Speed::PAUSED);
+    assert_eq!(stepped.at, paused.at + PAST_THE_SESSION.duration());
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delay_of_a_lie_ends_when_the_clock_of_the_broker_reaches_it() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    // "Hold every Produce for ten minutes."
+    let slow = Rule::new(
+        "slow-produce".parse()?,
+        Conditions::from(Condition::is(ApiKey::PRODUCE)),
+        TimingLie::new().with_delay(SLOW_PRODUCE),
+    );
+    host.create_live_rule_armed(orders_sim.name(), slow, ChangeSurface::Test)
+        .await?;
+    let payment = Record::new("settled").with_key("p-1").with_timestamp(PLACED_AT);
+
+    // The proxy waits on the clock of the broker, so ten minutes of that clock are over in a second.
+    let before = host
+        .set_clock_speed(orders_sim.name(), SIX_HUNDRED_TIMES, ChangeSurface::Test)
+        .await?;
+    let started = RealInstant::now();
+    let written = KafkaProducer::from(bootstrap)
+        .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&payment))
+        .await;
+    let after = host
+        .set_clock_speed(orders_sim.name(), Speed::REAL_TIME, ChangeSurface::Test)
+        .await?;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    assert!(after.at >= before.at + SLOW_PRODUCE.duration(), "{before:?} {after:?}");
+    assert!(
+        started.elapsed() < SLOW_PRODUCE.duration(),
+        "the Produce was held in real time"
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_broker_tells_the_host_that_a_member_of_a_group_connects_from() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // An empty group rebalances at once, so the consumer joins without a wait of the clock.
+    let configs = ClusterConfigs {
+        group_initial_rebalance_delay: Duration::ZERO,
+        ..ClusterConfigs::default()
+    };
+    let groups = WorldDefinition::new(GROUPS_WORLD.parse()?).with_configs(configs);
+    host.create(groups, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(GROUPS_WORLD.parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let consumer = KafkaConsumer::from(bootstrap);
+    consumer.join_group(ANALYTICS_ETL).await?;
+    consumer.sync_group(ANALYTICS_ETL).await?;
+
+    // The one node of the World answers on the bootstrap endpoint, and it is the coordinator of every group.
+    let admin = RawKafkaClient::new(bootstrap);
+    let describe = DescribeGroupsRequest::default().with_groups(vec![WireGroupId(ANALYTICS_ETL.into())]);
+    let asked = admin.send_request(DESCRIBE_GROUPS_VERSION, &describe).await?;
+    let described = admin.receive_response(&asked).await?;
+
+    // The broker heard the connection of the consumer open, with the host of its client, before its `JoinGroup`.
+    let hosts: Vec<&str> = described
+        .groups
+        .iter()
+        .flat_map(|group| &group.members)
+        .map(|member| member.client_host.as_str())
+        .collect();
+    assert_eq!(hosts, [HOST_OF_THE_CLIENTS]);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_journal_records_every_change_of_the_clock_and_every_client_hears_of_it() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let mut changes = host.changes();
+
+    let faster = host
+        .set_clock_speed(orders_sim.name(), TEN_TIMES, ChangeSurface::Ui)
+        .await?;
+    let stepped = host
+        .step_clock(orders_sim.name(), PAST_THE_SESSION, ChangeSurface::Test)
+        .await?;
+
+    assert_eq!(faster.speed, TEN_TIMES);
+    assert!(stepped.at >= faster.at + PAST_THE_SESSION.duration());
+    // The clock of the empty World starts at the start of a world without one: 2026-01-01T00:00:00Z.
+    assert!(
+        stepped.now.to_string().starts_with("2026-01-01T00:00:"),
+        "{}",
+        stepped.now
+    );
+    let journal = host.journal(orders_sim.name(), None)?;
+    let of_the_clock: Vec<(&Change, ChangeSource, Option<gaslightmq_journal::Revision>)> = journal
+        .iter()
+        .map(|entry| (&entry.change, entry.from, entry.revision))
+        .collect();
+    assert_eq!(
+        of_the_clock,
+        [
+            (
+                &Change::ClockSpeedSet { speed: TEN_TIMES },
+                ChangeSource::from(ChangeSurface::Ui),
+                None
+            ),
+            (
+                &Change::ClockStepped { by: PAST_THE_SESSION },
+                ChangeSource::from(ChangeSurface::Test),
+                None
+            ),
+        ]
+    );
+    // The time of a step is the time after it.
+    assert!(journal[1].at >= stepped.at);
+    let mut heard = Vec::new();
+    while heard.len() < 2 {
+        let change = tokio::time::timeout(PATIENCE, changes.next()).await??;
+        if let HostChange::WorldChanged { environment } = change {
+            heard.push(environment);
+        }
+    }
+    assert_eq!(heard, [orders_sim.name().clone(), orders_sim.name().clone()]);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_clock_that_starts_paused_stands_at_the_start_of_its_world_until_someone_steps_it() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    // Whoever starts the environment says how fast its clock runs at the start.
+    let mut configuration = EnvironmentConfiguration::new(&orders_sim)?;
+    let BackendConfiguration::Simulated(simulated) = &mut configuration.backend else {
+        anyhow::bail!("the environment runs a broker");
+    };
+    simulated.clock_speed = Speed::PAUSED;
+    host.start(configuration).await?;
+    let bootstrap = host
+        .address_of(orders_sim.name(), Endpoint::Bootstrap)?
+        .context("the bootstrap endpoint of the proxy is open")?;
+    let payment = Record::new("settled").with_key("p-1").with_timestamp(PLACED_AT);
+
+    // A client is answered on a clock that stands still: nothing waits there.
+    let written = KafkaProducer::from(bootstrap)
+        .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&payment))
+        .await;
+    let stepped = host
+        .step_clock(orders_sim.name(), PAST_THE_SESSION, ChangeSurface::Test)
+        .await?;
+
+    assert_eq!(written, Ok(Offset::new(0)));
+    // The clock stood at the start of the empty World, and stands one step after it.
+    assert_eq!(
+        stepped,
+        ClockState {
+            now: START_OF_THE_EMPTY_WORLD_AND_A_STEP.parse()?,
+            at: Instant::ZERO + PAST_THE_SESSION.duration(),
+            speed: Speed::PAUSED,
+        }
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_built_in_registry_serves_the_subjects_of_the_world_on_its_listener() -> anyhow::Result<()> {
+    let files = WorldFiles::new()
+        .with(FilePath::new(ORDER_TEMPLATE.0), ORDER_TEMPLATE.1)
+        .with(FilePath::new(ORDER_SCHEMA.0), ORDER_SCHEMA.1)
+        .with(FilePath::new(SETTLED_PAYMENTS.0), SETTLED_PAYMENTS.1);
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::over(MemoryStores::holding(files)),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
+    host.create(orders_world, ChangeSurface::Test).await?;
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let registry = SchemaRegistry::BuiltIn {
+        listen: ListenAddress::new(LOCALHOST, ANY_PORT),
+    };
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    )
+    .with_schema_registry(registry)?;
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+    let registry = host
+        .registry_address(orders_sim.name())?
+        .context("the environment names a built-in registry")?;
+
+    let subjects = reqwest::get(format!("http://{registry}/subjects"))
+        .await?
+        .text()
+        .await?;
+
+    assert_eq!(subjects, ORDER_SUBJECTS);
+    host.stop_all().await;
+    // The registry stops with its environment, and its address is free again.
+    assert!(reqwest::get(format!("http://{registry}/subjects")).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registry_never_takes_a_port_that_another_environment_listens_on() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    // A port that the system has just handed out, which the first environment names for its bootstrap endpoint.
+    let named = ListenAddress::new(
+        LOCALHOST,
+        TcpListener::bind((LOCALHOST, ANY_PORT))?.local_addr()?.port(),
+    );
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(Listeners::new(
+                named,
+                BrokerListeners::any_port(LOCALHOST),
+                LOCALHOST.into(),
+            )?),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    let payments_sim = Environment::new(
+        PAYMENTS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(Listeners::new(
+                ListenAddress::new(LOCALHOST, ANY_PORT),
+                BrokerListeners::any_port(LOCALHOST),
+                LOCALHOST.into(),
+            )?),
+            broker: BrokerDefinition::empty(),
+        },
+    )
+    .with_schema_registry(SchemaRegistry::BuiltIn { listen: named })?;
+    host.start(EnvironmentConfiguration::new(&orders_sim)?).await?;
+
+    let refused = host.start(EnvironmentConfiguration::new(&payments_sim)?).await;
+
+    assert_eq!(
+        refused,
+        Err(EnvironmentStartError::SharedListener {
+            name: payments_sim.name().clone(),
+            running: orders_sim.name().clone(),
+            address: named,
+        })
+    );
+    assert_eq!(host.running(), [orders_sim.name().clone()]);
+    // The other way round: the registry of an environment that runs keeps its port from the listeners of the next.
+    host.stop_all().await;
+    host.start(EnvironmentConfiguration::new(&payments_sim)?).await?;
+    let refused = host.start(EnvironmentConfiguration::new(&orders_sim)?).await;
+    assert_eq!(
+        refused,
+        Err(EnvironmentStartError::SharedListener {
+            name: orders_sim.name().clone(),
+            running: payments_sim.name().clone(),
+            address: named,
+        })
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registry_never_takes_a_port_of_the_proxy_of_its_own_environment() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let named = ListenAddress::new(
+        LOCALHOST,
+        TcpListener::bind((LOCALHOST, ANY_PORT))?.local_addr()?.port(),
+    );
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(Listeners::new(
+                named,
+                BrokerListeners::any_port(LOCALHOST),
+                LOCALHOST.into(),
+            )?),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    // An environment refuses such a registry itself, and whoever starts one can still set it in the configuration.
+    let mut configuration = EnvironmentConfiguration::new(&orders_sim)?;
+    let BackendConfiguration::Simulated(simulated) = &mut configuration.backend else {
+        anyhow::bail!("the environment runs a broker");
+    };
+    let mut registry = RegistryServerConfiguration::default();
+    registry.listen = named.into();
+    simulated.schema_registry = Some(registry);
+
+    let refused = host.start(configuration).await;
+
+    assert_eq!(
+        refused,
+        Err(EnvironmentStartError::RegistryAmongListeners {
+            name: orders_sim.name().clone(),
+            address: named,
+        })
+    );
+    assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_broker_records_the_whole_of_every_call_unless_its_environment_says_otherwise() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::empty(),
+        },
+    );
+    let configuration = EnvironmentConfiguration::new(&orders_sim)?;
+    assert_eq!(configuration.recording, RecordingMode::Full);
+    host.start(configuration).await?;
+
+    let recording = host
+        .start_recording(orders_sim.name(), None, ChangeSurface::Test)
+        .await?;
+    host.stop_recording(orders_sim.name()).await?;
+    let stored = host.open_recording(&recording).await?;
+
+    // The data of a broker is synthetic, so the recording keeps keys, values and headers.
+    assert_eq!(stored.description.mode, RecordingMode::Full);
+    assert_eq!(stored.description.backend, RecordedBackend::Simulated);
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_environment_whose_world_is_not_in_the_workspace_does_not_start() -> anyhow::Result<()> {
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    );
+
+    let started = host.start(EnvironmentConfiguration::new(&orders_sim)?).await;
+
+    assert_eq!(
+        started,
+        Err(EnvironmentStartError::WorldNotFound {
+            name: orders_sim.name().clone(),
+            world: ORDERS_WORLD.parse()?,
+        })
+    );
+    assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_environment_whose_world_names_files_that_are_not_there_does_not_start() -> anyhow::Result<()> {
+    // The world of example 11 is in the store, and none of the files that it names: someone took them away after
+    // the workspace took the world in.
+    let stores = MemoryStores::new();
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
+    stores.worlds().create(orders_world).await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::over(stores),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let listen = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    let orders_sim = Environment::new(
+        ORDERS_SIM.parse()?,
+        Instances::ProxyInFrontOfBroker {
+            proxy: ProxyDefinition::new(listen),
+            broker: BrokerDefinition::new(ORDERS_WORLD.parse()?),
+        },
+    );
+
+    let started = host.start(EnvironmentConfiguration::new(&orders_sim)?).await;
+
+    // The error says everything that does not fit, each with the path of its key.
+    let Err(EnvironmentStartError::WorldDoesNotFit { name, world, reason }) = started else {
+        anyhow::bail!("the environment started, or did not for another reason: {started:?}");
+    };
+    assert_eq!(&name, orders_sim.name());
+    assert_eq!(world.as_str(), ORDERS_WORLD);
+    for missing in [ORDER_TEMPLATE.0, ORDER_SCHEMA.0, SETTLED_PAYMENTS.0] {
+        assert!(reason.contains(missing), "{reason}");
+    }
+    assert!(reason.starts_with("topics[0].records."), "{reason}");
+    assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    Ok(())
+}

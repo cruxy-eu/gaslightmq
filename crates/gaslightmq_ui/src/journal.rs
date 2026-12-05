@@ -284,11 +284,13 @@ pub enum ChangeKind {
     Capture,
     /// The recording stopped by itself.
     Recording,
+    /// Someone set the speed of the clock of the broker, or stepped it.
+    Clock,
 }
 
 impl ChangeKind {
     /// Every kind, in the order the view lists them.
-    pub const ALL: [ChangeKind; 9] = [
+    pub const ALL: [ChangeKind; 10] = [
         ChangeKind::ArmAndDisarm,
         ChangeKind::Parameters,
         ChangeKind::FiredByHand,
@@ -298,6 +300,7 @@ impl ChangeKind {
         ChangeKind::Incidents,
         ChangeKind::Capture,
         ChangeKind::Recording,
+        ChangeKind::Clock,
     ];
 
     /// The kind of `change`.
@@ -319,6 +322,7 @@ impl ChangeKind {
             Change::IncidentApplied { .. } | Change::IncidentEmulated { .. } => ChangeKind::Incidents,
             Change::CaptureStarted | Change::CaptureStopped => ChangeKind::Capture,
             Change::RecordingStopped { .. } => ChangeKind::Recording,
+            Change::ClockSpeedSet { .. } | Change::ClockStepped { .. } => ChangeKind::Clock,
         }
     }
 
@@ -334,6 +338,7 @@ impl ChangeKind {
             ChangeKind::Incidents => "Incidents",
             ChangeKind::Capture => "Capture",
             ChangeKind::Recording => "Recording",
+            ChangeKind::Clock => "Clock",
         }
     }
 }
@@ -379,7 +384,9 @@ impl EntrySubject {
             | Change::IncidentEmulated { .. }
             | Change::RecordingStopped { .. }
             | Change::CaptureStarted
-            | Change::CaptureStopped => return None,
+            | Change::CaptureStopped
+            | Change::ClockSpeedSet { .. }
+            | Change::ClockStepped { .. } => return None,
         };
         Some(Self(definition))
     }

@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU64;
 
 use gaslightmq_call::prelude::*;
-use gaslightmq_clock::{Instant, TimeSpan};
+use gaslightmq_clock::{Instant, Speed, TimeSpan};
 use gaslightmq_environment::RecordingMode;
 use gaslightmq_field::prelude::*;
 use gaslightmq_incident::{Consequence, Coordinator, ExpandedIncident, Incident, PartitionCount, RecordCount};
@@ -650,6 +650,12 @@ fn change(change: &stored::ArchivedChange) -> Result<Change, Flaw> {
         },
         Stored::CaptureStarted => Change::CaptureStarted,
         Stored::CaptureStopped => Change::CaptureStopped,
+        Stored::ClockSpeedSet { speed } => Change::ClockSpeedSet {
+            speed: Speed::times(speed.to_native()),
+        },
+        Stored::ClockStepped { by } => Change::ClockStepped {
+            by: TimeSpan::from_millis(by.to_native()),
+        },
     })
 }
 

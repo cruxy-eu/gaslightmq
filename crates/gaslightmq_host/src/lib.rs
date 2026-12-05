@@ -29,6 +29,8 @@
 //! | [`ScenarioActivationError`], [`ScenarioDeactivationError`], [`ScenarioStepError`] | Why a scenario was not activated or deactivated in an environment, and why it did not advance a step. |
 //! | [`CaptureStartError`], [`CaptureStopError`], [`CaptureSaveError`] | Why a capture of an environment did not start or stop, and why it was not saved as a scenario. |
 //! | [`Scratch`], [`ScratchReadError`], [`ScratchWriteError`] | Where a host keeps the definitions of the live rules of each environment, so that a crash does not lose them, and why it did not read or write them. |
+//! | [`BackendConfiguration`], [`SimulatedBackendConfiguration`] | The backend of an environment: a real cluster, or a broker that starts from a world, with its built-in schema registry. |
+//! | [`ClockState`], [`WorldError`], [`ApplyIncidentError`] | Where the clock of an environment with a broker stands, why its clock was not changed, and why an incident by hand was not applied. |
 //!
 //! The [`prelude`] holds all of them.
 //!
@@ -178,10 +180,28 @@
 //! on the wall clock of `gaslightmq_clock_waitable`.
 //! The lies that every proxy tells are the lies of the build, which whoever makes the host hands over once.
 //!
+//! # A proxy in front of a broker
+//!
+//! An environment with a broker starts both, on one clock. The host reads the world that the broker names from the
+//! workspace, with its files, or starts from the empty World when it names none, and starts a task that owns the
+//! broker of `gaslightmq_broker`. The engine of the proxy reaches the broker through that task, as its backend, and
+//! reads the clock that the task moves. A stop ends the proxy first, and then the broker: the World goes with it.
+//!
+//! - **The clock of the broker is the clock of the environment.** It runs at the speed of real time from the start,
+//!   and [`Host::set_clock_speed`] pauses it or speeds it up, and [`Host::step_clock`] steps it forward at once,
+//!   through every instant that something waits for. The journal records each, with the surface of the request and
+//!   no revision.
+//! - **An incident by hand goes to the broker.** [`Host::apply_incident`] hands it over, and the journal records what
+//!   the broker applied. In front of a real cluster the backend rejects every incident.
+//! - **A change of the World reaches whoever follows the host**, as a [`HostChange::WorldChanged`].
+//! - **A built-in schema registry is a listener of its environment.** It serves the subjects of the World, starts and
+//!   stops with the environment, and its address meets no listener of its own proxy, and none of another
+//!   environment that runs.
+//! - **A recording keeps the whole of every call**, unless the environment says otherwise.
+//!
 //! # What is not here yet
 //!
-//! - **Brokers.** An environment with a broker, behind a proxy or alone, has no configuration yet:
-//!   see [`EnvironmentConfigurationError::UnsupportedBroker`]. The broker and its task arrive with the crate `broker`.
+//! - **The World to read.** Its state, the records of a partition and the worlds of the workspace come next.
 //! - **What a process configures.** No workspace setting reaches an environment by itself:
 //!   whoever starts one sets its seed and its other properties in its [`EnvironmentConfiguration`].
 //! - **The control plane** stands in front of the host, in the crate `gaslightmq_control_server`.
@@ -192,8 +212,10 @@
 //!
 //! | What fails | Error | What is wrong |
 //! |---|---|---|
-//! | [`EnvironmentConfiguration::new`] | [`EnvironmentConfigurationError`] | The environment runs a broker. |
-//! | [`Host::start`], [`Host::start_with`] | [`EnvironmentStartError`] | The environment runs already, its listeners meet those of another, or its backend or its proxy did not start. |
+//! | [`EnvironmentConfiguration::new`] | [`EnvironmentConfigurationError`] | The build of the host does not run the backend of the environment. |
+//! | [`Host::start`], [`Host::start_with`] | [`EnvironmentStartError`] | The environment runs already, its listeners meet those of another or its own registry, its world is not there, was not handed out or does not fit, or its backend, its proxy or its registry did not start. |
+//! | [`Host::set_clock_speed`], [`Host::step_clock`] | [`WorldError`] | The environment does not run, has no broker, or its broker stopped. |
+//! | [`Host::apply_incident`] | [`ApplyIncidentError`] | The environment does not run, or its backend rejected the incident. |
 //! | [`Host::stop`], and every question about an environment that runs | [`NotRunningError`] | No environment of that name runs. |
 //! | [`Host::update`] | [`UpdateDefinitionError`] | The change expects another run, a scenario would own a rule with the name of a live rule, an armed live rule would not resolve with it, or the workspace did not take the update. |
 //! | [`Host::delete`] | [`DeleteDefinitionError`] | The change expects another run, an armed live rule uses the definition, or the workspace did not take the delete. |
@@ -246,9 +268,10 @@
 //! | Feature | Default | Runs |
 //! |---|---|---|
 //! | `upstream` | On | A proxy in front of a real cluster, on the wall clock. |
+//! | `simulated` | On | A proxy in front of a broker in the same process, on the clock of that broker, with the built-in schema registry next to it, and the changes of that clock. |
 
-#[cfg(not(feature = "upstream"))]
-compile_error!("a host needs a backend: the feature `upstream`");
+#[cfg(not(any(feature = "upstream", feature = "simulated")))]
+compile_error!("a host needs a backend: the feature `upstream`, `simulated` or both");
 
 mod calls;
 mod changes;
@@ -262,25 +285,30 @@ mod revisions;
 mod rules;
 mod run;
 mod scenario;
+mod world;
 
 pub use calls::CallSubscription;
 pub use changes::{HostChange, HostChanges, HostChangesError};
+#[cfg(feature = "simulated")]
+pub use configuration::SimulatedBackendConfiguration;
 pub use configuration::{
-    CallBacklog, CallBacklogError, ChangeBacklog, ChangeBacklogError, EnvironmentConfiguration,
+    BackendConfiguration, CallBacklog, CallBacklogError, ChangeBacklog, ChangeBacklogError, EnvironmentConfiguration,
     EnvironmentConfigurationError, HostConfiguration,
 };
 pub use error::{
-    ArmRuleError, CaptureSaveError, CaptureStartError, CaptureStopError, CloseSessionError, CreateDefinitionError,
-    CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError, EnvironmentRulesError,
-    EnvironmentStartError, FireRuleError, FollowCallsError, IntentError, KeepRuleError, NotRunningError,
-    ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError, RuleHolder,
-    ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError, UpdateDefinitionError, UpdateLiveRuleError,
+    ApplyIncidentError, ArmRuleError, CaptureSaveError, CaptureStartError, CaptureStopError, CloseSessionError,
+    CreateDefinitionError, CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError,
+    EnvironmentRulesError, EnvironmentStartError, FireRuleError, FollowCallsError, IntentError, KeepRuleError,
+    NotRunningError, ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError,
+    ReloadWorkspaceError, RuleHolder, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
+    UpdateDefinitionError, UpdateLiveRuleError, WorldError,
 };
 pub use host::{EnvironmentClient, Host, Scratch, ScratchReadError, ScratchWriteError};
 pub use reloaded::{Reloaded, Unsaved};
 pub use rules::{EnvironmentRule, IntentEffect};
 pub use run::{Expects, RunId, RunIdError};
 pub use scenario::EnvironmentScenario;
+pub use world::ClockState;
 
 /// Every item of this crate.
 ///
@@ -297,16 +325,19 @@ pub use scenario::EnvironmentScenario;
 /// assert_eq!(HostConfiguration::default().quick_inject.completion_limit, 5);
 /// ```
 pub mod prelude {
+    #[cfg(feature = "simulated")]
+    #[doc(no_inline)]
+    pub use crate::SimulatedBackendConfiguration;
     #[doc(no_inline)]
     pub use crate::{
-        ArmRuleError, CallBacklog, CallBacklogError, CallSubscription, CaptureSaveError, CaptureStartError,
-        CaptureStopError, ChangeBacklog, ChangeBacklogError, CloseSessionError, CreateDefinitionError,
-        CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError, DisarmRuleError, EnvironmentClient,
-        EnvironmentConfiguration, EnvironmentConfigurationError, EnvironmentRule, EnvironmentRulesError,
-        EnvironmentStartError, Expects, FireRuleError, FollowCallsError, Host, HostChange, HostChanges,
-        HostChangesError, HostConfiguration, IntentEffect, IntentError, KeepRuleError, NotRunningError,
+        ApplyIncidentError, ArmRuleError, BackendConfiguration, CallBacklog, CallBacklogError, CallSubscription,
+        CaptureSaveError, CaptureStartError, CaptureStopError, ChangeBacklog, ChangeBacklogError, ClockState,
+        CloseSessionError, CreateDefinitionError, CreateLiveRuleError, DeleteDefinitionError, DeleteLiveRuleError,
+        DisarmRuleError, EnvironmentClient, EnvironmentConfiguration, EnvironmentConfigurationError, EnvironmentRule,
+        EnvironmentRulesError, EnvironmentStartError, Expects, FireRuleError, FollowCallsError, Host, HostChange,
+        HostChanges, HostChangesError, HostConfiguration, IntentEffect, IntentError, KeepRuleError, NotRunningError,
         ReadSentenceError, RecordingQueryError, RecordingStartError, RecordingStopError, ReloadWorkspaceError,
         Reloaded, RuleHolder, RunId, RunIdError, ScenarioActivationError, ScenarioDeactivationError, ScenarioStepError,
-        Scratch, ScratchReadError, ScratchWriteError, Unsaved, UpdateDefinitionError, UpdateLiveRuleError,
+        Scratch, ScratchReadError, ScratchWriteError, Unsaved, UpdateDefinitionError, UpdateLiveRuleError, WorldError,
     };
 }

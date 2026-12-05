@@ -716,6 +716,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq_broker"
+version = "0.2.2"
+dependencies = [
+ "gaslightmq_backend",
+ "gaslightmq_call",
+ "gaslightmq_clock",
+ "gaslightmq_field",
+ "gaslightmq_incident",
+ "gaslightmq_kernel",
+ "gaslightmq_sim_group",
+ "gaslightmq_sim_log",
+ "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+ "thiserror",
+]
+
+[[package]]
 name = "gaslightmq_call"
 version = "0.2.2"
 dependencies = [
@@ -902,6 +920,7 @@ dependencies = [
  "futures",
  "gaslightmq_backend",
  "gaslightmq_backend_upstream",
+ "gaslightmq_broker",
  "gaslightmq_call",
  "gaslightmq_clock",
  "gaslightmq_clock_waitable",
@@ -920,12 +939,16 @@ dependencies = [
  "gaslightmq_resource",
  "gaslightmq_rule",
  "gaslightmq_scenario",
+ "gaslightmq_schema",
+ "gaslightmq_schema_registry",
  "gaslightmq_selector",
  "gaslightmq_session",
  "gaslightmq_surface",
  "gaslightmq_traffic",
  "gaslightmq_trigger",
+ "gaslightmq_virtual_log",
  "gaslightmq_workspace",
+ "gaslightmq_world",
  "thiserror",
  "tokio",
  "tracing",
@@ -1174,13 +1197,27 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_schema"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "apache-avro",
  "jsonschema",
  "protox",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "gaslightmq_schema_registry"
+version = "0.2.2"
+dependencies = [
+ "axum",
+ "gaslightmq_clock",
+ "gaslightmq_schema",
+ "http",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -1208,6 +1245,32 @@ dependencies = [
  "gaslightmq_trigger",
  "gaslightmq_wire",
  "thiserror",
+]
+
+[[package]]
+name = "gaslightmq_sim_group"
+version = "0.2.2"
+dependencies = [
+ "bytes",
+ "gaslightmq_clock",
+ "gaslightmq_field",
+ "gaslightmq_kernel",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+ "regex",
+]
+
+[[package]]
+name = "gaslightmq_sim_log"
+version = "0.2.2"
+dependencies = [
+ "bytes",
+ "crc32c",
+ "gaslightmq_clock",
+ "gaslightmq_kernel",
+ "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_world",
 ]
 
 [[package]]
@@ -1280,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_virtual_log"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "gaslightmq_clock",
@@ -1353,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_world"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "gaslightmq_clock",

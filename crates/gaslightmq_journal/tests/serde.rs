@@ -8,7 +8,7 @@
 
 use std::fmt::Debug;
 
-use gaslightmq_clock::{Duration, Instant};
+use gaslightmq_clock::{Duration, Instant, Speed, TimeSpan};
 use gaslightmq_incident::prelude::*;
 use gaslightmq_journal::prelude::*;
 use gaslightmq_kernel::prelude::*;
@@ -243,6 +243,26 @@ fn a_change_names_itself_in_its_change_key() {
     );
     writes(&Change::CaptureStarted, r#"{"change":"capture-started"}"#);
     writes(&Change::CaptureStopped, r#"{"change":"capture-stopped"}"#);
+}
+
+#[test]
+fn a_change_of_the_clock_says_its_speed_or_its_step() {
+    writes(
+        &Change::ClockSpeedSet {
+            speed: Speed::times(10),
+        },
+        r#"{"change":"clock-speed-set","speed":10}"#,
+    );
+    writes(
+        &Change::ClockSpeedSet { speed: Speed::PAUSED },
+        r#"{"change":"clock-speed-set","speed":0}"#,
+    );
+    writes(
+        &Change::ClockStepped {
+            by: TimeSpan::from_secs(30),
+        },
+        r#"{"change":"clock-stepped","by":"30s"}"#,
+    );
 }
 
 #[test]

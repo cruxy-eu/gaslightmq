@@ -126,6 +126,7 @@ impl<C: WorkspaceContext + 'static> Feed<C> {
                 recording,
                 why,
             }),
+            HostChange::WorldChanged { environment } => Some(StreamMessage::WorldChanged { environment }),
         }
     }
 

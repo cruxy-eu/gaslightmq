@@ -2131,15 +2131,18 @@ dependencies = [
  "futures",
  "gaslightmq_backend",
  "gaslightmq_backend_upstream",
+ "gaslightmq_broker",
  "gaslightmq_call",
  "gaslightmq_clock",
  "gaslightmq_clock_waitable",
  "gaslightmq_definition_api",
+ "gaslightmq_definition_text",
  "gaslightmq_engine",
  "gaslightmq_environment",
  "gaslightmq_field",
  "gaslightmq_incident",
  "gaslightmq_journal",
+ "gaslightmq_kafka_client_api",
  "gaslightmq_kafka_client_native",
  "gaslightmq_kernel",
  "gaslightmq_lie",
@@ -2151,15 +2154,20 @@ dependencies = [
  "gaslightmq_resource",
  "gaslightmq_rule",
  "gaslightmq_scenario",
+ "gaslightmq_schema",
+ "gaslightmq_schema_registry",
  "gaslightmq_selector",
  "gaslightmq_session",
  "gaslightmq_surface",
  "gaslightmq_test_kafka",
  "gaslightmq_traffic",
  "gaslightmq_trigger",
+ "gaslightmq_virtual_log",
  "gaslightmq_wire",
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
+ "gaslightmq_world",
+ "reqwest 0.13.5",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2863,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "gaslightmq_world_conformance"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "futures",

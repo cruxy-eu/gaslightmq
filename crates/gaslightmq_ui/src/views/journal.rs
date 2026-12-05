@@ -660,6 +660,9 @@ impl TextPart {
             ],
             Change::CaptureStarted => vec![words("Capture started")],
             Change::CaptureStopped => vec![words("Capture stopped")],
+            Change::ClockSpeedSet { speed } if speed.is_paused() => vec![words("Paused the clock")],
+            Change::ClockSpeedSet { speed } => vec![words("Set the clock to"), TextPart::Value(speed.to_string())],
+            Change::ClockStepped { by } => vec![words("Stepped the clock by"), TextPart::Value(by.to_string())],
         }
     }
 }
@@ -711,6 +714,9 @@ fn EntryInspector(environment: EnvironmentName, picked: Signal<Option<JournalEnt
             "A firing and an incident are what happens, not a change of what someone set."
         }
         (None, Change::CaptureStarted | Change::CaptureStopped) => "A capture changes nothing that someone set.",
+        (None, Change::ClockSpeedSet { .. } | Change::ClockStepped { .. }) => {
+            "Time that passed has passed: nothing takes a change of the clock back."
+        }
         (None, _) => "Nobody asked for the stop.",
     };
     let surface_text = match entry.change {
@@ -957,5 +963,7 @@ fn change_name(change: &Change) -> &'static str {
         Change::RecordingStopped { .. } => "recording-stopped",
         Change::CaptureStarted => "capture-started",
         Change::CaptureStopped => "capture-stopped",
+        Change::ClockSpeedSet { .. } => "clock-speed-set",
+        Change::ClockStepped { .. } => "clock-stepped",
     }
 }

@@ -121,7 +121,7 @@ async fn a_name_that_no_environment_of_the_workspace_has_starts_nothing() -> any
 }
 
 #[tokio::test]
-async fn an_environment_with_a_broker_does_not_start_yet() -> anyhow::Result<()> {
+async fn an_environment_whose_world_the_workspace_does_not_have_does_not_start() -> anyhow::Result<()> {
     let workspace = workspace(&[(
         "environments/orders-sim.yaml",
         "name: orders-sim\nbroker: { world: orders-world }\nproxy:\n  listen: { bootstrap: 127.0.0.1:0, brokers: 127.0.0.1:0, advertise: localhost }\n",
@@ -135,7 +135,7 @@ async fn an_environment_with_a_broker_does_not_start_yet() -> anyhow::Result<()>
 
     assert_eq!(
         refused(&gmq)?,
-        "environment \"orders-sim\" runs a broker, and a host cannot run a broker yet\n"
+        "environment \"orders-sim\" did not start: the workspace has no world \"orders-world\"\n"
     );
     Ok(())
 }

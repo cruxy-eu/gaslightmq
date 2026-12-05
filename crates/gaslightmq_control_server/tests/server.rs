@@ -14,7 +14,7 @@ use anyhow::Context;
 use gaslightmq_clock_waitable::SteppedClock;
 use gaslightmq_control_api::clock::{Duration, TimeSpan};
 use gaslightmq_control_api::environment::{
-    BrokerDefinition, Environment, EnvironmentName, Instances, Listeners, ProxyDefinition, Upstream,
+    BrokerDefinition, BrokerListeners, Environment, EnvironmentName, Instances, Listeners, ProxyDefinition, Upstream,
 };
 use gaslightmq_control_api::field::ConnectionNumber;
 use gaslightmq_control_api::journal::ChangeSurface;
@@ -30,7 +30,7 @@ use gaslightmq_control_api::surface::{Column, Intent, Layer, Pad, Row};
 use gaslightmq_control_api::trigger::Seed;
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, StreamError};
 use gaslightmq_control_server::prelude::*;
-use gaslightmq_host::{EnvironmentConfiguration, Host, HostConfiguration};
+use gaslightmq_host::{BackendConfiguration, EnvironmentConfiguration, Host, HostConfiguration};
 use gaslightmq_lie_api::prelude::*;
 use gaslightmq_workspace::prelude::*;
 
@@ -372,7 +372,8 @@ async fn a_capture_starts_stops_and_saves_only_in_an_environment_that_runs() -> 
 }
 
 #[tokio::test]
-async fn an_environment_that_the_workspace_does_not_have_or_that_runs_a_broker_does_not_start() -> anyhow::Result<()> {
+async fn an_environment_that_the_workspace_does_not_have_does_not_start_and_one_with_a_broker_does()
+-> anyhow::Result<()> {
     let host = Arc::new(Host::new(
         HostConfiguration::default(),
         MemoryContext::new(),
@@ -383,10 +384,10 @@ async fn an_environment_that_the_workspace_does_not_have_or_that_runs_a_broker_d
     configuration.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
     let server = ControlServer::start(configuration, Arc::clone(&host)).await?;
     let client = ControlClient::new(ControlClientConfiguration::new(server.address().into()));
-    // A proxy in front of a broker, which the host cannot run yet.
+    // A proxy in front of a broker, on free ports.
     let listen = Listeners::new(
         SocketAddr::new(LOCALHOST, ANY_PORT).into(),
-        "127.0.0.1:29093-29192".parse()?,
+        BrokerListeners::any_port(LOCALHOST),
         LOCALHOST.into(),
     )?;
     let orders = Environment::new(
@@ -420,23 +421,18 @@ async fn an_environment_that_the_workspace_does_not_have_or_that_runs_a_broker_d
     let statuses = client.send(ListEnvironments {}).await?;
 
     assert_eq!(unknown, Err(StartEnvironmentError::NotFound { environment: staging }));
-    assert_eq!(
-        with_broker,
-        Err(StartEnvironmentError::Failed {
-            environment: orders.name().clone(),
-            reason: "it runs a broker, and the host cannot run a broker yet".to_owned(),
-        })
-    );
+    assert_eq!(with_broker, Ok(()));
     assert_eq!(
         statuses,
         Ok(vec![EnvironmentStatus {
-            environment: orders,
+            environment: orders.clone(),
             revision: created,
-            running: false,
+            running: true,
             loses_comment: false,
         }])
     );
-    assert_eq!(host.running(), Vec::<EnvironmentName>::new());
+    assert_eq!(host.running(), [orders.name().clone()]);
+    host.stop_all().await;
     server.stop().await;
     Ok(())
 }
@@ -933,7 +929,10 @@ async fn a_process_is_healthy_while_every_environment_of_its_start_runs() -> any
         },
     );
     let mut starting = EnvironmentConfiguration::new(&staging)?;
-    starting.upstream.request_timeout = GIVE_UP;
+    let BackendConfiguration::Upstream(upstream) = &mut starting.backend else {
+        anyhow::bail!("the environment stands in front of a real cluster");
+    };
+    upstream.request_timeout = GIVE_UP;
     let started = host.start_with([starting]).await;
     let unhealthy = client.send(CheckHealth {}).await?;
     let probed_unhealthy = exchange_with_body(server.address(), probe).await?;

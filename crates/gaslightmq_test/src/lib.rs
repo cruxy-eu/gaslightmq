@@ -82,8 +82,8 @@
 //!
 //! # What is not here yet
 //!
-//! - **Brokers.** GaslightMQ runs no broker yet, so a test starts a proxy in front of a real cluster alone.
-//!   A broker, and a proxy in front of one, arrive with the crate `broker`.
+//! - **Brokers.** This crate starts no proxy in front of a broker yet, so a test starts a proxy in front of a real
+//!   cluster alone. The host runs both.
 //!
 //! # IO
 //!

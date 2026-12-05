@@ -1013,8 +1013,9 @@ environment. See [capture](#capture).
 
 Of a recording, the journal records the stop that nobody asked for, and neither a start nor a stop by request:
 what was recorded has happened, and the live stream tells both.
-No backend applies an incident yet, so no journal has an entry of one, and a scenario whose rules fire
-one activates nowhere.
+A broker applies the incident of a rule that someone fires by hand, and the journal of its environment has the entry.
+An incident that a rule fires on a call reaches no broker yet, and neither does an incident by hand, which is an
+operation of the World. In front of a real cluster, a scenario whose rules fire an incident does not activate.
 
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.

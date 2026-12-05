@@ -409,6 +409,28 @@ impl Listeners {
         Taken::first_shared(&self.taken(), &other.taken())
     }
 
+    /// The address that one of these listeners and a listener on `address` would both listen on, such as the
+    /// address of a built-in schema registry.
+    ///
+    /// ```
+    /// use gaslightmq_environment::prelude::*;
+    ///
+    /// let staging = Listeners::new(
+    ///     "0.0.0.0:9092".parse()?,
+    ///     "0.0.0.0:19092-19094".parse().expect("broker listeners"),
+    ///     "localhost".parse().expect("a host name"),
+    /// )
+    /// .expect("a bootstrap port outside the ports of the brokers");
+    ///
+    /// assert_eq!(staging.shared_with("127.0.0.1:19093".parse()?), Some("127.0.0.1:19093".parse()?));
+    /// assert_eq!(staging.shared_with("127.0.0.1:8081".parse()?), None);
+    /// # Ok::<(), ListenAddressError>(())
+    /// ```
+    pub fn shared_with(&self, address: ListenAddress) -> Option<ListenAddress> {
+        let other: Vec<Taken> = Taken::one(address).into_iter().collect();
+        Taken::first_shared(&self.taken(), &other)
+    }
+
     /// Every port that these listeners can take.
     pub(crate) fn taken(&self) -> Vec<Taken> {
         let mut taken = self.brokers.taken();

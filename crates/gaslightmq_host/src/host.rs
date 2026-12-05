@@ -16,7 +16,7 @@ use gaslightmq_definition_api::{Definition, Store, StoreReadError, WriteBack};
 use gaslightmq_engine::{ArmError, DisarmError, EveryEvent, LiveEvents, NotOpenError, OpenSession, Recordings};
 #[cfg(feature = "upstream")]
 use gaslightmq_engine::{Engine, EngineConfiguration};
-use gaslightmq_environment::{EnvironmentName, Listeners, RecordingMode};
+use gaslightmq_environment::{EnvironmentName, ListenAddress, Listeners, RecordingMode};
 use gaslightmq_field::{ConnectionNumber, Endpoint};
 use gaslightmq_incident::{IncidentSupport, Support};
 use gaslightmq_journal::{Change, ChangeSource, JournalEntry, JournalEntryId};
@@ -45,10 +45,10 @@ use crate::holds::Holds;
 use crate::journaling::Uncounted;
 use crate::revisions::RuleRevisions;
 use crate::{
-    ArmRuleError, CallBacklog, CallSubscription, CloseSessionError, CreateDefinitionError, DeleteDefinitionError,
-    DisarmRuleError, EnvironmentConfiguration, EnvironmentStartError, Expects, FireRuleError, FollowCallsError,
-    HostChange, HostChanges, HostConfiguration, NotRunningError, ReadSentenceError, RuleHolder, RunId,
-    UpdateDefinitionError, journaling,
+    ArmRuleError, BackendConfiguration, CallBacklog, CallSubscription, CloseSessionError, CreateDefinitionError,
+    DeleteDefinitionError, DisarmRuleError, EnvironmentConfiguration, EnvironmentStartError, Expects, FireRuleError,
+    FollowCallsError, HostChange, HostChanges, HostConfiguration, NotRunningError, ReadSentenceError, RuleHolder,
+    RunId, UpdateDefinitionError, journaling,
 };
 
 mod capture;
@@ -61,7 +61,10 @@ mod recordings;
 mod reload;
 mod scenarios;
 mod scratch;
+#[cfg(feature = "simulated")]
+mod simulated;
 mod watch;
+mod world;
 
 pub use clients::EnvironmentClient;
 
@@ -220,6 +223,8 @@ pub struct Host<C: WorkspaceContext> {
 struct Running {
     proxy: Proxy,
     listeners: Listeners,
+    /// Where the built-in schema registry of the environment listens, when it has one: a listener too.
+    registry: Option<ListenAddress>,
     /// The live rules, by name. They stay in memory until someone keeps or deletes them, or the environment stops.
     live: BTreeMap<RuleName, Rule>,
     /// Who holds the pad of a rule, by the arming of the rule.
@@ -587,7 +592,8 @@ impl<C: WorkspaceContext> Host<C> {
         saved
     }
 
-    /// Starts an environment: its backend in front of the real cluster, and its proxy in front of the backend.
+    /// Starts an environment: its backend, in front of the real cluster or the broker of the environment, and its proxy
+    /// in front of the backend.
     ///
     /// Where `configuration` comes from is up to the caller:
     /// an environment of the workspace, or one that the flags of a command describe.
@@ -595,6 +601,10 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// The call waits until the backend knows the brokers of its cluster, and every endpoint has a listener.
     /// The proxy accepts connections from the moment the call returns.
+    ///
+    /// A broker starts from the world that it names, which the host reads from the workspace with its files, or from
+    /// the empty World when it names none. The built-in schema registry of the environment serves the subjects of
+    /// that World, from the moment the call returns.
     ///
     /// The start is a change: it takes the next number, and every rule has that revision in the environment until
     /// its definition or its state there changes. An environment that stops and starts again therefore gives every
@@ -606,9 +616,15 @@ impl<C: WorkspaceContext> Host<C> {
     ///
     /// - [`EnvironmentStartError::AlreadyRunning`] when an environment of that name runs.
     /// - [`EnvironmentStartError::SharedListener`] when a listener would take a port that an environment that runs
-    ///   has named on the same address.
-    /// - [`EnvironmentStartError::BackendNotStarted`] when the backend did not learn the brokers of its cluster,
+    ///   has named on the same address. The built-in schema registry of an environment is one of its listeners.
+    /// - [`EnvironmentStartError::RegistryAmongListeners`] when the built-in schema registry would take a port of
+    ///   the proxy of its own environment.
+    /// - `EnvironmentStartError::BackendNotStarted` when the backend did not learn the brokers of its cluster,
     ///   or the environment asks it for what it cannot do yet.
+    /// - [`EnvironmentStartError::WorldNotFound`] when the workspace does not have the world of the broker,
+    ///   [`EnvironmentStartError::WorldStoreFailed`] when the workspace could not hand it out with its files, and
+    ///   [`EnvironmentStartError::WorldDoesNotFit`] when it is no start of a World.
+    /// - [`EnvironmentStartError::RegistryNotStarted`] when the built-in schema registry could not listen.
     /// - [`EnvironmentStartError::ProxyNotStarted`] when an endpoint of the cluster got no listener.
     ///
     /// Nothing of the environment runs then.
@@ -617,14 +633,22 @@ impl<C: WorkspaceContext> Host<C> {
         let EnvironmentConfiguration {
             name,
             engine,
-            upstream,
+            backend,
             recording,
         } = configuration;
-        self.check_listeners(&name, &engine.listeners)?;
+        let registry = registry_of(&backend);
+        self.check_listeners(&name, &engine.listeners, registry)?;
 
         let listeners = engine.listeners.clone();
         let seed = engine.seed;
-        let proxy = self.start_in_front_of_cluster(&name, engine, upstream).await?;
+        let proxy = match backend {
+            #[cfg(feature = "upstream")]
+            BackendConfiguration::Upstream(upstream) => self.start_in_front_of_cluster(&name, engine, upstream).await?,
+            #[cfg(feature = "simulated")]
+            BackendConfiguration::Simulated(simulated) => {
+                self.start_in_front_of_broker(&name, engine, simulated).await?
+            }
+        };
         let traffic = Arc::new(Mutex::new(Watched::new(Traffic::new(self.traffic.clone()))));
         let revisions = Arc::new(Mutex::new(RuleRevisions::started(self.counter.clone())));
         let watching = tokio::spawn(watch::watch(
@@ -641,6 +665,7 @@ impl<C: WorkspaceContext> Host<C> {
             Running {
                 proxy,
                 listeners,
+                registry,
                 live: BTreeMap::new(),
                 holds: Holds::default(),
                 revisions,
@@ -1327,14 +1352,36 @@ impl<C: WorkspaceContext> Host<C> {
         }
     }
 
-    /// Refuses listeners that meet those of an environment that runs, and a name that runs already.
-    fn check_listeners(&self, name: &EnvironmentName, listeners: &Listeners) -> Result<(), EnvironmentStartError> {
+    /// Refuses a name that runs already, a built-in schema registry on a port of its own proxy, and listeners that
+    /// meet those of an environment that runs.
+    ///
+    /// The listeners of an environment are those of its proxy, and its built-in schema registry when it has one.
+    fn check_listeners(
+        &self,
+        name: &EnvironmentName,
+        listeners: &Listeners,
+        registry: Option<ListenAddress>,
+    ) -> Result<(), EnvironmentStartError> {
         let environments = self.environments();
         if environments.contains_key(name) {
             return Err(EnvironmentStartError::AlreadyRunning { name: name.clone() });
         }
+        if let Some(address) = registry.and_then(|registry| listeners.shared_with(registry)) {
+            return Err(EnvironmentStartError::RegistryAmongListeners {
+                name: name.clone(),
+                address,
+            });
+        }
         for (running_name, running) in environments.iter() {
-            if let Some(address) = listeners.shared_listener(&running.listeners) {
+            let shared = listeners
+                .shared_listener(&running.listeners)
+                .or_else(|| registry.and_then(|registry| running.listeners.shared_with(registry)))
+                .or_else(|| running.registry.and_then(|other| listeners.shared_with(other)))
+                .or_else(|| {
+                    let both = registry.zip(running.registry);
+                    both.and_then(|(registry, other)| registry.shares(&other).then_some(registry))
+                });
+            if let Some(address) = shared {
                 return Err(EnvironmentStartError::SharedListener {
                     name: name.clone(),
                     running: running_name.clone(),
@@ -1381,6 +1428,19 @@ fn caught_up<T>(running: &mut Running, change: impl FnOnce(&mut Running, &mut Ru
     let taken = running.proxy.rules().take_steps();
     let uncounted = journaling::catch_up(&mut revisions, &taken, running.proxy.journal());
     (change(running, &mut revisions), uncounted)
+}
+
+/// Where the built-in schema registry of an environment listens, when it has one.
+fn registry_of(backend: &BackendConfiguration) -> Option<ListenAddress> {
+    match backend {
+        #[cfg(feature = "upstream")]
+        BackendConfiguration::Upstream(_) => None,
+        #[cfg(feature = "simulated")]
+        BackendConfiguration::Simulated(simulated) => simulated
+            .schema_registry
+            .as_ref()
+            .map(|registry| ListenAddress::from(registry.listen)),
+    }
 }
 
 /// Writes which environments run.

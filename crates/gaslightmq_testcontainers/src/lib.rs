@@ -94,8 +94,8 @@
 //!
 //! # What is not here yet
 //!
-//! - **Brokers.** GaslightMQ runs no broker yet, so a test starts a proxy in front of a real cluster alone.
-//!   A proxy in front of a broker arrives with `gmq start --simulated`.
+//! - **Brokers.** This crate starts no proxy in front of a broker yet, so a test starts a proxy in front of a real
+//!   cluster alone. A proxy in front of a broker arrives with `gmq start --simulated`.
 //! - **Clients on the machine and on the network at once.** The proxy has one set of listeners, which serves either
 //!   the clients on the machine through the published ports, or those on the network under its hostname. Both at
 //!   once arrives with a proxy of several listeners.
