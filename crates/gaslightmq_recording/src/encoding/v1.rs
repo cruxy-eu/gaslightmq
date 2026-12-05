@@ -616,9 +616,9 @@ pub(crate) enum Change {
     ClockSpeedSet {
         speed: u32,
     },
-    /// Came to version 1 after v0.2.0. How far the clock stepped, in milliseconds.
+    /// Came to version 1 after v0.2.0. How far the clock stepped.
     ClockStepped {
-        by: u64,
+        by: Millis,
     },
 }
 
