@@ -12,6 +12,7 @@
 //! | [`Frame`] | The zero byte and the [`SchemaId`] in front of a record with a schema. |
 //! | [`Subjects`] | The subjects of a World, each a [`Subject`] with its schema and the ID of that schema. |
 //! | [`Draws`] | The draws of one record, from which a schema makes up a value. |
+//! | [`ValueType`] | What a value can be at each place of a record, known without making it: [`Schema::fits_every`] checks it. |
 //!
 //! A topic of the format `json` without a schema writes [`Value::to_json`], and nothing in front of it.
 //! A topic with a schema writes the [`Frame`] of its subject's ID, and then [`Schema::encode`] of the value.
@@ -59,6 +60,7 @@ mod protobuf;
 mod schema;
 mod subjects;
 mod value;
+mod value_type;
 
 pub use frame::{Format, FormatError, Frame, FrameError, MessagePlace, SchemaId};
 pub use json::{JsonError, JsonLimits};
@@ -66,3 +68,4 @@ pub use made_up::Draws;
 pub use schema::{DecodeError, Misfit, Schema, SchemaError};
 pub use subjects::{Subject, SubjectName, SubjectNameError, Subjects, SubjectsError};
 pub use value::{Number, NumberError, Value, ValuePath};
+pub use value_type::ValueType;

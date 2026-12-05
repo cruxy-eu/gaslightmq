@@ -418,6 +418,8 @@ Consumers find the schema in a [schema registry](../architecture/backends.md#sch
   The types of a template are known without making a record: each placeholder has its type, and the rest is JSON.
   The validation checks that every record of the template fits the schema, and names the field that does not.
   A whole number fits a field that holds decimals.
+  `{{offset}}`, `{{seq}}` and `{{timestamp}}` are whole numbers from 0 up to the highest offset, 2⁶³ − 1, so none of them fits a field of 32 bits.
+  `{{number}}` is a number from its low bound to its high one, `{{pick}}` is one of the items of its list, and a string with more than a placeholder is text of its form.
 - **Only the value has a schema.**
   The key of a record is text.
 
@@ -614,7 +616,8 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `configs` | None. | The properties of the topic that differ from their defaults, by their names in Kafka. |
 | `records` | None: the topic starts empty. | [Where its records come from](#records). |
 
-A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property that the broker does not act on.
+A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property of the cluster that the broker does not act on.
+A topic takes every property of a topic of Kafka, as the broker takes it from a client: it acts on [three](../architecture/backends.md#the-configuration-of-a-simulated-cluster) and keeps the rest, and a name that Kafka does not know or a value that Kafka refuses is a reading error.
 A world reads as the start of a World, or it does not read:
 a template that its file does not hold, a list that nobody names and a schema that a template does not fit are errors of the world,
 each with the path of its key.

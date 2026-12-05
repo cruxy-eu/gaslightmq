@@ -1,11 +1,17 @@
 //! The World: the state of a simulated cluster, its start, and how each incident changes it.
+//! Also the world definition, the store of the worlds, and reading a definition with its files into the start of a
+//! World.
 //!
 //! | Type | Is |
 //! |---|---|
+//! | [`WorldDefinition`], [`TopicDefinition`], [`Brokers`] | A world definition, as a person writes it in the file of a world: its topics and its broker nodes. |
+//! | [`WorldName`], [`WorldTitle`] | The name and the title of a world. |
+//! | [`WorldStore`], [`WorldFiles`] | What keeps the worlds and hands out the files that a world names, and those files. |
+//! | [`ReadWorld`] | A world definition read with its files: the start of a World, its virtual topics and its subjects. |
 //! | [`World`] | The state of a simulated cluster: nodes, topics, partitions, logs, groups and producers. |
 //! | [`WorldStart`], [`TopicStart`], [`TopicRecords`], [`StoredLog`] | The start of a World, as its definition gives it. |
 //! | [`Node`], [`NodeState`], [`EndpointState`] | A broker node, whether it is live, unresponsive or down, and whether its endpoint is open. |
-//! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`] | The properties of the cluster and of a topic, as Kafka names them. |
+//! | [`ClusterConfigs`], [`TopicConfigs`], [`TimestampType`], [`ConfigType`] | The properties of the cluster and of a topic, as Kafka names them, and the types of their values. |
 //! | [`Topic`], [`RecordSource`], [`Placement`] | A topic, where its records come from, and where the replicas of a new topic go. |
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
 //! | [`Log`], [`Stretch`], [`StoredBatch`] | The log of a partition: its start, its end, and where its records lie. |
@@ -14,6 +20,9 @@
 //!
 //! | Error | Says |
 //! |---|---|
+//! | [`WorldReadError`], [`WorldMisfit`] | Why a world definition does not read: everything that does not fit, each with the path of its key. |
+//! | [`WorldNameError`], [`WorldTitleError`], [`BrokersError`] | Why a value of a world definition is not valid. |
+//! | [`TopicConfigError`] | Why a property of a topic cannot be set, in the words of Kafka. |
 //! | [`WorldStartError`] | Why a [`WorldStart`] does not start a World. |
 //! | [`ImpossibleIncident`] | Why an incident cannot happen in the World as it is. |
 //! | [`TopicCreationError`] | Why the World creates no topic. |
@@ -44,23 +53,43 @@
 //! assert_eq!(world.partition(&partition).and_then(|partition| partition.leader()), None);
 //! ```
 //!
+//! # Features
+//!
+//! | Feature | Gives |
+//! |---|---|
+//! | `serde` | The written form of a world definition, as the file of a world holds it. |
+//! | `memory` | `MemoryWorldStore`: the worlds in memory, with the files that the store was handed. |
+//!
 //! # No IO
 //!
-//! The crate is sans-IO: no async code, no IO, no clock and no randomness.
+//! The crate is sans-IO: no IO, no clock and no randomness.
 //! Whatever needs the current instant takes it as an argument.
+//! The one async code is the module `store`, which awaits the store it is handed, and nothing else.
+//! A world reads no file: a [`WorldStore`] hands out the files that a world names.
 
 mod cluster;
 mod config;
+mod definition;
+mod files;
 mod group;
 mod incident;
 mod log;
+mod name;
 mod producer;
+mod read;
+#[cfg(feature = "serde")]
+mod serde;
 mod start;
+mod store;
 mod topic;
 mod world;
 
 pub use cluster::{EndpointState, Node, NodeState};
-pub use config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+pub use config::{
+    ClusterConfigs, ConfigType, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigError, TopicConfigs,
+};
+pub use definition::{Brokers, BrokersError, TopicDefinition, WorldDefinition};
+pub use files::WorldFiles;
 pub use group::{
     Assignment, ClassicGroup, ClassicGroupState, ClassicJoin, ClassicMember, ClassicProtocol, CommittedOffset,
     ConsumerGroup, ConsumerGroupState, ConsumerMember, Generation, Group, GroupEpoch, GroupMembers, MemberEpoch,
@@ -68,7 +97,26 @@ pub use group::{
 };
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};
+pub use name::{WorldName, WorldNameError, WorldTitle, WorldTitleError};
 pub use producer::{PRODUCER_BATCHES_RETAINED, Producer, ProducerBatch, Producers};
+pub use read::{ReadWorld, WorldMisfit, WorldReadError};
 pub use start::{StoredLog, TopicRecords, TopicStart, WorldStart, WorldStartError};
+#[cfg(feature = "memory")]
+pub use store::MemoryWorldStore;
+pub use store::WorldStore;
 pub use topic::{Partition, PartitionCreationError, Placement, RecordSource, Topic, TopicCreationError};
 pub use world::World;
+
+/// The world definition, its store, and reading it.
+///
+/// Import it whole wherever code works with world definitions, next to the prelude of the store contract.
+pub mod prelude {
+    #[cfg(feature = "memory")]
+    #[doc(no_inline)]
+    pub use crate::MemoryWorldStore;
+    #[doc(no_inline)]
+    pub use crate::{
+        Brokers, BrokersError, ReadWorld, TopicDefinition, WorldDefinition, WorldFiles, WorldMisfit, WorldName,
+        WorldNameError, WorldReadError, WorldStore, WorldTitle, WorldTitleError,
+    };
+}

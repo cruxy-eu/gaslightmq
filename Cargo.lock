@@ -2836,11 +2836,33 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "futures",
  "gaslightmq_clock",
+ "gaslightmq_definition_api",
+ "gaslightmq_definition_memory",
+ "gaslightmq_definition_text",
  "gaslightmq_incident",
  "gaslightmq_kernel",
+ "gaslightmq_resource",
+ "gaslightmq_schema",
  "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "gaslightmq_world_conformance"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "gaslightmq_definition_conformance",
+ "gaslightmq_kernel",
+ "gaslightmq_virtual_log",
+ "gaslightmq_world",
 ]
 
 [[package]]
