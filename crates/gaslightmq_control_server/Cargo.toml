@@ -18,7 +18,7 @@ gaslightmq_clock_waitable.workspace = true
 gaslightmq_control_api.workspace = true
 gaslightmq_definition_api.workspace = true
 gaslightmq_engine.workspace = true
-gaslightmq_host.workspace = true
+gaslightmq_host = { workspace = true, features = ["upstream", "simulated"] }
 gaslightmq_quick_inject.workspace = true
 # What a recording is and how it ended, which the server says in the words of the control plane.
 gaslightmq_recording.workspace = true

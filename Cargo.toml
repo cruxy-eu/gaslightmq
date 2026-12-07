@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/gaslightmq",
     "crates/gaslightmq_backend",
     "crates/gaslightmq_backend_upstream",
     "crates/gaslightmq_broker",
@@ -91,7 +92,8 @@ gaslightmq_engine = { path = "crates/gaslightmq_engine" }
 gaslightmq_environment = { path = "crates/gaslightmq_environment" }
 gaslightmq_environment_conformance = { path = "crates/gaslightmq_environment/conformance" }
 gaslightmq_field = { path = "crates/gaslightmq_field" }
-gaslightmq_host = { path = "crates/gaslightmq_host" }
+# No default features: each crate that builds with the host names the backends it runs, `upstream` and `simulated`.
+gaslightmq_host = { path = "crates/gaslightmq_host", default-features = false }
 gaslightmq_incident = { path = "crates/gaslightmq_incident" }
 gaslightmq_index = { path = "crates/gaslightmq_index" }
 gaslightmq_journal = { path = "crates/gaslightmq_journal" }

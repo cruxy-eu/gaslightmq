@@ -1807,6 +1807,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaslightmq"
+version = "0.2.2"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "gaslightmq_backend",
+ "gaslightmq_backend_upstream",
+ "gaslightmq_broker",
+ "gaslightmq_control_api",
+ "gaslightmq_control_client",
+ "gaslightmq_control_server",
+ "gaslightmq_definition_api",
+ "gaslightmq_engine",
+ "gaslightmq_host",
+ "gaslightmq_kafka_client_native",
+ "gaslightmq_lie_api",
+ "gaslightmq_lie_refusal",
+ "gaslightmq_quick_inject",
+ "gaslightmq_recording",
+ "gaslightmq_recording_compression",
+ "gaslightmq_recording_segments",
+ "gaslightmq_recording_segments_fs",
+ "gaslightmq_schema",
+ "gaslightmq_schema_registry",
+ "gaslightmq_session",
+ "gaslightmq_test_kafka",
+ "gaslightmq_traffic",
+ "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_workspace",
+ "gaslightmq_workspace_fs",
+ "gaslightmq_world",
+ "getrandom 0.4.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "gaslightmq_backend"
 version = "0.2.2"
 dependencies = [

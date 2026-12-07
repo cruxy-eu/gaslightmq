@@ -184,15 +184,17 @@ flowchart LR
 - **A process can run without a control plane.**
   Its environments are then set up by flags and files alone.
 
-A library user creates the same two shapes in a program of their own:
+A library user starts a proxy in front of a real cluster, or a proxy in front of a broker, in a program of their own, with the [facade](crates.md#the-facade):
 
 ```rust
 let staging = gaslightmq::Proxy::in_front_of(cluster).start().await?;
 let fake = gaslightmq::Broker::of(world).start().await?;
 ```
 
+A `Proxy` of the facade is a proxy in front of a real cluster, as `gmq start --upstream` starts one.
 A `Broker` of the facade is a proxy with a broker behind it, as `gmq start --simulated` starts one.
-The sketch shows the shape of the interface, not its final names.
+Each is one environment in a process of its own, and each hands out its host, through which the program arms rules, runs scenarios and reads the World.
+A program that runs several environments of a workspace starts them with `gaslightmq::Host::in_workspace`.
 
 ## Deployment shapes
 
