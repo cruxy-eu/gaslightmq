@@ -1,8 +1,8 @@
 //! What the UI is configured with.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 
-use gaslightmq_control_api::clock::TimeSpan;
+use gaslightmq_control_api::clock::{Speed, TimeSpan};
 use gaslightmq_control_api::field::Field;
 
 /// What the UI is configured with.
@@ -84,6 +84,20 @@ pub struct UiConfiguration {
     /// Over how many intervals of the statistics the connections of Live traffic show their calls, as a bar each.
     /// The UI keeps no more than `stats_kept` statistics, so a larger number shows that many at most.
     pub activity_intervals: NonZeroUsize,
+    /// Ours. Default: paused, real time, ten times and sixty times.
+    ///
+    /// The speeds that the World view offers for the clock of a broker, in the order of its control.
+    pub clock_speeds: Vec<Speed>,
+    /// Ours. Default: 30 seconds.
+    ///
+    /// How far the step button of the World view moves the clock of a broker.
+    /// A step is longer than nothing, so a step of no time leaves the view without the button.
+    pub clock_step: TimeSpan,
+    /// Ours. Default: 25 records.
+    ///
+    /// How many records the World view asks for in one page of the preview of a partition.
+    /// The process gives at most its `world.preview_records` in one answer, 100 until someone sets it.
+    pub records_previewed: NonZeroU32,
 }
 
 impl Default for UiConfiguration {
@@ -102,6 +116,9 @@ impl Default for UiConfiguration {
             selector_ticked_first: vec![Field::Api, Field::ClientId, Field::Topic],
             pattern_separators: vec!['.', '-', '_'],
             activity_intervals: NonZeroUsize::new(14).expect("14 is no zero"),
+            clock_speeds: vec![Speed::PAUSED, Speed::REAL_TIME, Speed::times(10), Speed::times(60)],
+            clock_step: TimeSpan::from_secs(30),
+            records_previewed: NonZeroU32::new(25).expect("25 is no zero"),
         }
     }
 }

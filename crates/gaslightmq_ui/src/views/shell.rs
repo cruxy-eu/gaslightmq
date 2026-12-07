@@ -16,7 +16,9 @@ use crate::style::{
     BUTTON_GHOST, BUTTON_PRIMARY, ICON_BUTTON, MENU, MENU_ITEM, MENU_SECTION, SEGMENT, SEGMENT_ON, SEGMENTS,
 };
 use crate::theme::ThemeChoice;
+use crate::views::world::read_world;
 use crate::views::{CaptureSheet, QuickInject, RecordButton};
+use crate::world::WorldDetail;
 
 /// The title of a part of the sidebar.
 const SECTION: &str = "flex items-center gap-1.5 px-2 pt-4 pb-1.25 text-caption font-medium text-subtle";
@@ -117,6 +119,12 @@ fn Sidebar() -> Element {
                 .as_ref()
                 .map_or_else(|| "active".to_owned(), ToString::to_string)
         });
+    // The World view is there only for an environment with a broker, and says how many topics its World has.
+    let world = live.shown_with_world().map(|running| {
+        live.world()
+            .state(&running.environment)
+            .map(|world| world.topics.len().to_string())
+    });
     rsx! {
         aside { class: "flex min-h-0 w-56.5 shrink-0 flex-col px-2 py-2.5",
             div { class: "mb-2.5 flex h-8 items-center gap-2 pr-1 pl-1.5",
@@ -142,14 +150,15 @@ fn Sidebar() -> Element {
             NavLink { to: Route::Pads {}, on: matches!(route, Route::Pads {}), shape: Shape::Grid, label: "Pads", count: None }
             NavLink { to: Route::Scenarios {}, on: matches!(route, Route::Scenarios {}), shape: Shape::Play, label: "Scenarios", count: scenario }
             NavLink { to: Route::Journal {}, on: matches!(route, Route::Journal {}), shape: Shape::Book, label: "Journal", count: entries }
+            if let Some(topics) = world {
+                NavLink { to: Route::World {}, on: matches!(route, Route::World {}), shape: Shape::Globe, label: "World", count: topics }
+            }
             if !clients.is_empty() {
                 div { class: SECTION, "Clients" }
                 for (client, connections) in clients {
                     ClientLink { key: "{client}", client, connections }
                 }
             }
-            div { class: SECTION, "Later" }
-            Later { shape: Shape::Globe, label: "World" }
             div { class: "mt-auto flex flex-col gap-2 px-0.5 pt-3.5 pb-0.5",
                 ActiveScenario {}
                 Unsaved {}
@@ -162,10 +171,11 @@ fn Sidebar() -> Element {
 }
 
 /// Reads what the views show beside the live stream, whenever the tab needs it: the journal of the environment
-/// shown, the list of the recordings, and what each recording is. It draws nothing.
+/// shown, the list of the recordings, what each recording is, and the World of an environment with a broker, whose
+/// clock every view shows. It draws nothing.
 ///
 /// Each is read once until its answer comes, and again when the live stream says that the tab is behind: a new
-/// snapshot, or a recording that started or stopped.
+/// snapshot, a recording that started or stopped, or a World that changed.
 #[component]
 fn Readers() -> Element {
     let ui = use_context::<Ui>();
@@ -180,7 +190,14 @@ fn Readers() -> Element {
             .filter(|environment| live.journals().wants_reading(environment));
         let list = live.recordings().wants_listing();
         let open = live.recordings().wants_opening();
+        let world = live
+            .shown_with_world()
+            .map(|running| running.environment.clone())
+            .filter(|environment| live.world().wants_reading(environment, WorldDetail::Changes));
         drop(live);
+        if let Some(environment) = world {
+            read_world(&ui, &environment, WorldDetail::Changes);
+        }
         if let Some(environment) = journal {
             read_journal(&ui, &environment);
         }
@@ -312,17 +329,6 @@ fn ActiveScenario() -> Element {
     }
 }
 
-/// An entry of a view that arrives in a later step.
-#[component]
-fn Later(shape: Shape, label: &'static str) -> Element {
-    rsx! {
-        div { class: "flex h-7 items-center gap-2.25 whitespace-nowrap px-2 text-faint", title: "Arrives in a later step",
-            Icon { shape, size: 15 }
-            "{label}"
-        }
-    }
-}
-
 /// The changes that nobody saved yet, and the button that saves them, while the workspace writes on save.
 ///
 /// A workspace that writes each change has nothing to save, and shows nothing here. The save writes every change in
@@ -426,6 +432,11 @@ fn Switcher() -> Element {
         },
     );
     let runs = shown.as_ref().is_some_and(|name| process.runs(name));
+    // A clock that does not run at real time says so in every view: the clients still live in real time.
+    let pace = shown
+        .as_ref()
+        .and_then(|name| live.world().clock(name))
+        .and_then(|clock| clock.pace());
     let environments = process.definitions().environments.clone();
     let running: Vec<EnvironmentName> = process
         .environments()
@@ -440,6 +451,11 @@ fn Switcher() -> Element {
                 onclick: move |_| open.toggle(),
                 i { class: if runs { "size-1.75 shrink-0 rounded-full bg-armed ring-3 ring-armed/15" } else { "size-1.75 shrink-0 rounded-full bg-subtle" } }
                 span { class: "flex-1 truncate text-left", "{label}" }
+                if let Some(pace) = pace {
+                    span { class: "shrink-0 rounded bg-warning/15 px-1.25 font-mono text-micro font-medium text-warning", title: "The clock of the broker does not run at real time. The clients of the environment still do.",
+                        "{pace}"
+                    }
+                }
                 Icon { shape: Shape::Chevron, size: 11 }
             }
             if open() {

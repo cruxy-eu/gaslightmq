@@ -42,8 +42,11 @@
 //! history of a rule is. The module [`recordings`] holds the recordings of the process as the tab listed and opened
 //! them, and the query of the one someone opened. The module [`clients`] holds what the Clients view decides: the
 //! clients of the environment shown as the tab listed them, the board with one column per scope, and the update that
-//! a drop of a rule on another column sends; it also gives each client the colour it shows in. The module [`text`]
-//! writes times and the values of a call.
+//! a drop of a rule on another column sends; it also gives each client the colour it shows in. The module [`world`]
+//! holds what the World view decides, for an environment with a broker: the World as the tab read it last, and when it
+//! reads it again, the requests that set and step the clock, the incidents that a partition, a topic and a group offer
+//! by hand, and the pages of the preview of a partition. The module [`text`] writes times, counts and the values of a
+//! call.
 //!
 //! # The live stream
 //!
@@ -71,6 +74,9 @@
 //! `undo`. Every change of the UI expects the run and the revision that the tab shows, and an undo expects what the
 //! tab left. When someone else changed the same thing since, the control plane refuses the undo, the tab drops the
 //! step, and says so.
+//!
+//! Undo reverses what someone set, and never what happened: an incident by hand, a change of the clock of a broker
+//! and a world that someone saved or seeded leave no step.
 
 pub mod call_selector;
 pub mod clients;
@@ -91,6 +97,7 @@ pub mod selectors;
 pub mod text;
 mod theme;
 mod traffic;
+pub mod world;
 
 mod app;
 mod browser;
