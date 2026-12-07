@@ -928,6 +928,7 @@ version = "0.2.2"
 dependencies = [
  "gaslightmq_control_api",
  "gaslightmq_control_client",
+ "serde_json",
  "testcontainers",
  "thiserror",
  "tokio",
@@ -1722,6 +1723,7 @@ name = "orders"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gaslightmq_control_api",
  "gaslightmq_kafka_client_api",
  "gaslightmq_kafka_client_native",
  "gaslightmq_test_kafka",

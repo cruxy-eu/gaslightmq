@@ -1,4 +1,5 @@
-//! What `gmq start --upstream` prints once it runs, read line by line: its run first, and `ready` last.
+//! What `gmq start` prints once it runs, in front of a real cluster or of a broker, read line by line: its run first,
+//! and `ready` last.
 //!
 //! ```text
 //! run 4be0643f1d98573b97cdca98a65347dd

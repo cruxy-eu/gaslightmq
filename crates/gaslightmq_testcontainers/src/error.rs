@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gaslightmq_control_client::PrepareError;
+use gaslightmq_control_client::{PrepareError, ReadDefinitionError};
 
 use crate::image::{GaslightMqImage, GaslightMqImageError};
 
@@ -35,6 +35,20 @@ pub enum GaslightMqContainerStartError {
     /// The workspace of the test could not be read, so nothing was copied into a container. `reason` says why.
     #[error("the workspace in {} cannot be read: {reason}", .directory.display())]
     WorkspaceUnreadable { directory: PathBuf, reason: String },
+    /// The world that the test wrote is no world that a file holds: its text is no map of YAML, or it names its world
+    /// with something that is no world name. `error` names the path of the key. No container started.
+    ///
+    /// A world that reads here and is no start of a World, such as one with no broker node, is read by the process:
+    /// it ends, and [`NotReady`](Self::NotReady) holds what it wrote about the file.
+    #[error("the world that the test wrote does not read: {error}")]
+    WorldUnreadable { error: ReadDefinitionError },
+    /// The workspace of the test holds `file` already, which is where the world that the test wrote goes: both are
+    /// the world of one name. No container started.
+    #[error(
+        "the workspace in {} holds {file} already, where the world that the test wrote goes",
+        .directory.display()
+    )]
+    WorldFileTaken { directory: PathBuf, file: String },
     /// The container never ran: the machine runs no containers, or it refused this one, so whoever runs the test
     /// sets the machine up. `reason` says why.
     #[error("the container of GaslightMQ did not start: {reason}")]
