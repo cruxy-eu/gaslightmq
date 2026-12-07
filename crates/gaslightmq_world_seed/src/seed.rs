@@ -9,18 +9,29 @@ use gaslightmq_world::{Brokers, TopicDefinition, WorldDefinition, WorldName, Wor
 
 use crate::seen::Shown;
 
-/// What someone asks of a seed: the name and the title of the new world, and whether its topics take the records
-/// of the recording.
+/// What a seed takes of its recording.
+///
+/// A seed asks for it, and the answer says what the seed took: a recording that is metadata-only holds no records,
+/// so a seed that asks for them takes the structure alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SeedTakes {
+    /// The structure of the cluster alone: its brokers, its topics and its groups. Every topic starts empty.
+    Structure,
+    /// The structure, and the recorded records: every topic names the recording as the source of its records.
+    StructureAndRecords,
+}
+
+/// What someone asks of a seed: the name and the title of the new world, and what it takes of the recording.
 ///
 /// [`read`](WorldSeed::read) reads a recording into the world definition that the seed asks for.
 ///
 /// ```
-/// use gaslightmq_world_seed::WorldSeed;
+/// use gaslightmq_world_seed::{SeedTakes, WorldSeed};
 ///
 /// let seed = WorldSeed::new("staging-copy".parse().expect("a world name"));
 ///
 /// assert_eq!(seed.title, None);
-/// assert!(!seed.records);
+/// assert_eq!(seed.takes, SeedTakes::Structure);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldSeed {
@@ -28,25 +39,27 @@ pub struct WorldSeed {
     pub name: WorldName,
     /// The title of the new world, or `None` for a world without one.
     pub title: Option<WorldTitle>,
-    /// Whether the topics of the world take their records from the recording.
-    /// A recording that is metadata-only holds none, and gives the structure alone.
-    pub records: bool,
+    /// What the world takes of the recording: its structure, or its structure and its records.
+    pub takes: SeedTakes,
 }
 
 impl WorldSeed {
-    /// A seed of a world of that name, without a title and without the records of the recording.
+    /// A seed of a world of that name, without a title, which takes the structure of the recording alone.
     pub fn new(name: WorldName) -> Self {
         Self {
             name,
             title: None,
-            records: false,
+            takes: SeedTakes::Structure,
         }
     }
 
     /// The world definition that this seed asks for, from what a recording says of itself, what its calls showed
     /// of the cluster, and what the facets of its index say that the calls named.
     pub(crate) fn definition(&self, recording: &Description, shown: &Shown, facets: &Facets) -> SeededWorld {
-        let records = self.records && recording.mode.keeps_records();
+        let took = match self.takes {
+            SeedTakes::StructureAndRecords if recording.mode.keeps_records() => SeedTakes::StructureAndRecords,
+            SeedTakes::StructureAndRecords | SeedTakes::Structure => SeedTakes::Structure,
+        };
         let mut definition = WorldDefinition::new(self.name.clone()).starting_at(recording.started);
         if let Some(title) = &self.title {
             definition = definition.with_title(title.clone());
@@ -68,7 +81,9 @@ impl WorldSeed {
             if let Some(replication) = topic.replication {
                 defined = defined.with_replication(replication);
             }
-            if records && let Ok(from_the_recording) = Records::new(Source::Recording(recording.id())) {
+            if took == SeedTakes::StructureAndRecords
+                && let Ok(from_the_recording) = Records::new(Source::Recording(recording.id()))
+            {
                 defined = defined.with_records(from_the_recording);
             }
             definition = definition.with_topic(defined);
@@ -78,7 +93,7 @@ impl WorldSeed {
                 definition = definition.with_group(group.clone());
             }
         }
-        SeededWorld { definition, records }
+        SeededWorld { definition, took }
     }
 }
 
@@ -94,12 +109,12 @@ fn named(facets: &Facets, field: Field) -> Vec<&FieldValue> {
     values
 }
 
-/// The world definition that a [seed](WorldSeed) made from a recording, and whether it got the records.
+/// The world definition that a [seed](WorldSeed) made from a recording, and what it took of the recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeededWorld {
     /// The world definition: the start, the brokers, the topics and the groups that the recording showed.
     pub definition: WorldDefinition,
-    /// Whether the topics of the world take their records from the recording: the seed asked for them, and the
-    /// recording holds them.
-    pub records: bool,
+    /// What the world took of the recording. It took the records when the seed asked for them and the recording
+    /// holds them: a recording that is metadata-only holds none.
+    pub took: SeedTakes,
 }

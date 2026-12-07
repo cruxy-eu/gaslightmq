@@ -5,13 +5,12 @@
 //! frame of its request and the truth that the cluster answered with. It then reads the recording as the host
 //! does: a seed with the facets of an index of the same calls, and the records as the logs of a World.
 
-use std::num::NonZeroU32;
-
 use anyhow::Context;
 use bytes::Bytes;
 use futures::executor::block_on;
 use gaslightmq_call::prelude::*;
 use gaslightmq_clock::Instant;
+use gaslightmq_definition_text::DefinitionText;
 use gaslightmq_environment::RecordingMode;
 use gaslightmq_field::prelude::*;
 use gaslightmq_incident::PartitionCount;
@@ -20,7 +19,6 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_recording::prelude::*;
 use gaslightmq_recording_conformance::MemoryStorage;
 use gaslightmq_selector::EffectiveSelector;
-use gaslightmq_virtual_log::{Records, Source};
 use gaslightmq_wire::messages::fetch_response::{FetchableTopicResponse, PartitionData};
 use gaslightmq_wire::messages::metadata_response::{
     MetadataResponseBroker, MetadataResponsePartition, MetadataResponseTopic,
@@ -33,8 +31,8 @@ use gaslightmq_wire::messages::{
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Offset as WireOffset, Record, RecordBatch, Request, Response};
-use gaslightmq_world::{Brokers, StoredLog, TopicDefinition, TopicRecords, WorldDefinition};
-use gaslightmq_world_seed::{RecordedRecords, RecordedRecordsError, WorldSeed};
+use gaslightmq_world::{StoredLog, TopicRecords, WorldDefinition};
+use gaslightmq_world_seed::{RecordedRecords, RecordedRecordsError, SeedTakes, WorldSeed};
 
 /// The recording of every test: its environment, and the instant at which it started.
 const STAGING_PROXY: &str = "staging-proxy";
@@ -44,14 +42,50 @@ const STARTED: &str = "2026-11-21T14:02:11.527Z";
 const STAGING_COPY: &str = "staging-copy";
 const STAGING_COPY_TITLE: &str = "Staging, as recorded on 21 November";
 
+/// What the file of that world holds when the seed took the records of a full recording.
+///
+/// The world starts when the recording started, with the brokers that the answer to Metadata named. It has the
+/// topics that a call named and the cluster knew, in the order of their names: `payments` is known and nobody named
+/// it, and `__consumer_offsets` is the cluster's own. No answer to Metadata told of the audit log, so it has the
+/// partitions that the cluster answered on, and the replication of the cluster.
+const STAGING_COPY_WITH_RECORDS: &str = "\
+name: staging-copy
+title: Staging, as recorded on 21 November
+start: 2026-11-21T14:02:11.527Z
+brokers: [1, 2, 3]
+topics:
+  - name: audit.log
+    partitions: 3
+    records:
+      recording: staging-proxy.2026-11-21T14-02-11.527Z
+  - name: orders.eu
+    partitions: 6
+    replication: 3
+    records:
+      recording: staging-proxy.2026-11-21T14-02-11.527Z
+groups:
+  - name: analytics-etl
+";
+
+/// What the file of that world holds when the recording is metadata-only: the structure alone, and no source of
+/// records.
+const STAGING_COPY_STRUCTURE: &str = "\
+name: staging-copy
+start: 2026-11-21T14:02:11.527Z
+brokers: [1, 2, 3]
+topics:
+  - name: orders.eu
+    partitions: 6
+    replication: 3
+";
+
 /// The brokers of the recorded cluster.
 const BROKERS: [u16; 3] = [1, 2, 3];
 
-/// The topic of the orders: six partitions, each with a replica on every broker, and the ID that the cluster gave
-/// the topic.
+/// The topic of the orders: six partitions, each with a replica on every broker of the cluster, and the ID that the
+/// cluster gave the topic.
 const ORDERS_EU: &str = "orders.eu";
 const PARTITIONS_OF_ORDERS_EU: u32 = 6;
-const REPLICAS_OF_ORDERS_EU: u32 = 3;
 const ID_OF_ORDERS_EU: [u8; 16] = [7; 16];
 
 /// A topic that the cluster knows and no call names, and a topic of the cluster's own, each with one partition
@@ -65,7 +99,6 @@ const ONE_PARTITION: u32 = 1;
 /// A topic that the recording saw no answer to Metadata for: the cluster answered a Produce on its partition 2.
 const AUDIT_LOG: &str = "audit.log";
 const PARTITION_OF_AUDIT_LOG: u16 = 2;
-const PARTITIONS_OF_AUDIT_LOG: u32 = 3;
 
 /// The group of the consumer of the recording.
 const ANALYTICS_ETL: &str = "analytics-etl";
@@ -297,7 +330,7 @@ fn a_seed_gets_the_brokers_the_topics_and_the_groups_that_its_recording_shows() 
     let seed = WorldSeed {
         name: STAGING_COPY.parse()?,
         title: Some(STAGING_COPY_TITLE.parse()?),
-        records: true,
+        takes: SeedTakes::StructureAndRecords,
     };
 
     let seeded = block_on(async {
@@ -306,31 +339,9 @@ fn a_seed_gets_the_brokers_the_topics_and_the_groups_that_its_recording_shows() 
         anyhow::Ok(seed.read(&reader, &facets).await?)
     })?;
 
-    // The world starts when the recording started, with the brokers that the answer to Metadata named.
-    // It has the topics that a call named and the cluster knew, in the order of their names: `payments` is known
-    // and nobody named it, and `__consumer_offsets` is the cluster's own.
-    let recording = description(RecordingMode::Full)?.id();
-    let from_the_recording = || Records::new(Source::Recording(recording.clone()));
-    let as_recorded = WorldDefinition::new(STAGING_COPY.parse()?)
-        .with_title(STAGING_COPY_TITLE.parse()?)
-        .starting_at(STARTED.parse()?)
-        .with_brokers(Brokers::list(BROKERS.map(BrokerId::from))?)
-        // No answer to Metadata told of the audit log: it has the partitions that the cluster answered on, and the
-        // replication of the cluster.
-        .with_topic(
-            TopicDefinition::new(AUDIT_LOG.parse()?)
-                .with_partitions(PartitionCount::new(PARTITIONS_OF_AUDIT_LOG)?)
-                .with_records(from_the_recording()?),
-        )
-        .with_topic(
-            TopicDefinition::new(ORDERS_EU.parse()?)
-                .with_partitions(PartitionCount::new(PARTITIONS_OF_ORDERS_EU)?)
-                .with_replication(NonZeroU32::new(REPLICAS_OF_ORDERS_EU).context("a topic has a replica")?)
-                .with_records(from_the_recording()?),
-        )
-        .with_group(ANALYTICS_ETL.parse()?);
+    let as_recorded: WorldDefinition = DefinitionText::new(STAGING_COPY_WITH_RECORDS).read()?;
     assert_eq!(seeded.definition, as_recorded);
-    assert!(seeded.records);
+    assert_eq!(seeded.took, SeedTakes::StructureAndRecords);
     Ok(())
 }
 
@@ -340,7 +351,7 @@ fn a_seed_of_a_metadata_only_recording_gets_the_structure_alone() -> anyhow::Res
     let seed = WorldSeed {
         name: STAGING_COPY.parse()?,
         title: None,
-        records: true,
+        takes: SeedTakes::StructureAndRecords,
     };
 
     let (seeded, records) = block_on(async {
@@ -350,16 +361,9 @@ fn a_seed_of_a_metadata_only_recording_gets_the_structure_alone() -> anyhow::Res
     })?;
 
     // The seed asked for the records, and the recording holds none: the topic names no source.
-    let structure = WorldDefinition::new(STAGING_COPY.parse()?)
-        .starting_at(STARTED.parse()?)
-        .with_brokers(Brokers::list(BROKERS.map(BrokerId::from))?)
-        .with_topic(
-            TopicDefinition::new(ORDERS_EU.parse()?)
-                .with_partitions(PartitionCount::new(PARTITIONS_OF_ORDERS_EU)?)
-                .with_replication(NonZeroU32::new(REPLICAS_OF_ORDERS_EU).context("a topic has a replica")?),
-        );
+    let structure: WorldDefinition = DefinitionText::new(STAGING_COPY_STRUCTURE).read()?;
     assert_eq!(seeded.definition, structure);
-    assert!(!seeded.records);
+    assert_eq!(seeded.took, SeedTakes::Structure);
     // Nothing starts a topic from such a recording either.
     assert_eq!(
         records,

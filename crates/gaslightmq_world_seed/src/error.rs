@@ -12,13 +12,11 @@ use gaslightmq_recording::RecordingId;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SeedError {
-    /// The storage did not hand out the recording, and the seed can be asked for again. `reason` is what it said.
+    /// The storage did not hand out the recording: it did not answer, or the readers of the process hold as much
+    /// memory as they may, so it refused one more reading. The seed can be asked for again either way.
+    /// `reason` is what the storage said, with the budget when it is spent.
     #[error("the recording was not read: {reason}")]
     NotRead { reason: String },
-    /// The readers of the process hold as much memory as they may, so the storage refused the reading.
-    /// Whoever asked asks again later. `reason` names the budget.
-    #[error("the recording is not read now: {reason}")]
-    Busy { reason: String },
 }
 
 /// Why a recording gave no [records](crate::RecordedRecords::read) for the topics of a World.
@@ -40,12 +38,9 @@ pub enum RecordedRecordsError {
     /// record that a topic could start with.
     #[error("the recording {recording} is metadata-only, and holds no records")]
     NoRecords { recording: RecordingId },
-    /// The storage did not hand out the recording, and the records can be asked for again. `reason` is what it
-    /// said.
+    /// The storage did not hand out the recording: it did not answer, or the readers of the process hold as much
+    /// memory as they may, so it refused one more reading. The records can be asked for again either way.
+    /// `reason` is what the storage said, with the budget when it is spent.
     #[error("the recording was not read: {reason}")]
     NotRead { reason: String },
-    /// The readers of the process hold as much memory as they may, so the storage refused the reading.
-    /// Whoever asked asks again later. `reason` names the budget.
-    #[error("the recording is not read now: {reason}")]
-    Busy { reason: String },
 }

@@ -9,12 +9,11 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use anyhow::Context;
-use gaslightmq_control_api::clock::Duration;
+use gaslightmq_control_api::clock::{Duration, UtcInstant};
 use gaslightmq_control_api::environment::{
     BrokerDefinition, BrokerListeners, Environment, Instances, Listeners, ProxyDefinition,
 };
 use gaslightmq_control_api::field::Endpoint;
-use gaslightmq_control_api::incident::PartitionCount;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{PresetName, Rule};
 use gaslightmq_control_api::selector::{Selector, SelectorName};
@@ -24,10 +23,9 @@ use gaslightmq_definition_text::DefinitionText;
 use gaslightmq_host::{EnvironmentConfiguration, Host, HostConfiguration};
 use gaslightmq_kafka_client_native::KafkaProducer;
 use gaslightmq_lie_api::prelude::*;
-use gaslightmq_virtual_log::{Records, Source};
 use gaslightmq_wire::{Partition, Record};
 use gaslightmq_workspace_fs::prelude::*;
-use gaslightmq_world::{TopicDefinition, WorldDefinition};
+use gaslightmq_world::WorldDefinition;
 
 /// How long a test waits for a message of the live stream that the server has a reason to send.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -41,17 +39,41 @@ const ANY_PORT: u16 = 0;
 /// The environment of the test that writes worlds: a proxy in front of a broker that starts from the empty World.
 const ORDERS_SIM: &str = "orders-sim";
 
-/// The topic that a producer of that test creates, with the one partition and the one replica of a cluster of Kafka
-/// with its defaults.
+/// The topic that a producer of that test creates, with the one partition of a cluster of Kafka with its defaults.
 const ORDERS: &str = "orders";
-const PARTITIONS_OF_A_NEW_TOPIC: u32 = 1;
-const REPLICAS_OF_A_NEW_TOPIC: u32 = 1;
+const PARTITIONS_OF_A_NEW_TOPIC: usize = 1;
 
-/// The world that a save writes, the world that a seed writes, and the file of each in the workspace.
+/// The instant at which the clock of the host of that test stands, so the test knows the recording that starts
+/// then.
+const NOW: &str = "2026-11-21T14:02:11.527Z";
+
+/// The world that a save writes, where its file is in the workspace, and what the file holds: the topic that the
+/// producer created, as it is now.
 const SAVED_WORLD: &str = "orders-as-they-are";
-const SAVED_WORLD_FILE: &str = "worlds/orders-as-they-are.yaml";
+const SAVED_WORLD_PATH: &str = "worlds/orders-as-they-are.yaml";
+const SAVED_WORLD_FILE: &str = "\
+name: orders-as-they-are
+topics:
+  - name: orders
+    partitions: 1
+    replication: 1
+";
+
+/// The world that a seed writes, where its file is, and what the file holds: the cluster that the recording saw,
+/// from the instant at which the recording started, and the topic with the recording as the source of its records.
 const SEEDED_WORLD: &str = "orders-as-recorded";
-const SEEDED_WORLD_FILE: &str = "worlds/orders-as-recorded.yaml";
+const SEEDED_WORLD_PATH: &str = "worlds/orders-as-recorded.yaml";
+const SEEDED_WORLD_FILE: &str = "\
+name: orders-as-recorded
+start: 2026-11-21T14:02:11.527Z
+brokers: [1]
+topics:
+  - name: orders
+    partitions: 1
+    replication: 1
+    records:
+      recording: orders-sim.2026-11-21T14-02-11.527Z
+";
 
 /// A world that a read-only workspace is asked for, and does not take.
 const ONE_WORLD_MORE: &str = "orders-once-more";
@@ -355,12 +377,14 @@ async fn a_saved_and_a_seeded_world_are_files_that_read_back_and_a_read_only_wor
 -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;
     let stores = FileStores::open(directory.path(), Access::ReadWrite).await?;
-    let host = Arc::new(Host::new(
+    // The clock of the host stands still, so the test knows the instant at which its recording starts.
+    let host = Host::new(
         HostConfiguration::default(),
         FileContext::new(stores),
         Lies::of_every_build(),
         RUN.parse()?,
-    ));
+    );
+    let host = Arc::new(host.with_utc_clock(NOW.parse::<UtcInstant>()?));
     let listen = Listeners::new(
         SocketAddr::new(LOCALHOST, ANY_PORT).into(),
         BrokerListeners::any_port(LOCALHOST),
@@ -406,7 +430,7 @@ async fn a_saved_and_a_seeded_world_are_files_that_read_back_and_a_read_only_wor
     client.send(save(SAVED_WORLD)?).await??;
     let seeded = client
         .send(SeedWorld {
-            recording: recording.clone(),
+            recording,
             name: SEEDED_WORLD.parse()?,
             title: None,
             records: true,
@@ -414,23 +438,11 @@ async fn a_saved_and_a_seeded_world_are_files_that_read_back_and_a_read_only_wor
         .await??;
     assert!(seeded.records);
 
-    // Each world is a file of the workspace, which reads as a world definition: the one topic of the World as it
-    // is, and that topic with the recording as the source of its records.
-    let world_of = |file: &str| -> anyhow::Result<WorldDefinition> {
-        let text = fs::read_to_string(directory.path().join(file))?;
-        Ok(DefinitionText::new(&text).read()?)
-    };
-    let one_replica = std::num::NonZeroU32::new(REPLICAS_OF_A_NEW_TOPIC).context("a topic has a replica")?;
-    let orders = TopicDefinition::new(ORDERS.parse()?)
-        .with_partitions(PartitionCount::new(PARTITIONS_OF_A_NEW_TOPIC)?)
-        .with_replication(one_replica);
-    assert_eq!(
-        world_of(SAVED_WORLD_FILE)?,
-        WorldDefinition::new(SAVED_WORLD.parse()?).with_topic(orders.clone())
-    );
-    let as_recorded = world_of(SEEDED_WORLD_FILE)?;
-    let from_the_recording = orders.with_records(Records::new(Source::Recording(recording))?);
-    assert_eq!(as_recorded.topics(), [from_the_recording]);
+    // Each world is a file of the workspace, which reads as the world that the test expects.
+    let read = |text: &str| DefinitionText::<WorldDefinition>::new(text).read();
+    let written = |path: &str| fs::read_to_string(directory.path().join(path));
+    assert_eq!(read(&written(SAVED_WORLD_PATH)?)?, read(SAVED_WORLD_FILE)?);
+    assert_eq!(read(&written(SEEDED_WORLD_PATH)?)?, read(SEEDED_WORLD_FILE)?);
     server.stop().await;
     host.stop_all().await;
 
@@ -476,7 +488,7 @@ async fn a_saved_and_a_seeded_world_are_files_that_read_back_and_a_read_only_wor
         .iter()
         .map(|topic| (topic.topic.as_str(), topic.partitions.len()))
         .collect();
-    assert_eq!(topics, [(ORDERS, PARTITIONS_OF_A_NEW_TOPIC as usize)]);
+    assert_eq!(topics, [(ORDERS, PARTITIONS_OF_A_NEW_TOPIC)]);
 
     // A workspace that is read-only takes no world: neither a save nor a seed writes one.
     let recording = client.send(record()).await??;

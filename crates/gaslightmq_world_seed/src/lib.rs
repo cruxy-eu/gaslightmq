@@ -10,8 +10,8 @@
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`WorldSeed`] | What someone asks of a seed: the name and the title of the new world, and whether it takes the records. |
-//! | [`SeededWorld`] | The world definition that a seed made, and whether it got the records. |
+//! | [`WorldSeed`], [`SeedTakes`] | What someone asks of a seed: the name and the title of the new world, and what it takes of the recording, its structure alone or its records too. |
+//! | [`SeededWorld`] | The world definition that a seed made, and what it took of the recording. |
 //! | [`RecordedRecords`] | The records that a recording captured, as the logs that the topics of a World start with. |
 //!
 //! | Error | Says |
@@ -32,7 +32,7 @@
 //! use gaslightmq_recording_conformance::MemoryStorage;
 //! use gaslightmq_selector::EffectiveSelector;
 //! use gaslightmq_world::Brokers;
-//! use gaslightmq_world_seed::{SeedError, WorldSeed};
+//! use gaslightmq_world_seed::{SeedError, SeedTakes, WorldSeed};
 //!
 //! // A recording that started, and saw no call yet.
 //! let description = Description {
@@ -55,7 +55,7 @@
 //!     let facets = CallIndex::new(IndexConfiguration::new()).facets(&EffectiveSelector::new());
 //!
 //!     let mut seed = WorldSeed::new("staging-copy".parse().expect("a world name"));
-//!     seed.records = true;
+//!     seed.takes = SeedTakes::StructureAndRecords;
 //!     seed.read(&recording, &facets).await
 //! })?;
 //!
@@ -63,7 +63,7 @@
 //! assert_eq!(seeded.definition.start(), description.started);
 //! assert_eq!(seeded.definition.brokers(), &Brokers::default());
 //! // A metadata-only recording holds no records, so the seed got the structure alone.
-//! assert!(!seeded.records);
+//! assert_eq!(seeded.took, SeedTakes::Structure);
 //! # Ok::<(), SeedError>(())
 //! ```
 //!
@@ -96,4 +96,4 @@ mod seen;
 
 pub use error::{RecordedRecordsError, SeedError};
 pub use records::RecordedRecords;
-pub use seed::{SeededWorld, WorldSeed};
+pub use seed::{SeedTakes, SeededWorld, WorldSeed};

@@ -16,8 +16,6 @@ use gaslightmq_definition_api::Store;
 #[cfg(feature = "simulated")]
 use gaslightmq_engine::{Engine, EngineConfiguration, QueryRecordingError, ReadRecordingError};
 use gaslightmq_environment::EnvironmentName;
-#[cfg(feature = "simulated")]
-use gaslightmq_environment::WorldName;
 use gaslightmq_incident::{ExpandedIncident, Incident};
 use gaslightmq_journal::{Change, ChangeSource};
 #[cfg(feature = "simulated")]
@@ -36,7 +34,7 @@ use gaslightmq_workspace::WorkspaceContext;
 #[cfg(feature = "simulated")]
 use gaslightmq_workspace::{CreateError, DefinitionName, Revision, Stores};
 #[cfg(feature = "simulated")]
-use gaslightmq_world::{World, WorldDefinition, WorldStart, WorldStore, WorldTitle};
+use gaslightmq_world::{World, WorldDefinition, WorldName, WorldStart, WorldStore, WorldTitle};
 #[cfg(feature = "simulated")]
 use gaslightmq_world_seed::{RecordedRecords, RecordedRecordsError, SeedError, WorldSeed};
 
@@ -262,7 +260,7 @@ impl<C: WorkspaceContext> Host<C> {
     pub async fn save_world(
         &self,
         environment: &EnvironmentName,
-        name: gaslightmq_world::WorldName,
+        name: WorldName,
         title: Option<WorldTitle>,
         from: impl Into<ChangeSource>,
     ) -> Result<Revision, WorldSaveError> {
@@ -281,12 +279,13 @@ impl<C: WorkspaceContext> Host<C> {
     }
 
     /// Seeds a new world of the workspace from a recording, as `seed` asks, and returns the revision that the world
-    /// has, and whether it got the records.
+    /// has, and what it took of the recording.
     ///
     /// The world gets what the recording showed of its cluster: the instant at which the recording started as its
     /// start, the brokers that the answers of the cluster named, every topic that a call named and the cluster
     /// knew, with its partitions and its replication, and every group that a call named.
-    /// A seed that asks for the records gives each topic the recording as the source of its records: the records
+    /// A seed that [takes the records](gaslightmq_world_seed::SeedTakes::StructureAndRecords) gives each topic the
+    /// recording as the source of its records: the records
     /// stay in the recording, and the broker of an environment reads them when it starts from the world.
     /// A recording that is metadata-only holds none, so its seed writes the structure alone.
     ///
@@ -328,7 +327,7 @@ impl<C: WorkspaceContext> Host<C> {
             | QueryRecordingError::Busy { reason, .. } => not_read(reason),
         })?;
         let seeded = seed.read(&reader, &named.facets).await.map_err(|error| match error {
-            SeedError::NotRead { reason } | SeedError::Busy { reason } => not_read(reason),
+            SeedError::NotRead { reason } => not_read(reason),
         })?;
         let created = self.create_world(seeded.definition, from.into()).await;
         let revision = created.map_err(|error| match error {
@@ -337,7 +336,7 @@ impl<C: WorkspaceContext> Host<C> {
         })?;
         Ok(WorldSeeded {
             revision,
-            records: seeded.records,
+            took: seeded.took,
         })
     }
 
@@ -489,7 +488,11 @@ impl<C: WorkspaceContext> Host<C> {
     /// The world of that name from the workspace, read with its files into the start of a World, its virtual topics
     /// and its subjects.
     #[cfg(feature = "simulated")]
-    async fn read_world(&self, name: &EnvironmentName, world: &WorldName) -> Result<WorldRead, EnvironmentStartError> {
+    async fn read_world(
+        &self,
+        name: &EnvironmentName,
+        world: &gaslightmq_environment::WorldName,
+    ) -> Result<WorldRead, EnvironmentStartError> {
         let store_failed = |error| EnvironmentStartError::WorldStoreFailed {
             name: name.clone(),
             world: world.clone(),
@@ -504,8 +507,9 @@ impl<C: WorkspaceContext> Host<C> {
             world: world.clone(),
             reason,
         };
-        // A world of the workspace has a name of its own there, which follows the same rule.
-        let Ok(of_the_workspace) = world.as_str().parse::<gaslightmq_world::WorldName>() else {
+        // A broker names its world by a name of the environment, and a world of the workspace has its own name.
+        // Both follow the rule of every name.
+        let Ok(of_the_workspace) = world.as_str().parse::<WorldName>() else {
             return Err(not_found());
         };
         let (definition, files) = {
@@ -540,7 +544,7 @@ impl<C: WorkspaceContext> Host<C> {
     async fn read_recorded_records(
         &self,
         name: &EnvironmentName,
-        world: &WorldName,
+        world: &gaslightmq_environment::WorldName,
         definition: &WorldDefinition,
         start: &mut WorldStart,
     ) -> Result<(), EnvironmentStartError> {
@@ -569,9 +573,7 @@ impl<C: WorkspaceContext> Host<C> {
                     RecordedRecordsError::NoRecords { recording } => {
                         not_read(&recording, "it is metadata-only, and holds no records".to_owned())
                     }
-                    RecordedRecordsError::NotRead { reason } | RecordedRecordsError::Busy { reason } => {
-                        not_read(recording, reason)
-                    }
+                    RecordedRecordsError::NotRead { reason } => not_read(recording, reason),
                 })?;
                 read.insert(recording.clone(), records);
             }
@@ -589,7 +591,7 @@ impl<C: WorkspaceContext> Host<C> {
 /// error.
 #[cfg(feature = "simulated")]
 enum WorldNotCreated {
-    ReadOnly { world: gaslightmq_world::WorldName },
+    ReadOnly { world: WorldName },
     NotCreated { error: CreateError },
 }
 

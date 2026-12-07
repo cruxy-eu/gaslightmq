@@ -2900,6 +2900,7 @@ dependencies = [
  "futures",
  "gaslightmq_call",
  "gaslightmq_clock",
+ "gaslightmq_definition_text",
  "gaslightmq_environment",
  "gaslightmq_field",
  "gaslightmq_incident",

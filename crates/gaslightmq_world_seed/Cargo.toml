@@ -30,8 +30,11 @@ futures.workspace = true
 # The calls of the recordings of the tests, and the mode that each recording keeps them in.
 gaslightmq_call.workspace = true
 gaslightmq_clock.workspace = true
+# The worlds that the tests expect of a seed, read from the text of a world file.
+gaslightmq_definition_text.workspace = true
 gaslightmq_environment.workspace = true
 # The storage in memory that the tests write their recordings to, and read them from.
 gaslightmq_recording_conformance.workspace = true
 # The filter of the facets of a test: none.
 gaslightmq_selector.workspace = true
+gaslightmq_world = { workspace = true, features = ["serde"] }

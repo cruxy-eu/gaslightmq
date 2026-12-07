@@ -8,50 +8,86 @@
 //! nothing else.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::num::NonZeroU32;
 
 use anyhow::Context;
-use gaslightmq_clock::Duration;
+use gaslightmq_clock::UtcInstant;
 use gaslightmq_definition_api::prelude::*;
+use gaslightmq_definition_text::DefinitionText;
 use gaslightmq_environment::prelude::*;
 use gaslightmq_field::prelude::*;
 use gaslightmq_host::prelude::*;
-use gaslightmq_incident::PartitionCount;
 use gaslightmq_journal::prelude::*;
 use gaslightmq_kafka_client_native::{KafkaConsumer, KafkaProducer};
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_lie_api::prelude::*;
-use gaslightmq_virtual_log::{Records, Source};
+use gaslightmq_recording::RecordingId;
 use gaslightmq_wire::{Offset as WireOffset, Partition, Record};
 use gaslightmq_workspace::prelude::*;
 use gaslightmq_world::prelude::*;
-use gaslightmq_world::{ClusterConfigs, RecordSource, Topic};
-use gaslightmq_world_seed::WorldSeed;
+use gaslightmq_world::{RecordSource, Topic};
+use gaslightmq_world_seed::{SeedTakes, WorldSeed};
 
-/// The world that the recorded environment starts from: two broker nodes, and the topic of the orders with two
-/// partitions, each with a replica on both nodes.
+/// The world that the recorded environment starts from, as its file writes it: two broker nodes, the topic of the
+/// orders with two partitions, each with a replica on both nodes, and a topic that no client names while the
+/// recording runs. Its groups rebalance at once, so the consumer of the test joins without a wait of the clock.
 const ORDERS_WORLD: &str = "orders-world";
-const BROKERS: u32 = 2;
+const ORDERS_WORLD_FILE: &str = "\
+name: orders-world
+brokers: 2
+configs:
+  group.initial.rebalance.delay.ms: 0
+topics:
+  - name: orders
+    partitions: 2
+    replication: 2
+  - name: audit.log
+";
+
+/// The topic that the clients of the test write to and read from, and the group that its consumer joins while the
+/// recording runs.
 const ORDERS: &str = "orders";
-const PARTITIONS_OF_ORDERS: u32 = 2;
-const REPLICAS_OF_ORDERS: u32 = 2;
-
-/// A topic of the recorded world that no client names while the recording runs.
-const AUDIT_LOG: &str = "audit.log";
-
-/// The group that a consumer joins while the recording runs.
 const ANALYTICS_ETL: &str = "analytics-etl";
 
 /// The environment whose traffic is recorded, and the one that starts from the seeded world.
 const ORDERS_SIM: &str = "orders-sim";
 const ORDERS_COPY: &str = "orders-copy";
 
-/// The world that a seed writes, and its title.
+/// The instant at which the clock of the host of a test stands, and the recording that `orders-sim` starts then.
+const NOW: &str = "2026-11-21T14:02:11.527Z";
+const RECORDING: &str = "orders-sim.2026-11-21T14-02-11.527Z";
+
+/// The world that a seed writes, with its title, and what its file holds: what the recording saw of the cluster.
+/// It starts when the recording started, with the brokers that the cluster named, as a list. It has the topic that
+/// a call named, with its partitions and its replicas, and the recording as the source of its records, and the
+/// group. The audit log is not there: no call named it.
 const SEEDED_WORLD: &str = "orders-as-recorded";
 const SEEDED_TITLE: &str = "The orders, as recorded";
+const SEEDED_WORLD_FILE: &str = "\
+name: orders-as-recorded
+title: The orders, as recorded
+start: 2026-11-21T14:02:11.527Z
+brokers: [1, 2]
+topics:
+  - name: orders
+    partitions: 2
+    replication: 2
+    records:
+      recording: orders-sim.2026-11-21T14-02-11.527Z
+groups:
+  - name: analytics-etl
+";
 
-/// A recording that the storage of a test does not have.
-const NO_SUCH_RECORDING: &str = "orders-sim.2026-11-21T14-02-11.527Z";
+/// A world whose topic takes its records from a recording that no storage has.
+const WORLD_OF_NO_RECORDING: &str = "\
+name: orders-as-recorded
+topics:
+  - name: orders
+    records:
+      recording: staging-proxy.2026-11-21T14-02-11.527Z
+";
+
+/// The recording that the storage of a test does not have.
+const NO_SUCH_RECORDING: &str = "staging-proxy.2026-11-21T14-02-11.527Z";
 
 /// When the orders of these tests were placed, in milliseconds since 1970.
 const PLACED_AT: i64 = 1_700_000_000_000;
@@ -72,29 +108,16 @@ const RUN: RunId = RunId::from_random_bits(0x4be0_643f_1d98_573b_97cd_ca98_a653_
 )]
 async fn a_recording_seeds_a_world_and_a_broker_that_starts_from_it_serves_the_recorded_records() -> anyhow::Result<()>
 {
+    // The clock of the host stands still, so the test knows the instant at which its recording starts.
     let host = Host::new(
         HostConfiguration::default(),
         MemoryContext::new(),
         Lies::of_every_build(),
         RUN,
-    );
+    )
+    .with_utc_clock(NOW.parse::<UtcInstant>()?);
     let orders: TopicName = ORDERS.parse()?;
-    let two_partitions = PartitionCount::new(PARTITIONS_OF_ORDERS)?;
-    let two_replicas = NonZeroU32::new(REPLICAS_OF_ORDERS).context("a topic has a replica")?;
-    // Groups that rebalance at once, so the consumer of the test joins without a wait of the clock.
-    let configs = ClusterConfigs {
-        group_initial_rebalance_delay: Duration::ZERO,
-        ..ClusterConfigs::default()
-    };
-    let orders_world = WorldDefinition::new(ORDERS_WORLD.parse()?)
-        .with_brokers(Brokers::count(BROKERS)?)
-        .with_configs(configs)
-        .with_topic(
-            TopicDefinition::new(orders.clone())
-                .with_partitions(two_partitions)
-                .with_replication(two_replicas),
-        )
-        .with_topic(TopicDefinition::new(AUDIT_LOG.parse()?));
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
     host.create(orders_world, ChangeSurface::Test).await?;
     let listen = Listeners::new(
         ListenAddress::new(LOCALHOST, ANY_PORT),
@@ -137,31 +160,19 @@ async fn a_recording_seeds_a_world_and_a_broker_that_starts_from_it_serves_the_r
     let consumer = KafkaConsumer::from(bootstrap);
     consumer.fetch(ORDERS, Partition::new(0), WireOffset::new(0)).await?;
     consumer.join_group(ANALYTICS_ETL).await?;
-    let started = host.open_recording(&recording).await?.description.started;
     host.stop_recording(orders_sim.name()).await?;
+    assert_eq!(recording, RECORDING.parse()?);
 
     let seed = WorldSeed {
         name: SEEDED_WORLD.parse()?,
         title: Some(SEEDED_TITLE.parse()?),
-        records: true,
+        takes: SeedTakes::StructureAndRecords,
     };
     let seeded = host.seed_world(&recording, seed, ChangeSurface::Test).await?;
 
-    // The world has what the recording saw: its start, the brokers that the cluster named, the topic that a call
-    // named with its partitions and its replicas, and the group. The topic names the recording as its source.
-    let from_the_recording = Records::new(Source::Recording(recording.clone()))?;
-    let as_recorded = WorldDefinition::new(SEEDED_WORLD.parse()?)
-        .with_title(SEEDED_TITLE.parse()?)
-        .starting_at(started)
-        .with_brokers(Brokers::list([BrokerId::from(1), BrokerId::from(2)])?)
-        .with_topic(
-            TopicDefinition::new(orders.clone())
-                .with_partitions(two_partitions)
-                .with_replication(two_replicas)
-                .with_records(from_the_recording),
-        )
-        .with_group(ANALYTICS_ETL.parse()?);
-    assert!(seeded.records);
+    // The world has what the recording saw, and took its records.
+    let as_recorded: WorldDefinition = DefinitionText::new(SEEDED_WORLD_FILE).read()?;
+    assert_eq!(seeded.took, SeedTakes::StructureAndRecords);
     let (written, revision) = {
         let workspace = host.workspace().await;
         let written = workspace.stores().worlds().get(as_recorded.name()).await?;
@@ -222,10 +233,8 @@ async fn an_environment_whose_recording_is_not_there_does_not_start() -> anyhow:
         Lies::of_every_build(),
         RUN,
     );
-    let missing: gaslightmq_recording::RecordingId = NO_SUCH_RECORDING.parse()?;
-    let from_the_recording = Records::new(Source::Recording(missing.clone()))?;
-    let seeded_world = WorldDefinition::new(SEEDED_WORLD.parse()?)
-        .with_topic(TopicDefinition::new(ORDERS.parse()?).with_records(from_the_recording));
+    let missing: RecordingId = NO_SUCH_RECORDING.parse()?;
+    let seeded_world: WorldDefinition = DefinitionText::new(WORLD_OF_NO_RECORDING).read()?;
     // The workspace takes the world: it knows no recording, so it does not check that name.
     host.create(seeded_world, ChangeSurface::Test).await?;
     let listen = Listeners::new(

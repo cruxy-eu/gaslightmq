@@ -22,7 +22,7 @@ use gaslightmq_host::{
 };
 use gaslightmq_quick_inject::{CompletionKind, Sentence};
 use gaslightmq_workspace::{CreateError, DefinitionChange as Changed, ReloadError, SaveError, WorkspaceContext};
-use gaslightmq_world_seed::WorldSeed;
+use gaslightmq_world_seed::{SeedTakes, WorldSeed};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -1339,14 +1339,18 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
         let asked = WorldSeed {
             name: world::world_of_the_workspace(&name),
             title: title.as_ref().map(world::title_of_the_workspace),
-            records,
+            takes: if records {
+                SeedTakes::StructureAndRecords
+            } else {
+                SeedTakes::Structure
+            },
         };
         match self.host.seed_world(&recording, asked, from).await {
             Ok(seeded) => Ok(SeededWorld {
                 world: name,
                 title,
                 revision: revision(seeded.revision),
-                records: seeded.records,
+                records: seeded.took == SeedTakes::StructureAndRecords,
             }),
             Err(Host::NoRecording { recording }) => Err(SeedWorldError::NoRecording { recording }),
             Err(unread @ Host::RecordingNotRead { .. }) => Err(SeedWorldError::StoreFailed {

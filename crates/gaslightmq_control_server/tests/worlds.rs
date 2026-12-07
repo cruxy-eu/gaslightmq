@@ -7,7 +7,6 @@
 //! `gaslightmq_kafka_client_native`, which know the bootstrap address of an environment and nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -23,40 +22,45 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, StreamError};
 use gaslightmq_control_server::prelude::*;
 use gaslightmq_definition_api::Store;
+use gaslightmq_definition_text::DefinitionText;
 use gaslightmq_host::{EnvironmentConfiguration, Host, HostConfiguration};
 use gaslightmq_kafka_client_native::{KafkaConsumer, KafkaProducer};
 use gaslightmq_lie_api::prelude::*;
-use gaslightmq_virtual_log::{Records, Seed, Source, Template, TemplateSource, VirtualRecords};
 use gaslightmq_wire::{Offset as WireOffset, Partition, Record};
 use gaslightmq_workspace::prelude::*;
-use gaslightmq_world::{Brokers, ClusterConfigs, TopicDefinition, WorldDefinition};
+use gaslightmq_world::WorldDefinition;
 
-/// The world that the environment of a test starts from: three broker nodes, and the seed of its made-up orders.
+/// The world that the environment of the test of a save starts from, as its file writes it: three broker nodes,
+/// a thousand made-up orders over three partitions, from a template that the world holds itself, and two topics
+/// that start empty. Its groups rebalance at once, so the consumer of the test joins without a wait of the clock.
 const ORDERS_WORLD: &str = "orders-world";
-const BROKERS: u32 = 3;
-const SEED_OF_THE_ORDERS: u64 = 7;
+const ORDERS_WORLD_FILE: &str = "\
+name: orders-world
+seed: 7
+brokers: 3
+configs:
+  group.initial.rebalance.delay.ms: 0
+topics:
+  - name: orders
+    partitions: 3
+    replication: 3
+    records:
+      template:
+        id: 'order-{{seq}}'
+      existing: 1000
+  - name: audit.log
+  - name: returns
+";
 
-/// The topic whose orders the broker makes up: a thousand of them over three partitions, each with a replica on
-/// every node, from a template that the world holds itself.
+/// The topic of the orders, the topic that an incident adds a partition to, and the topic that an incident deletes
+/// before someone saves the World.
 const ORDERS: &str = "orders";
-const PARTITIONS_OF_ORDERS: u32 = 3;
-const REPLICAS_OF_ORDERS: u32 = 3;
-const EXISTING_ORDERS: u64 = 1000;
-const ORDER_TEMPLATE: &str = r#"{"id": "order-{{seq}}"}"#;
-
-/// The topic of the world that starts empty, with the one partition and the one replica of a cluster of Kafka with
-/// its defaults, and how many partitions it has once an incident added one.
 const AUDIT_LOG: &str = "audit.log";
-const PARTITIONS_OF_AUDIT_LOG_AFTER_THE_INCIDENT: u32 = 2;
-
-/// The topic of the world that an incident deletes before someone saves the World.
 const RETURNS: &str = "returns";
 
 /// A topic that no world of a test has until a producer names it: the broker creates it with one partition and one
 /// replica, as a cluster of Kafka with its defaults does.
 const PAYMENTS: &str = "payments";
-const PARTITIONS_OF_A_NEW_TOPIC: u32 = 1;
-const REPLICAS_OF_A_NEW_TOPIC: u32 = 1;
 
 /// The group that a consumer of a test joins.
 const ANALYTICS_ETL: &str = "analytics-etl";
@@ -68,9 +72,38 @@ const ORDERS_COPY: &str = "orders-copy";
 /// An environment that no test starts.
 const STAGING_PROXY: &str = "staging-proxy";
 
-/// The world that a save writes, and its title.
+/// The world that a save writes, with its title, and what its file holds: the World as it is structured now.
+///
+/// It has the seed, the broker nodes and the properties of the cluster. The topics of the definition come first,
+/// each with the partitions and the replicas that it has now, and the orders with where their records come from.
+/// The audit log has the partition that an incident added. The topic that a client created follows, and the topic
+/// that an incident deleted is gone. The group is there by its name.
 const SAVED_WORLD: &str = "orders-after-the-outage";
 const SAVED_TITLE: &str = "Orders, after the outage of broker 2";
+const SAVED_WORLD_FILE: &str = "\
+name: orders-after-the-outage
+title: Orders, after the outage of broker 2
+seed: 7
+brokers: 3
+configs:
+  group.initial.rebalance.delay.ms: 0
+topics:
+  - name: orders
+    partitions: 3
+    replication: 3
+    records:
+      template:
+        id: 'order-{{seq}}'
+      existing: 1000
+  - name: audit.log
+    partitions: 2
+    replication: 1
+  - name: payments
+    partitions: 1
+    replication: 1
+groups:
+  - name: analytics-etl
+";
 
 /// The world that a seed writes, and its title, and the world of a seed that got no records.
 const SEEDED_WORLD: &str = "orders-as-recorded";
@@ -116,27 +149,9 @@ async fn a_save_writes_the_world_of_an_environment_as_a_world_that_starts_the_sa
         Lies::of_every_build(),
         RUN.parse()?,
     ));
-    let orders: TopicName = ORDERS.parse()?;
     let audit_log: TopicName = AUDIT_LOG.parse()?;
     let returns: TopicName = RETURNS.parse()?;
-    // Groups that rebalance at once, so the consumer of the test joins without a wait of the clock.
-    let configs = ClusterConfigs {
-        group_initial_rebalance_delay: Duration::ZERO,
-        ..ClusterConfigs::default()
-    };
-    let made_up = VirtualRecords::new(EXISTING_ORDERS, None)?
-        .with_template(TemplateSource::Inline(Template::from_json(ORDER_TEMPLATE)?));
-    let made_up_orders = TopicDefinition::new(orders.clone())
-        .with_partitions(PartitionCount::new(PARTITIONS_OF_ORDERS)?)
-        .with_replication(NonZeroU32::new(REPLICAS_OF_ORDERS).context("a topic has a replica")?)
-        .with_records(Records::new(Source::Virtual(made_up))?);
-    let orders_world = WorldDefinition::new(ORDERS_WORLD.parse()?)
-        .with_seed(Seed::new(SEED_OF_THE_ORDERS))
-        .with_brokers(Brokers::count(BROKERS)?)
-        .with_configs(configs.clone())
-        .with_topic(made_up_orders.clone())
-        .with_topic(TopicDefinition::new(audit_log.clone()))
-        .with_topic(TopicDefinition::new(returns.clone()));
+    let orders_world: WorldDefinition = DefinitionText::new(ORDERS_WORLD_FILE).read()?;
     host.create(orders_world, ChangeSurface::Test).await?;
     let listen = Listeners::new(
         SocketAddr::new(LOCALHOST, ANY_PORT).into(),
@@ -202,27 +217,8 @@ async fn a_save_writes_the_world_of_an_environment_as_a_world_that_starts_the_sa
     let named = (saved.world.as_str(), saved.title.as_ref().map(WorldTitle::as_str));
     assert_eq!(named, (SAVED_WORLD, Some(SAVED_TITLE)));
     assert!(client.send(ListWorlds {}).await??.contains(&saved));
-    // The world holds the structure of the World as it is now: the seed, the broker nodes and the properties of the
-    // cluster, the topics of its definition first, with the partitions that they have now and where their records
-    // come from, then the topic that a client created, and the group. The topic that someone deleted is gone.
-    let one_replica = NonZeroU32::new(REPLICAS_OF_A_NEW_TOPIC).context("a topic has a replica")?;
-    let as_it_is_now = WorldDefinition::new(SAVED_WORLD.parse()?)
-        .with_title(SAVED_TITLE.parse()?)
-        .with_seed(Seed::new(SEED_OF_THE_ORDERS))
-        .with_brokers(Brokers::count(BROKERS)?)
-        .with_configs(configs)
-        .with_topic(made_up_orders)
-        .with_topic(
-            TopicDefinition::new(audit_log.clone())
-                .with_partitions(PartitionCount::new(PARTITIONS_OF_AUDIT_LOG_AFTER_THE_INCIDENT)?)
-                .with_replication(one_replica),
-        )
-        .with_topic(
-            TopicDefinition::new(PAYMENTS.parse()?)
-                .with_partitions(PartitionCount::new(PARTITIONS_OF_A_NEW_TOPIC)?)
-                .with_replication(one_replica),
-        )
-        .with_group(ANALYTICS_ETL.parse()?);
+    // The world holds the structure of the World as it is now.
+    let as_it_is_now: WorldDefinition = DefinitionText::new(SAVED_WORLD_FILE).read()?;
     let written = {
         let workspace = host.workspace().await;
         workspace.stores().worlds().get(as_it_is_now.name()).await?

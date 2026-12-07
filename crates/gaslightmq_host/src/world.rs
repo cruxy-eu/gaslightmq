@@ -18,6 +18,8 @@ use gaslightmq_wire::Record;
 use gaslightmq_workspace::Revision;
 #[cfg(feature = "simulated")]
 use gaslightmq_world::{Brokers, RecordSource, Topic, TopicDefinition, World, WorldDefinition, WorldName, WorldTitle};
+#[cfg(feature = "simulated")]
+use gaslightmq_world_seed::SeedTakes;
 
 /// Where the clock of an environment with a broker stands, and how fast it runs.
 ///
@@ -151,9 +153,9 @@ fn saved_topic(name: &TopicName, topic: &Topic, records: Option<gaslightmq_virtu
 pub struct WorldSeeded {
     /// The revision that the new world has.
     pub revision: Revision,
-    /// Whether the topics of the world take their records from the recording: the seed asked for them, and the
-    /// recording holds them. A recording that is metadata-only holds none.
-    pub records: bool,
+    /// What the world took of the recording. It took the records when the seed asked for them and the recording
+    /// holds them: a recording that is metadata-only holds none.
+    pub took: SeedTakes,
 }
 
 /// The records of a partition of a World from an offset on, with where its log starts and ends:
