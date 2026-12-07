@@ -1,5 +1,6 @@
 //! What a caller hands over as a definition: its text, as a file or a macro writes it, its value, or its name.
 
+use gaslightmq_control_api::environment::WorldName;
 use gaslightmq_control_api::incident::{Incident, IncidentDefinition};
 use gaslightmq_control_api::rule::{Rule, RuleName};
 use gaslightmq_control_api::scenario::{Scenario, ScenarioName};
@@ -50,6 +51,71 @@ pub struct SelectorToMatch(Written<SelectorRef>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncidentToApply(Written<IncidentDefinition>);
 
+/// The text of a world, as a file of the workspace holds it and as [`world!`](crate::world) writes it, before
+/// anyone read it.
+///
+/// This crate holds the text and knows no World: whoever starts the instance reads it, with the reader of the world
+/// files, so what does not read names the path of its key. A world whose text has no `name` is `world`.
+///
+/// ```
+/// use gaslightmq_control_client::{WorldText, world};
+///
+/// let written = world! { brokers: 3, topics: [{ name: orders, partitions: 3 }] };
+/// assert_eq!(written.as_str(), r#"{"brokers": 3, "topics": [{"name": "orders", "partitions": 3}]}"#);
+///
+/// // The same world, as its file holds it.
+/// let pasted = WorldText::new("brokers: 3\ntopics:\n  - name: orders\n    partitions: 3\n");
+/// assert_eq!(pasted.as_str().lines().next(), Some("brokers: 3"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldText {
+    text: String,
+}
+
+impl WorldText {
+    /// The text of a world: the YAML of its map.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
+    }
+
+    /// The text, as it was written.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The world that the broker of an instance starts from, as a test declares it before the instance starts: a world
+/// that the test writes, or a world of the workspace by its name.
+///
+/// The control plane carries no world definition, so whoever starts the instance takes the world: it reads a
+/// written one, and looks a named one up in the workspace that the test hands over.
+///
+/// | From | Is |
+/// |---|---|
+/// | [`world!`](crate::world), [`WorldText`] | The world that its map writes. It needs no name. |
+/// | `&str` or `String` | A name, when the text is one: `orders-world`. The YAML of a world otherwise, as a file holds it. |
+/// | [`WorldName`] | The world of that name. |
+///
+/// ```
+/// use gaslightmq_control_client::{WorldToStartFrom, world};
+///
+/// let named = WorldToStartFrom::from("orders-world");
+/// assert!(matches!(named, WorldToStartFrom::Named(name) if name == "orders-world"));
+///
+/// let pasted = WorldToStartFrom::from("name: orders-world\nbrokers: 3\n");
+/// assert!(matches!(pasted, WorldToStartFrom::Written(text) if text.as_str().starts_with("name: orders-world")));
+///
+/// let written = WorldToStartFrom::from(world! { brokers: 3 });
+/// assert!(matches!(written, WorldToStartFrom::Written(_)));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorldToStartFrom {
+    /// The world of this name, of the workspace that the test hands over.
+    Named(WorldName),
+    /// The world that this text writes.
+    Written(WorldText),
+}
+
 /// A definition as someone wrote it, or as a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Written<D> {
@@ -97,6 +163,33 @@ impl IncidentToApply {
     /// The incident, read from its text.
     pub(crate) fn read(&self) -> Result<IncidentDefinition, ReadDefinitionError> {
         self.0.read()
+    }
+}
+
+impl From<WorldText> for WorldToStartFrom {
+    fn from(text: WorldText) -> Self {
+        Self::Written(text)
+    }
+}
+
+impl From<&str> for WorldToStartFrom {
+    fn from(text: &str) -> Self {
+        match WorldName::new(text) {
+            Ok(name) => Self::Named(name),
+            Err(_) => Self::Written(WorldText::new(text)),
+        }
+    }
+}
+
+impl From<String> for WorldToStartFrom {
+    fn from(text: String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+impl From<WorldName> for WorldToStartFrom {
+    fn from(name: WorldName) -> Self {
+        Self::Named(name)
     }
 }
 
@@ -332,5 +425,38 @@ macro_rules! incident {
     ($($entries:tt)*) => {{
         let text: $crate::DefinitionText<$crate::__kinds::IncidentDefinition> = $crate::definition_text!($($entries)*);
         text
+    }};
+}
+
+/// The [text of a world](crate::WorldText), written as the entries of its map, as a file of the workspace holds it:
+/// `world! { brokers: 3, topics: [{ name: orders, partitions: 3 }] }`.
+///
+/// A template and a schema stand in the map themselves, so the world names no file. A world without a `name` is
+/// `world`. The words are those of [`rule!`](crate::rule), and whoever starts the instance reads the text: this
+/// crate knows no World.
+///
+/// ```
+/// use gaslightmq_control_client::world;
+///
+/// /// The orders that the topic holds when the World starts.
+/// const EXISTING_ORDERS: u64 = 1000;
+///
+/// let written = world! {
+///     brokers: 3,
+///     topics: [{
+///         name: orders,
+///         partitions: 3,
+///         replication: 3,
+///         records: { template: { id: "order-{{seq}}", amount: "{{number 5 500}}" }, existing: (EXISTING_ORDERS) },
+///     }],
+/// };
+/// assert!(written.as_str().contains(r#""records": {"template": {"id": "order-{{seq}}", "amount": "{{number 5 500}}"}, "existing": 1000}"#));
+/// ```
+#[macro_export]
+macro_rules! world {
+    ($($entries:tt)*) => {{
+        // The text has no kind here: whoever starts the instance knows what a world is.
+        let text: $crate::DefinitionText<()> = $crate::definition_text!($($entries)*);
+        $crate::WorldText::new(text.as_str())
     }};
 }

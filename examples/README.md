@@ -29,7 +29,7 @@ the control plane, and asserts what the service did. The tests run side by side,
 
 | Example | Level | Shows |
 |---|---|---|
-| [`12-test-in-process`](12-test-in-process/README.md) | Medium | GaslightMQ inside the process of each test, with `gaslightmq_test`, and a test that asserts on a recording. |
+| [`12-test-in-process`](12-test-in-process/README.md) | Medium | GaslightMQ inside the process of each test, with `gaslightmq_test`, a test that asserts on a recording, and one that starts a fake cluster and takes a broker node down. |
 | [`13-test-with-a-container`](13-test-with-a-container/README.md) | Complex | The image of GaslightMQ in a container next to each test, with `gaslightmq_testcontainers`, on a network of containers that the test names, with rules from files of the project. |
 
 ## The two halves
