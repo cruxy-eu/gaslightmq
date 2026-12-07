@@ -181,6 +181,20 @@ pub enum UpdateDefinitionError {
         rule: RuleName,
         reason: String,
     },
+    /// A rule that is armed in the environment would fire an incident with the change, and the backend of that
+    /// environment cannot apply it, as in front of a real cluster: the change makes the rule one that fires an
+    /// incident, or gives it such a preset. Its error lists every such incident.
+    #[error(
+        "{name} was not updated: rule {:?}, which is armed in environment {:?}, would fire an incident there: {error}",
+        .rule.as_str(),
+        .environment.as_str()
+    )]
+    Unsupported {
+        name: DefinitionName,
+        environment: EnvironmentName,
+        rule: RuleName,
+        error: UnsupportedIncidents,
+    },
     /// The workspace did not take the update. Its error says why, and names the definition:
     /// no definition has the name, it has another revision than the change expects, it does not fit the workspace,
     /// or a store failed.
@@ -789,6 +803,7 @@ pub enum CreateDefinitionError {
 /// |---|---|
 /// | [`NameTaken`](Self::NameTaken) | Delete or rename the live rule first, or give the rule of the files another name. |
 /// | [`Unresolved`](Self::Unresolved) | Disarm or delete the live rule first, or bring back in the files what it refers to. |
+/// | [`Unsupported`](Self::Unsupported) | Disarm the rule in that environment first, or take the incident out of the files. |
 /// | [`Unsaved`](Self::Unsaved) | Save first, or reload again and let go of what nobody saved. |
 /// | [`NotReloaded`](Self::NotReloaded) | Fix the files: its `error` says every one that does not read, or every definition that does not fit. |
 ///
@@ -830,6 +845,19 @@ pub enum ReloadWorkspaceError {
         environment: EnvironmentName,
         rule: RuleName,
         reason: String,
+    },
+    /// A rule that is armed in the environment would fire an incident with what the files hold, and the backend of
+    /// that environment cannot apply it, as in front of a real cluster. Its error lists every such incident.
+    #[error(
+        "the workspace was not reloaded: rule {:?}, which is armed in environment {:?}, would fire an incident \
+         there: {error}",
+        .rule.as_str(),
+        .environment.as_str()
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        error: UnsupportedIncidents,
     },
     /// The workspace writes on save, and holds changes of these definitions that nobody saved.
     /// A reload takes what the files hold, so it would let go of them. There is at least one.

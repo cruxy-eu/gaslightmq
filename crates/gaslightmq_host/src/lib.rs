@@ -200,7 +200,9 @@
 //!   incident over at once. One that a rule fires on a call is in force before the broker takes its next request,
 //!   and the journal records it with the surface `step`: nobody asked for it.
 //! - **A rule that fires an incident arms where a broker applies it.** [`Host::arm`] refuses it in front of a real
-//!   cluster, as [`Host::activate_scenario`] refuses a scenario with such a rule.
+//!   cluster, as [`Host::activate_scenario`] refuses a scenario with such a rule. A rule that is armed there never
+//!   turns into one: [`Host::update`] and [`Host::reload`] refuse a change of the rule, or of the preset that it
+//!   names, that would make it fire an incident.
 //! - **The World is read through the host.** [`Host::world`] hands out its state at this instant of its clock, as
 //!   the crate of the World has it, and [`Host::preview_records`] the records of a partition from an offset on, as
 //!   a consumer reads them. Reading changes nothing, and it waits for no call of a client. The worlds of the
@@ -232,7 +234,7 @@
 //! | [`Host::preview_records`] | [`PreviewRecordsError`] | The environment does not run, has no broker, its broker stopped, or its World has no such partition. |
 //! | [`Host::apply_incident`] | [`ApplyIncidentError`] | The environment does not run, or its backend rejected the incident. |
 //! | [`Host::stop`], and every question about an environment that runs | [`NotRunningError`] | No environment of that name runs. |
-//! | [`Host::update`] | [`UpdateDefinitionError`] | The change expects another run, a scenario would own a rule with the name of a live rule, an armed live rule would not resolve with it, or the workspace did not take the update. |
+//! | [`Host::update`] | [`UpdateDefinitionError`] | The change expects another run, a scenario would own a rule with the name of a live rule, an armed live rule would not resolve with it, an armed rule would fire an incident that the backend of its environment cannot apply, or the workspace did not take the update. |
 //! | [`Host::delete`] | [`DeleteDefinitionError`] | The change expects another run, an armed live rule uses the definition, or the workspace did not take the delete. |
 //! | [`Host::arm`] | [`ArmRuleError`] | The environment does not run, the workspace could not be read or is not valid, the rule does not resolve, it fires an incident that the backend cannot apply, it is armed already, or it changed since. |
 //! | [`Host::disarm`] | [`DisarmRuleError`] | The environment does not run, the rule is not armed, or it changed since. |
@@ -243,7 +245,7 @@
 //! | [`Host::update_live_rule`] | [`UpdateLiveRuleError`] | The environment does not run, it has no live rule of the name, the rule does not resolve, it is armed and would fire an incident that the backend cannot apply, or it changed since. |
 //! | [`Host::delete_live_rule`] | [`DeleteLiveRuleError`] | The environment does not run, it has no live rule of the name, or it changed since. |
 //! | [`Host::create`] | [`CreateDefinitionError`] | A live rule of an environment that runs has the name of the rule, or the workspace did not take the definition. |
-//! | [`Host::reload`] | [`ReloadWorkspaceError`] | A rule of the files has the name of a live rule, an armed rule would not resolve against the files, the workspace holds changes that nobody saved, or the workspace did not take the reload. |
+//! | [`Host::reload`] | [`ReloadWorkspaceError`] | A rule of the files has the name of a live rule, an armed rule would not resolve against the files, an armed rule would fire an incident that the backend of its environment cannot apply, the workspace holds changes that nobody saved, or the workspace did not take the reload. |
 //! | [`Host::save`] | [`SaveError`](gaslightmq_workspace::SaveError) | Someone changed a file that the save would write, or a store could not write. |
 //! | [`Host::keep`] | [`KeepRuleError`] | The environment does not run, it has no live rule of the name, it changed since, a live rule of another environment has the name, or the workspace did not take it. |
 //! | [`Host::send_intent`], [`Host::send_intent_from`] | [`IntentError`] | The environment does not run, the layout does not exist, a store could not read, or the host cannot act on the intent: a hold of a presence that is not open is one such intent. An intent that finds the state it wants changes nothing, and is no error. |

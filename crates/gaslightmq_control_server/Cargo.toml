@@ -9,9 +9,11 @@ workspace = true
 
 # The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.gaslightmq]
-sans_io_modules = ["configuration", "error", "presence"]
+sans_io_modules = ["configuration", "error", "presence", "world"]
 
 [dependencies]
+# Why a backend rejected an incident by hand, which the server says in the words of the control plane.
+gaslightmq_backend.workspace = true
 gaslightmq_clock_waitable.workspace = true
 gaslightmq_control_api.workspace = true
 gaslightmq_definition_api.workspace = true
@@ -20,8 +22,14 @@ gaslightmq_host.workspace = true
 gaslightmq_quick_inject.workspace = true
 # What a recording is and how it ended, which the server says in the words of the control plane.
 gaslightmq_recording.workspace = true
+# The World of an environment with a broker, as the host hands it out: the server makes the view of the control
+# plane from its nodes, its topics and its groups, from where the definition says the records of a topic come from,
+# and from the format of those records, each of the formats that a world names.
+gaslightmq_schema = { workspace = true, features = ["avro", "protobuf"] }
 gaslightmq_session.workspace = true
+gaslightmq_virtual_log.workspace = true
 gaslightmq_workspace.workspace = true
+gaslightmq_world.workspace = true
 axum.workspace = true
 futures.workspace = true
 # The ID of each presence, and in the demo, which is a process of its own, the ID of its run.
@@ -33,9 +41,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
 
 [dev-dependencies]
-# The world that the broker of an environment of the tests starts from.
-gaslightmq_world.workspace = true
 anyhow.workspace = true
+# The world of `tests/world`, read from the file of an example as a workspace reads it.
+gaslightmq_definition_text.workspace = true
 # Every test speaks to the server through the client, as the UI, the CLI and tests do.
 gaslightmq_control_client.workspace = true
 # The workspace of every test: stores in memory, and the files of a workspace in a temporary directory for

@@ -1,13 +1,16 @@
 //! The control plane runs environments of the workspace in front of real Kafka brokers, streams what happens in
 //! them: their calls, their rules, their sessions and their statistics, lists their clients, reads ⌘K sentences
-//! with their names, and ends the holds of a client that stayed away.
+//! with their names, and ends the holds of a client that stayed away. A real cluster has no World, and a rule that
+//! fires an incident is unsupported in front of one.
 //!
 //! The tests need Docker.
-//! Each test starts the cluster it needs, a host whose workspace lives in memory, and a server in front of the host,
-//! and drives the server through the client as the UI does.
+//! Each test starts the cluster it needs, a host whose workspace lives in memory, or in the files of a temporary
+//! directory for the test that reloads them, and a server in front of the host, and drives the server through the
+//! client as the UI does.
 //! A Kafka client is the producer of `gaslightmq_kafka_client_native`, which knows the bootstrap address that the
 //! control plane names, and nothing else.
 
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
@@ -19,21 +22,24 @@ use gaslightmq_control_api::environment::{
     BrokerListeners, Environment, Instances, ListenAddress, Listeners, ProxyDefinition, Upstream,
 };
 use gaslightmq_control_api::field::{ClientHost, Endpoint, Field, FieldSource};
+use gaslightmq_control_api::incident::{IncidentDefinition, IncidentKind};
 use gaslightmq_control_api::journal::{
     Change, ChangeCause, ChangeSource, ChangeSurface, JournalEntry, RecordedDefinition, RecordedName,
 };
-use gaslightmq_control_api::kernel::{ApiKey, ClientId, TopicName};
+use gaslightmq_control_api::kernel::{ApiKey, ClientId, PartitionNumber, TopicName, TopicPartition};
 use gaslightmq_control_api::lie::TimingLie;
 use gaslightmq_control_api::prelude::*;
 // The revision of the control plane, and not the one of the workspace behind it, whose prelude names its own.
 use gaslightmq_control_api::Revision;
-use gaslightmq_control_api::rule::{Preset, PresetSet, Rule, RuleState};
+use gaslightmq_control_api::rule::{Preset, PresetSet, Rule, RuleName, RuleState};
 use gaslightmq_control_api::selector::{Condition, Conditions, Selector, SelectorRef, SelectorSet};
 use gaslightmq_control_api::surface::{
     Column, Encoder, EncoderMapping, EncoderTurn, Intent, Layer, Pad, PadLayout, PresenceId, Row, Steps,
 };
 use gaslightmq_control_api::trigger::{Count, Lifetime, Trigger};
-use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, LiveStream};
+use gaslightmq_control_client::{
+    ArmError, ClockError, ControlClient, ControlClientConfiguration, LiveStream, RecordsError, WorldStateError,
+};
 use gaslightmq_control_server::prelude::*;
 use gaslightmq_host::{Host, HostConfiguration};
 use gaslightmq_kafka_client_native::{KafkaProducer, ProducerConfiguration};
@@ -41,6 +47,7 @@ use gaslightmq_lie_api::prelude::*;
 use gaslightmq_test_kafka::KafkaCluster;
 use gaslightmq_wire::{Offset, Partition, Record};
 use gaslightmq_workspace::prelude::*;
+use gaslightmq_workspace_fs::prelude::*;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
@@ -1909,6 +1916,276 @@ async fn the_clients_of_an_environment_say_who_wrote_through_it_and_what_it_call
     assert_ne!(listed.connections, Vec::new());
     assert_eq!(listed.connections, connections);
     drop(producer);
+    server.stop().await;
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_real_cluster_has_no_world_and_takes_no_incident_by_hand() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let orders = cluster.topics().create("orders").await?;
+    let host = Arc::new(Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN.parse()?,
+    ));
+    let any = ListenAddress::new(LOCALHOST, ANY_PORT);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.create(staging.clone(), ChangeSurface::Test).await?;
+    let mut configuration = ControlServerConfiguration::default();
+    configuration.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
+    configuration.stats_interval = StatsInterval::new(QUIET)?;
+    let server = ControlServer::start(configuration, Arc::clone(&host)).await?;
+    let client = ControlClient::new(ControlClientConfiguration::new(server.address().into()));
+    client
+        .send(StartEnvironment {
+            environment: staging.name().clone(),
+        })
+        .await??;
+    let in_front_of_the_cluster = client.environment(staging.name().clone());
+    let first_orders = TopicPartition::new(orders.name().clone(), PartitionNumber::from(0));
+
+    let world = client
+        .send(GetWorld {
+            environment: staging.name().clone(),
+        })
+        .await?;
+    let in_the_words_of_a_test = in_front_of_the_cluster.world().state().await;
+    let paused = in_front_of_the_cluster.clock().pause().await;
+    let previewed = in_front_of_the_cluster
+        .world()
+        .records(&first_orders, gaslightmq_control_api::kernel::Offset::ZERO, 1)
+        .await;
+    let applied = client
+        .send(ApplyIncident {
+            environment: staging.name().clone(),
+            incident: IncidentDefinition::LeaderMoves {
+                partition: Some(first_orders),
+                to: None,
+            },
+        })
+        .await?;
+    let backend = client
+        .send(GetBackend {
+            environment: staging.name().clone(),
+        })
+        .await??;
+
+    // A real cluster holds its own truth: it has no World to read, no partition to preview, and its clock is the
+    // wall clock, which nobody pauses.
+    let no_broker = WorldError::NoBroker {
+        environment: staging.name().clone(),
+    };
+    assert_eq!(world, Err(no_broker.clone()));
+    assert_eq!(
+        in_the_words_of_a_test,
+        Err(WorldStateError::Refused {
+            error: no_broker.clone()
+        })
+    );
+    assert_eq!(paused, Err(ClockError::Refused { error: no_broker }));
+    assert_eq!(
+        previewed,
+        Err(RecordsError::Refused {
+            error: PreviewRecordsError::NoBroker {
+                environment: staging.name().clone()
+            }
+        })
+    );
+    // Incidents need a broker: the backend rejects every incident by hand, and names what it cannot apply.
+    assert_eq!(
+        applied,
+        Err(ApplyIncidentError::Unsupported {
+            environment: staging.name().clone(),
+            incidents: vec![IncidentKind::LeaderMoves],
+        })
+    );
+    // The backend says so beforehand, so a surface does not offer what it cannot do.
+    assert_eq!(backend.kind, BackendKind::Upstream);
+    assert!(
+        backend.incidents.iter().all(|(_, support)| !support.is_supported()),
+        "{backend:?}"
+    );
+    // Nothing happened, and the journal of the environment holds no entry.
+    assert_eq!(in_front_of_the_cluster.journal().await?, []);
+    server.stop().await;
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test follows one rule through every way that would make it fire an incident while it is armed"
+)]
+async fn a_rule_that_fires_an_incident_is_unsupported_in_front_of_a_real_cluster_however_it_would_arm()
+-> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let directory = tempfile::tempdir()?;
+    fs::write(
+        directory.path().join("selectors.yaml"),
+        "- name: order-producers\n  match:\n    api: Produce\n",
+    )?;
+    let presets = directory.path().join("presets.yaml");
+    fs::write(&presets, "- name: hold-20ms\n  lie: timing\n  delay: 20ms\n")?;
+    let rules = directory.path().join("rules");
+    fs::create_dir(&rules)?;
+    fs::write(
+        rules.join("producers.yaml"),
+        "- name: hold-order-producers\n  selector: order-producers\n  action: hold-20ms\n",
+    )?;
+    fs::write(
+        rules.join("elections.yaml"),
+        "- name: leader-election\n  selector: order-producers\n  \
+         action: { incident: leader-moves, partition: orders/0 }\n",
+    )?;
+    let stores = FileStores::open(directory.path(), Access::ReadWrite).await?;
+    let host = Arc::new(Host::new(
+        HostConfiguration::default(),
+        FileContext::new(stores),
+        Lies::of_every_build(),
+        RUN.parse()?,
+    ));
+    let any = ListenAddress::new(LOCALHOST, ANY_PORT);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.start(gaslightmq_host::EnvironmentConfiguration::new(&staging)?)
+        .await?;
+    let mut configuration = ControlServerConfiguration::default();
+    configuration.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
+    configuration.stats_interval = StatsInterval::new(QUIET)?;
+    let server = ControlServer::start(configuration, Arc::clone(&host)).await?;
+    let client = ControlClient::new(ControlClientConfiguration::new(server.address().into()));
+    let in_front_of_the_cluster = client.environment(staging.name().clone());
+    let election: RuleName = "leader-election".parse()?;
+    let producers: RuleName = "hold-order-producers".parse()?;
+    let moves_a_leader = IncidentDefinition::LeaderMoves {
+        partition: Some("orders/0".parse()?),
+        to: None,
+    };
+    let holding = client
+        .send(GetDefinition::<Rule> {
+            name: producers.clone(),
+        })
+        .await??
+        .definition;
+    // A live rule that holds every Produce, which someone then rewrites to move a leader.
+    let live = Rule::new(
+        "hold-the-produces".parse()?,
+        Conditions::from(Condition::is(ApiKey::PRODUCE)),
+        TimingLie::new().with_delay(TimeSpan::from_millis(20)),
+    );
+
+    // Arming the rule of the workspace that moves a leader, and making such a rule armed.
+    let armed = in_front_of_the_cluster.rule(election.clone()).arm().await;
+    let made_armed = client
+        .send(CreateLiveRule {
+            environment: staging.name().clone(),
+            rule: live.clone().with_action(moves_a_leader.clone()),
+            armed: true,
+        })
+        .await?;
+    // The rules that hold arm, and then someone edits each of them to move a leader.
+    in_front_of_the_cluster.rule(producers.clone()).arm().await?;
+    client
+        .send(CreateLiveRule {
+            environment: staging.name().clone(),
+            rule: live.clone(),
+            armed: true,
+        })
+        .await??;
+    let rewritten = client
+        .send(UpdateDefinition {
+            definition: holding.clone().with_action(moves_a_leader.clone()),
+            expects: None,
+        })
+        .await?;
+    let live_rewritten = client
+        .send(UpdateLiveRule {
+            environment: staging.name().clone(),
+            rule: live.clone().with_action(moves_a_leader),
+            expects: None,
+        })
+        .await?;
+    // A colleague's branch makes the preset of the armed rule an incident, and someone reloads.
+    fs::write(
+        &presets,
+        "- name: hold-20ms\n  incident: leader-moves\n  partition: orders/0\n",
+    )?;
+    let reloaded = client.send(ReloadWorkspace::default()).await?;
+
+    // Incidents need a broker. Each way answers `unsupported`, with the environment, the rule and the incidents
+    // that its backend cannot apply.
+    assert_eq!(
+        armed,
+        Err(ArmError::NotArmed {
+            error: RuleCommandError::Unsupported {
+                environment: staging.name().clone(),
+                rule: election,
+                incidents: vec![IncidentKind::LeaderMoves],
+            }
+        })
+    );
+    assert_eq!(
+        made_armed,
+        Err(CreateLiveRuleError::Unsupported {
+            environment: staging.name().clone(),
+            rule: live.name().clone(),
+            incidents: vec![IncidentKind::LeaderMoves],
+        })
+    );
+    assert_eq!(
+        rewritten,
+        Err(UpdateDefinitionError::Unsupported {
+            name: producers.clone().into(),
+            environment: staging.name().clone(),
+            rule: producers.clone(),
+            incidents: vec![IncidentKind::LeaderMoves],
+        })
+    );
+    assert_eq!(
+        live_rewritten,
+        Err(UpdateLiveRuleError::Unsupported {
+            environment: staging.name().clone(),
+            rule: live.name().clone(),
+            incidents: vec![IncidentKind::LeaderMoves],
+        })
+    );
+    assert_eq!(
+        reloaded,
+        Err(ReloadWorkspaceError::Unsupported {
+            environment: staging.name().clone(),
+            rule: producers.clone(),
+            incidents: vec![IncidentKind::LeaderMoves],
+        })
+    );
+    // Nothing changed: both rules hold as they did, and they are armed.
+    let rules = client
+        .send(ListEnvironmentRules {
+            environment: staging.name().clone(),
+        })
+        .await??;
+    let armed_rules: Vec<(&Rule, bool)> = rules
+        .iter()
+        .filter(|rule| rule.state == RuleState::Armed)
+        .map(|rule| (&rule.rule, rule.live))
+        .collect();
+    assert_eq!(armed_rules, [(&holding, false), (&live, true)]);
     server.stop().await;
     host.stop_all().await;
     Ok(())

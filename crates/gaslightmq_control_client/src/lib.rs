@@ -13,11 +13,12 @@
 //! | [`SendError`] | Why an operation got no answer of its own. |
 //! | [`StreamError`] | Why a live stream did not open, or ended. |
 //! | [`ControlledEnvironment`] | One environment that runs, in the words of whoever works with it: [`Rules`], [`EnvironmentRule`], [`Scenarios`], [`ActiveScenario`], [`Recordings`], [`Recording`], [`FollowedCalls`] and the journal. |
+//! | [`EnvironmentClock`], [`EnvironmentWorld`] | The clock and the World of an environment with a broker: pause, speed up and step the clock, read the state of the World and the records of a partition, and apply an incident by hand. |
 //! | [`Definitions`] | The definitions of the workspace, to create some. |
 //! | [`Preparation`], [`Prepared`], [`PrepareError`] | What an instance starts with, declared before it starts, what that did, and why it did not. |
-//! | [`RuleToArm`], [`ScenarioToActivate`], [`SelectorToMatch`], [`ScenarioText`] | What a caller hands over: a definition as its text or its value, or a name. |
-//! | [`DefinitionText`], [`ReadDefinitionError`] | The text of a definition, as a file holds it and as [`rule!`], [`scenario!`] and [`selector!`] write it, and why it did not read. |
-//! | [`ArmError`], [`DisarmError`], [`FireError`], [`FiringsError`], [`ActivateError`], [`StepError`], [`DeactivateError`], [`DefineError`], [`RecordingStartError`], [`RecordingStopError`], [`QueryError`], [`JournalError`], [`FollowError`], [`WaitForCallsError`], [`EnvironmentStateError`], [`CurrentRecordingError`] | Why each call of an environment did not do what it asked. |
+//! | [`RuleToArm`], [`ScenarioToActivate`], [`SelectorToMatch`], [`ScenarioText`], [`IncidentToApply`] | What a caller hands over: a definition as its text or its value, or a name. |
+//! | [`DefinitionText`], [`ReadDefinitionError`] | The text of a definition, as a file holds it and as [`rule!`], [`scenario!`], [`selector!`] and [`incident!`] write it, and why it did not read. |
+//! | [`ArmError`], [`DisarmError`], [`FireError`], [`FiringsError`], [`ActivateError`], [`StepError`], [`DeactivateError`], [`DefineError`], [`RecordingStartError`], [`RecordingStopError`], [`QueryError`], [`JournalError`], [`FollowError`], [`WaitForCallsError`], [`EnvironmentStateError`], [`CurrentRecordingError`], [`ClockError`], [`ClockStepError`], [`WorldStateError`], [`ApplyError`], [`RecordsError`] | Why each call of an environment did not do what it asked. |
 //!
 //! # An operation gets its answer or its error
 //!
@@ -80,6 +81,31 @@
 //! recording.stop().await?;
 //! let recorded = recording.query(selector! { api: Produce }).await?;
 //! assert!(recorded.calls[0].explanation().applied(&refused));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # A broker, in the words of a test
+//!
+//! An environment with a broker has a World, and a clock that the broker moves.
+//! [`ControlledEnvironment::clock`] pauses the clock, sets its speed and steps it, and
+//! [`ControlledEnvironment::world`] reads the state of the World and the records of a partition, and hands the
+//! broker an incident by hand, which [`incident!`] writes as the action of a rule does.
+//! In front of a real cluster each of them fails: a real cluster holds its own truth, and runs on the wall clock.
+//!
+//! ```no_run
+//! use gaslightmq_control_api::clock::TimeSpan;
+//! use gaslightmq_control_client::{ControlClient, incident};
+//!
+//! /// The session timeout of the consumer under test.
+//! const SESSION_TIMEOUT: TimeSpan = TimeSpan::from_secs(45);
+//!
+//! # async fn lose_a_broker(client: ControlClient) -> anyhow::Result<()> {
+//! let orders = client.environment("orders-sim".parse()?);
+//! orders.clock().pause().await?;
+//! let down = orders.world().apply(incident! { incident: broker-goes-down, broker: 2, failover: true }).await?;
+//! orders.clock().step(SESSION_TIMEOUT).await?;
+//! let world = orders.world().state().await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -151,6 +177,7 @@ mod exchange;
 mod prepare;
 mod stream;
 mod transport;
+mod world;
 mod written;
 
 pub use address::{ControlPlaneAddress, ControlPlaneAddressError};
@@ -161,17 +188,20 @@ pub use environment::{
     ScenarioText, Scenarios,
 };
 pub use error::{
-    ActivateError, ArmError, CurrentRecordingError, DeactivateError, DefineError, DisarmError, EnvironmentStateError,
-    FireError, FiringsError, FollowError, JournalError, PrepareError, QueryError, RecordingStartError,
-    RecordingStopError, SendError, StepError, StreamError, WaitForCallsError,
+    ActivateError, ApplyError, ArmError, ClockError, ClockStepError, CurrentRecordingError, DeactivateError,
+    DefineError, DisarmError, EnvironmentStateError, FireError, FiringsError, FollowError, JournalError, PrepareError,
+    QueryError, RecordingStartError, RecordingStopError, RecordsError, SendError, StepError, StreamError,
+    WaitForCallsError, WorldStateError,
 };
 pub use gaslightmq_definition_text::{DefinitionText, ReadDefinitionError, definition_text};
 pub use prepare::{Preparation, Prepared};
-pub use written::{RuleToArm, ScenarioToActivate, SelectorToMatch};
+pub use world::{EnvironmentClock, EnvironmentWorld};
+pub use written::{IncidentToApply, RuleToArm, ScenarioToActivate, SelectorToMatch};
 
 /// The kinds of definition that the macros of this crate write, for the macros alone.
 #[doc(hidden)]
 pub mod __kinds {
+    pub use gaslightmq_control_api::incident::IncidentDefinition;
     pub use gaslightmq_control_api::rule::Rule;
     pub use gaslightmq_control_api::scenario::Scenario;
     pub use gaslightmq_control_api::selector::SelectorRef;

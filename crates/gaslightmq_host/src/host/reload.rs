@@ -10,7 +10,7 @@ use gaslightmq_selector::Selector;
 use gaslightmq_workspace::{DefinitionChange, DefinitionName, Reload, WorkspaceContext};
 
 use super::Host;
-use super::follow::Unfollowed;
+use super::follow::{Unfollowed, Unsupported};
 use crate::{HostChange, ReloadWorkspaceError, Reloaded, Unsaved, journaling};
 
 impl<C: WorkspaceContext> Host<C> {
@@ -31,6 +31,9 @@ impl<C: WorkspaceContext> Host<C> {
     ///   what the files hold. A rule that resolves to another rule than the one that is armed is replaced, and stays
     ///   armed with its counters and its budget, as after a change of a parameter. A rule of the workspace that the
     ///   reload takes away disarms. A live rule that would not resolve any more refuses the reload.
+    /// - **No armed rule turns into one that fires an incident where no broker applies it.** A rule that the files
+    ///   make fire an incident, by its own definition or by the preset that it names, refuses the reload while it is
+    ///   armed in an environment whose backend cannot apply that incident, as in front of a real cluster.
     ///
     /// A reload has no source: whoever asks for it, the changes that it takes in come from the files.
     /// The journal of every environment that runs records each with the surface `file` and the revision of the
@@ -44,6 +47,8 @@ impl<C: WorkspaceContext> Host<C> {
     ///   that runs.
     /// - [`ReloadWorkspaceError::Unresolved`] when a rule that is armed in an environment would not resolve against
     ///   what the files hold.
+    /// - [`ReloadWorkspaceError::Unsupported`] when a rule that is armed in an environment would fire an incident
+    ///   with what the files hold, and the backend of that environment cannot apply it.
     /// - [`ReloadWorkspaceError::NotReloaded`] with the [`ReloadError`](gaslightmq_workspace::ReloadError) of the
     ///   workspace: a store could not read again, or what the files hold does not fit together.
     ///
@@ -95,6 +100,17 @@ impl<C: WorkspaceContext> Host<C> {
                     reason,
                 },
             )?;
+        self.check_incidents(&followings).map_err(
+            |Unsupported {
+                 environment,
+                 rule,
+                 error,
+             }| ReloadWorkspaceError::Unsupported {
+                environment,
+                rule,
+                error,
+            },
+        )?;
 
         let changes = reload.changes().to_vec();
         let revision = reload.take().await;

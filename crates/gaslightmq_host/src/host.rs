@@ -36,7 +36,7 @@ use gaslightmq_workspace::{
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
-use self::follow::Unfollowed;
+use self::follow::{Unfollowed, Unsupported};
 use self::proxy::Proxy;
 use self::scratch::ScratchKeeper;
 pub use self::scratch::{Scratch, ScratchReadError, ScratchWriteError};
@@ -430,6 +430,9 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`UpdateDefinitionError::NameTaken`] when the definition is a scenario that owns a rule with the name of a
     ///   live rule of an environment that runs.
     /// - [`UpdateDefinitionError::Unresolved`] when a live rule that is armed would not resolve with the change.
+    /// - [`UpdateDefinitionError::Unsupported`] when a rule that is armed in an environment would fire an incident
+    ///   with the change, and the backend of that environment cannot apply it: an armed rule never turns into one
+    ///   that fires an incident in front of a real cluster, as no such rule [arms](Self::arm) there.
     ///
     /// The errors come in that order: a change that expects what is no more is refused for that, whatever else is
     /// wrong with it.
@@ -471,6 +474,18 @@ impl<C: WorkspaceContext> Host<C> {
                     environment,
                     rule,
                     reason,
+                },
+            )?;
+            self.check_incidents(&followings).map_err(
+                |Unsupported {
+                     environment,
+                     rule,
+                     error,
+                 }| UpdateDefinitionError::Unsupported {
+                    name: name.clone(),
+                    environment,
+                    rule,
+                    error,
                 },
             )?;
             let updated = workspace.update(definition, expects).await;

@@ -384,6 +384,118 @@ pub enum PrepareError {
     NotActivated { error: ActivateError },
 }
 
+/// Why the clock of an environment was not [paused](crate::EnvironmentClock::pause), did not take a
+/// [speed](crate::EnvironmentClock::set_speed), or did not [say where it stands](crate::EnvironmentClock::state).
+///
+/// ```
+/// use gaslightmq_control_api::prelude::*;
+/// use gaslightmq_control_client::ClockError;
+///
+/// let error = ClockError::Refused {
+///     error: WorldError::NoBroker { environment: "staging-proxy".parse().expect("an environment name") },
+/// };
+/// assert_eq!(error.to_string(), "environment \"staging-proxy\" has no broker: a real cluster holds its own truth");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ClockError {
+    /// No answer of its own came: `error` says why. The control plane may have done what the call asked.
+    #[error("{error}")]
+    Unanswered { error: SendError },
+    /// The environment has no clock to change or to read, and `error` is the error that the control plane refused
+    /// with: it does not run, or it stands in front of a real cluster.
+    #[error("{error}")]
+    Refused { error: WorldError },
+}
+
+/// Why the clock of an environment did not [step](crate::EnvironmentClock::step).
+///
+/// ```
+/// use gaslightmq_control_client::ClockStepError;
+///
+/// assert_eq!(ClockStepError::NoStep.to_string(), "a step of the clock is longer than nothing");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ClockStepError {
+    /// The step is no time at all, and the client sent nothing.
+    #[error("a step of the clock is longer than nothing")]
+    NoStep,
+    /// No answer of its own came: `error` says why. The control plane may have done what the call asked.
+    #[error("{error}")]
+    Unanswered { error: SendError },
+    /// The environment has no clock to step, and `error` is the error that the control plane refused with:
+    /// it does not run, or it stands in front of a real cluster.
+    #[error("{error}")]
+    Refused { error: WorldError },
+}
+
+/// Why the [state of the World](crate::EnvironmentWorld::state) of an environment was not read.
+///
+/// ```
+/// use gaslightmq_control_client::{SendError, WorldStateError};
+///
+/// let error = WorldStateError::Unanswered { error: SendError::Unreachable { reason: "connection refused".to_owned() } };
+/// assert_eq!(error.to_string(), "the control plane is unreachable: connection refused");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorldStateError {
+    /// No answer of its own came: `error` says why.
+    #[error("{error}")]
+    Unanswered { error: SendError },
+    /// The environment has no World to read, and `error` is the error that the control plane refused with:
+    /// it does not run, or it stands in front of a real cluster.
+    #[error("{error}")]
+    Refused { error: WorldError },
+}
+
+/// Why an incident was not [applied by hand](crate::EnvironmentWorld::apply).
+///
+/// ```
+/// use gaslightmq_control_client::{ApplyError, ReadDefinitionError};
+///
+/// let error = ApplyError::Unreadable {
+///     error: ReadDefinitionError { path: Some("broker".to_owned()), reason: "a broker ID is a whole number".to_owned() },
+/// };
+/// assert_eq!(error.to_string(), "the incident does not read: broker: a broker ID is a whole number");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyError {
+    /// The incident does not read: `error` names the key that failed.
+    #[error("the incident does not read: {error}")]
+    Unreadable { error: ReadDefinitionError },
+    /// No answer of its own came: `error` says why. The control plane may have done what the call asked.
+    #[error("{error}")]
+    Unanswered { error: SendError },
+    /// The environment did not apply the incident, which changed nothing, and `error` is the error that the control
+    /// plane refused with.
+    #[error("{error}")]
+    Refused { error: ApplyIncidentError },
+}
+
+/// Why the [records of a partition](crate::EnvironmentWorld::records) of a World were not read.
+///
+/// ```
+/// use gaslightmq_control_api::prelude::*;
+/// use gaslightmq_control_client::RecordsError;
+///
+/// let error = RecordsError::Refused {
+///     error: PreviewRecordsError::UnknownPartition {
+///         environment: "orders-sim".parse().expect("an environment name"),
+///         partition: "orders.eu/9".parse().expect("a topic partition"),
+///     },
+/// };
+/// assert_eq!(error.to_string(), "the World of environment \"orders-sim\" has no partition orders.eu/9");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RecordsError {
+    /// No answer of its own came: `error` says why.
+    #[error("{error}")]
+    Unanswered { error: SendError },
+    /// The control plane read no records, and `error` is the error that it refused with: the environment does not
+    /// run or has no broker, or its World has no such partition.
+    #[error("{error}")]
+    Refused { error: PreviewRecordsError },
+}
+
 /// Why the [firings](crate::EnvironmentRule::firings) of a rule are not known.
 ///
 /// ```

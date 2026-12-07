@@ -12,13 +12,14 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use gaslightmq_clock_waitable::SteppedClock;
-use gaslightmq_control_api::clock::{Duration, TimeSpan};
+use gaslightmq_control_api::clock::{Duration, Speed, TimeSpan};
 use gaslightmq_control_api::environment::{
     BrokerDefinition, BrokerListeners, Environment, EnvironmentName, Instances, Listeners, ProxyDefinition, Upstream,
 };
 use gaslightmq_control_api::field::ConnectionNumber;
+use gaslightmq_control_api::incident::IncidentDefinition;
 use gaslightmq_control_api::journal::ChangeSurface;
-use gaslightmq_control_api::kernel::ApiKey;
+use gaslightmq_control_api::kernel::{ApiKey, Offset, PartitionNumber};
 use gaslightmq_control_api::lie::TimingLie;
 use gaslightmq_control_api::prelude::*;
 // The revision of the control plane, and not the one of the workspace behind it, whose prelude names its own.
@@ -28,7 +29,7 @@ use gaslightmq_control_api::scenario::{Mode, Scenario, Step};
 use gaslightmq_control_api::selector::{Condition, Conditions, Selector, SelectorRef};
 use gaslightmq_control_api::surface::{Column, Intent, Layer, Pad, Row};
 use gaslightmq_control_api::trigger::Seed;
-use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, StreamError};
+use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use gaslightmq_control_server::prelude::*;
 use gaslightmq_host::{BackendConfiguration, EnvironmentConfiguration, Host, HostConfiguration};
 use gaslightmq_lie_api::prelude::*;
@@ -250,6 +251,92 @@ async fn a_command_on_an_environment_that_does_not_run_fails_as_its_operation_sa
         })
     );
     assert_eq!(journal, Err(EnvironmentNotRunning { environment: staging }));
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_world_of_an_environment_that_does_not_run_is_not_read_and_saving_one_is_not_served_yet()
+-> anyhow::Result<()> {
+    let host = Arc::new(Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN.parse()?,
+    ));
+    let mut configuration = ControlServerConfiguration::default();
+    configuration.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
+    let server = ControlServer::start(configuration, Arc::clone(&host)).await?;
+    let client = ControlClient::new(ControlClientConfiguration::new(server.address().into()));
+    let staging: EnvironmentName = "staging-proxy".parse()?;
+
+    // An environment that does not run has no World, no clock and no partition to read.
+    let world = client
+        .send(GetWorld {
+            environment: staging.clone(),
+        })
+        .await?;
+    let clock_paused = client
+        .send(SetClock {
+            environment: staging.clone(),
+            change: ClockChange::Speed(Speed::PAUSED),
+        })
+        .await?;
+    let previewed = client
+        .send(PreviewRecords {
+            environment: staging.clone(),
+            topic: "orders".parse()?,
+            partition: PartitionNumber::from(0),
+            offset: Offset::ZERO,
+            count: 1,
+        })
+        .await?;
+    // An incident that names no broker is incomplete, and an environment that does not run says so first.
+    let applied = client
+        .send(ApplyIncident {
+            environment: staging.clone(),
+            incident: IncidentDefinition::BrokerGoesDown {
+                broker: None,
+                failover: false,
+            },
+        })
+        .await?;
+    // Saving the World of an environment is no operation that the server serves yet.
+    let saved = client
+        .send(SaveWorld {
+            environment: staging.clone(),
+            name: "staging-copy".parse()?,
+            title: None,
+        })
+        .await;
+
+    assert_eq!(
+        world,
+        Err(WorldError::NotRunning {
+            environment: staging.clone()
+        })
+    );
+    assert_eq!(
+        clock_paused,
+        Err(WorldError::NotRunning {
+            environment: staging.clone()
+        })
+    );
+    assert_eq!(
+        previewed,
+        Err(PreviewRecordsError::NotRunning {
+            environment: staging.clone()
+        })
+    );
+    assert_eq!(applied, Err(ApplyIncidentError::NotRunning { environment: staging }));
+    assert_eq!(
+        saved,
+        Err(SendError::Rejected {
+            error: RequestError::NotServed {
+                operation: "save-world".to_owned()
+            }
+        })
+    );
     server.stop().await;
     Ok(())
 }

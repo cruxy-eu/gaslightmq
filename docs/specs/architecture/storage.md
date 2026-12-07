@@ -430,6 +430,8 @@ It is an [operation of the control plane](control-plane.md#resources): `gmq relo
   It also fails when a new rule of the files has the name of a [live rule](control-plane.md#resources) of an environment that runs,
   whether the workspace or a scenario holds that rule,
   and when a live rule that is armed would not resolve against the files, because they no longer have its selector or its preset.
+  It fails too when a rule that is armed would fire an incident with what the files hold, in an environment whose backend does not apply it:
+  [incidents need a broker](control-plane.md#resources), so no rule that is armed in front of a real cluster turns into one that fires an incident.
   The engine keeps what it holds, armed rules included.
 - **An armed rule follows a reload.**
   The engine resolves every armed rule of every environment that runs against what the files hold,

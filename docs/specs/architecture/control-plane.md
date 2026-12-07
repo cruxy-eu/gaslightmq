@@ -56,6 +56,10 @@ An armed rule follows a change of the workspace, as it follows a [reload](storag
 - **A change that an armed live rule could not follow changes nothing.**
   An update that leaves a selector or a preset that an armed live rule cannot fire with, and a delete of one that it uses, fail with `live-rule-does-not-fit`.
   Whoever wants the change disarms or deletes the live rule first.
+- **A change that would make an armed rule fire an incident where no broker applies it changes nothing.**
+  An update of a rule, or of the preset that it names, fails with `unsupported` while the rule is armed in an environment whose backend does not apply the incident, as in front of a real cluster.
+  The error names the definition, and the environment, the rule and the incidents, as a rule that does not arm there names them.
+  Whoever wants the change disarms the rule there first.
 
 A live rule belongs to one environment, and its name is a name that no rule of the workspace has.
 Two environments can each have a live rule of one name, because each holds its own.
@@ -85,7 +89,8 @@ Activating a scenario asks the backend of the environment whether it supports th
 The activation fails with the list of those it does not.
 See [portability](../domains/scenarios.md#portability).
 Arming a rule that fires an incident asks the same, and so do creating a live rule armed and changing an armed live rule:
-the rule does not arm where the backend does not apply its incident, and the reason lists the incidents.
+the rule does not arm where the backend does not apply its incident.
+Each fails with `unsupported` too, which names the rule in place of the scenario.
 
 ```json
 { "from": { "surface": "test" }, "operation": "activate-scenario", "environment": "staging-proxy", "scenario": "leader-election" }
@@ -93,6 +98,14 @@ the rule does not arm where the backend does not apply its incident, and the rea
 
 ```json
 { "error": "unsupported", "environment": "staging-proxy", "scenario": "leader-election", "incidents": ["leader-moves"] }
+```
+
+```json
+{ "from": { "surface": "pad" }, "operation": "arm-rule", "environment": "staging-proxy", "rule": "leader-flap" }
+```
+
+```json
+{ "error": "unsupported", "environment": "staging-proxy", "rule": "leader-flap", "incidents": ["leader-moves"] }
 ```
 
 `activate-scenario` names the environment and the scenario, and `deactivate-scenario` and `step-scenario` name the
@@ -355,12 +368,13 @@ It answers with its revision, and with what it changed, by the kind and the name
 |---|---|---|
 | `name-taken` | A rule of the files has the name of a live rule of an environment that runs. | `rule`, and the `holder`: `{ "environment": "canary-proxy" }`. |
 | `live-rule-does-not-fit` | A live rule that is armed would not resolve against the files. | `environment`, `rule`, and the `reason`. |
+| `unsupported` | A rule that is armed would fire an incident with what the files hold, and the backend of its environment does not apply it. | `environment`, `rule`, and the `incidents`. |
 | `does-not-fit` | The definitions of the files do not fit each other. | The `reason`, with every error. |
 | `store-failed` | A file does not read. | The `reason`, with every file and the path of its key that failed. |
 | `unsaved` | The workspace [writes on save](storage.md#saving), and holds edits that nobody saved. | `definitions`: each with its kind, as `{ "selector": "order-producers" }`. |
 
 A reload that fails changes nothing.
-Whoever deletes the live rule, or fixes the files, reloads again.
+Whoever deletes the live rule, disarms the rule that would fire an incident, or fixes the files, reloads again.
 Whoever saves the edits that wait, or lets go of them, reloads again: a reload with `"discard-unsaved": true` takes what the files hold,
 and each edit that it lets go of comes back as one of its changes.
 
@@ -609,6 +623,8 @@ Nobody needs a rule for it: a person breaks a broker node in the UI, and a test 
 An environment with a broker has a [World](../domains/world.md), and these operations read it and move its clock.
 Each names an environment that runs.
 In front of a real cluster each fails with `no-broker`: a real cluster holds its own truth.
+Each fails with `broker-stopped` when the broker of the environment failed: its World went with it,
+and whoever wants one stops the environment and starts it again.
 An [incident by hand](#an-incident-by-hand) belongs to the World too.
 
 | Operation | Takes | Answers with |
@@ -650,6 +666,7 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
   each broker with its ID, its state, the address of its listener, and its address in the real cluster when it has one:
   `{ "broker": 2, "state": "live", "listener": "127.0.0.1:9094", "address": "kafka-2.staging:9092" }`.
   A broker of a real cluster is always live there: nothing of GaslightMQ changes its state.
+  A node of a World is `live`, `unresponsive` or `down`, and one that is down has no listener: its endpoint is closed.
 - **The view is the control plane's own.**
   `control_api` holds these types, and shares none with the crate of the World, which [the browser never builds](crates.md#what-compiles-to-webassembly).
 - **Reading changes nothing**, and it waits for no call of a client.
@@ -791,6 +808,8 @@ no call happens, no session opens, and no recording and no journal holds it.
   A value of a topic without one, and a value that does not decode, is given as text when it is UTF-8, and as `{ "bytes": "…" }` in Base64 when it is not.
   A key is given the same way, and so is the value of a header.
 - **`virtual` says whether the broker made the record up** or holds it, and a record that it holds leaves the key out.
+- **A timestamp is an instant in UTC.**
+  A client writes any timestamp it likes: one before 1970 is given as the start of 1970, and one after the year 9999 as the last instant of that year.
 - **Headers come in their order**, each as `{ "key": "trace-id", "value": "4bf92f35" }`, and a record without them leaves `headers` out.
 - **An offset outside the log gives no record.**
   The answer still holds where the log starts and ends, so the surface offers an offset that is there.
@@ -1000,7 +1019,7 @@ A server that falls behind the changes of the host sends every client a new `sna
 
 ### What the server does not send yet
 
-Every operation of `control_api` is served but those of the World, so they are the one `501` today.
+Every operation of `control_api` is served but `save-world` and `seed-world`, so they are the one `501` today.
 `RequestError::NotServed` stays for a process that knows fewer operations than its client:
 an older process, or one built without a part.
 
@@ -1019,15 +1038,17 @@ environment. See [capture](#capture).
 
 Of a recording, the journal records the stop that nobody asked for, and neither a start nor a stop by request:
 what was recorded has happened, and the live stream tells both.
-A broker applies the incident of a rule, fired on a call or by hand, and the journal of its environment has the entry.
-An incident by hand is an operation of the World, which the server does not serve yet.
-In front of a real cluster, a scenario whose rules fire an incident does not activate, and such a rule does not arm.
+A broker applies the incident of a rule, fired on a call or by hand, and an [incident by hand](#an-incident-by-hand), and the journal of its environment has the entry.
+In front of a real cluster, a scenario whose rules fire an incident does not activate, such a rule does not arm,
+and no update and no reload turns a rule that is armed there into one.
 
 The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.
 
-`control_api` has the operations of [the World](#the-world), with [`apply-incident`](#an-incident-by-hand), `world-changed` and the brokers of `get-backend`.
-The host offers them with the broker: until then the server answers each of the operations with `501`, and `get-backend` with no brokers.
+The server serves [the World](#the-world) of an environment with a broker: `get-world`, `set-clock`, `preview-records`, `list-worlds` and [`apply-incident`](#an-incident-by-hand), with `world-changed` on the stream.
+`save-world` and `seed-world` wait for the host, which makes no world definition from a World or from a recording yet.
+`get-backend` answers with the kind of the backend, and with the brokers of an environment with a broker: the nodes of its World.
+It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.
 
 No request needs a token yet, and the server allows no request from a page of another origin.

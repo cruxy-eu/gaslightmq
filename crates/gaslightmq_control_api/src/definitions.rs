@@ -4,6 +4,7 @@ use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
 use gaslightmq_environment::{Environment, EnvironmentName, WorldName};
+use gaslightmq_incident::IncidentKind;
 use gaslightmq_rule::{Preset, PresetName, Rule, RuleName};
 use gaslightmq_scenario::{Scenario, ScenarioName};
 use gaslightmq_selector::{Selector, SelectorName};
@@ -11,6 +12,7 @@ use gaslightmq_surface::{LayoutName, PadLayout};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::scenarios::listed;
 use crate::{AnyOperation, Expects, Operation, Revised, Revision, RuleHolder, RunId, WorldHeading, WorldSummary};
 
 /// A kind of definition that the control plane lists, gets, creates, updates and deletes:
@@ -555,6 +557,23 @@ pub enum UpdateDefinitionError {
         environment: EnvironmentName,
         rule: RuleName,
         reason: String,
+    },
+    /// A rule that is armed in the environment would fire an incident with the change, and the backend of that
+    /// environment cannot apply it: the change makes the rule one that fires an incident, or gives it such a preset.
+    /// `incidents` lists every incident that the backend cannot apply, in the order of their kinds.
+    /// Incidents need a broker, so no such rule is armed in front of a real cluster: disarm the rule there first.
+    #[error(
+        "{name} was not updated: rule {:?}, which is armed in environment {:?}, would fire what its backend cannot \
+         apply: {}",
+        .rule.as_str(),
+        .environment.as_str(),
+        listed(.incidents)
+    )]
+    Unsupported {
+        name: DefinitionRef,
+        environment: EnvironmentName,
+        rule: RuleName,
+        incidents: Vec<IncidentKind>,
     },
     /// Someone changed the file of the definition since the process read it, and the process wrote nothing.
     /// A [reload](crate::ReloadWorkspace) takes the edit in, and the update can come again on top of it.

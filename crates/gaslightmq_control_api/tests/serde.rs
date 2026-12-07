@@ -750,6 +750,17 @@ fn a_reload_that_changed_nothing_says_why() {
         definitions: vec!["order-producers".parse::<SelectorName>().unwrap().into()],
     })
     .writes(json!({ "error": "unsaved", "definitions": [{ "selector": "order-producers" }] }));
+    Form(ReloadWorkspaceError::Unsupported {
+        environment: "staging-proxy".parse().unwrap(),
+        rule: rule.clone(),
+        incidents: vec![IncidentKind::LeaderMoves],
+    })
+    .writes(json!({
+        "error": "unsupported",
+        "environment": "staging-proxy",
+        "rule": "slow-order-producers",
+        "incidents": ["leader-moves"],
+    }));
     Form(ReloadWorkspaceError::LiveRuleDoesNotFit {
         environment,
         rule,
@@ -2097,6 +2108,63 @@ fn an_activation_that_the_backend_cannot_run_lists_the_incidents_it_cannot_do() 
 }
 
 #[test]
+fn a_rule_that_the_backend_cannot_run_armed_lists_the_incidents_it_cannot_do() {
+    let staging: EnvironmentName = "staging-proxy".parse().unwrap();
+    let election: RuleName = "leader-election".parse().unwrap();
+    let unsupported = json!({
+        "error": "unsupported",
+        "environment": "staging-proxy",
+        "rule": "leader-election",
+        "incidents": ["leader-moves"],
+    });
+
+    // An arm, a live rule that is created armed and a change of an armed live rule say it the same way.
+    let unarmed = RuleCommandError::Unsupported {
+        environment: staging.clone(),
+        rule: election.clone(),
+        incidents: vec![IncidentKind::LeaderMoves],
+    };
+    assert_eq!(
+        unarmed.to_string(),
+        "rule \"leader-election\" does not arm in environment \"staging-proxy\": its backend cannot apply leader-moves"
+    );
+    Form(unarmed).writes(unsupported.clone());
+    Form(CreateLiveRuleError::Unsupported {
+        environment: staging.clone(),
+        rule: election.clone(),
+        incidents: vec![IncidentKind::LeaderMoves],
+    })
+    .writes(unsupported.clone());
+    Form(UpdateLiveRuleError::Unsupported {
+        environment: staging.clone(),
+        rule: election.clone(),
+        incidents: vec![IncidentKind::LeaderMoves],
+    })
+    .writes(unsupported);
+
+    // An update of a definition that an armed rule follows names the definition too: the rule, or its preset.
+    let preset: DefinitionRef = "refuse-not-leader".parse::<PresetName>().unwrap().into();
+    let unchanged = UpdateDefinitionError::Unsupported {
+        name: preset,
+        environment: staging,
+        rule: election,
+        incidents: vec![IncidentKind::LeaderMoves],
+    };
+    assert_eq!(
+        unchanged.to_string(),
+        "preset \"refuse-not-leader\" was not updated: rule \"leader-election\", which is armed in environment \
+         \"staging-proxy\", would fire what its backend cannot apply: leader-moves"
+    );
+    Form(unchanged).writes(json!({
+        "error": "unsupported",
+        "name": { "preset": "refuse-not-leader" },
+        "environment": "staging-proxy",
+        "rule": "leader-election",
+        "incidents": ["leader-moves"],
+    }));
+}
+
+#[test]
 fn the_live_stream_says_where_the_scenario_of_an_environment_stands_with_its_revision() {
     Form(StreamMessage::ScenarioChanged {
         environment: "orders-sim".parse().unwrap(),
@@ -2728,6 +2796,11 @@ fn an_error_of_the_world_names_the_environment() -> anyhow::Result<()> {
         "environment \"staging-proxy\" has no broker: a real cluster holds its own truth"
     );
     Form(no_broker).writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    let stopped = WorldError::BrokerStopped {
+        environment: "orders-sim".parse()?,
+    };
+    assert_eq!(stopped.to_string(), "the broker of environment \"orders-sim\" stopped");
+    Form(stopped).writes(json!({ "error": "broker-stopped", "environment": "orders-sim" }));
     Ok(())
 }
 
@@ -2814,6 +2887,10 @@ fn a_partition_that_the_world_does_not_have_gives_no_preview() -> anyhow::Result
         environment: "staging-proxy".parse()?,
     })
     .writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    Form(PreviewRecordsError::BrokerStopped {
+        environment: "orders-sim".parse()?,
+    })
+    .writes(json!({ "error": "broker-stopped", "environment": "orders-sim" }));
     Ok(())
 }
 
