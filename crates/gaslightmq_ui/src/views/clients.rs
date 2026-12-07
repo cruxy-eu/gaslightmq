@@ -1,5 +1,5 @@
 //! The board of the clients of the environment shown: one column per scope, and a drop of a rule on another column
-//! changes its scope.
+//! changes its scope. A last column holds the brokers of the environment, with the rules that fire an incident.
 
 use dioxus::prelude::*;
 use gaslightmq_control_api::environment::EnvironmentName;
@@ -8,11 +8,13 @@ use gaslightmq_control_api::rule::{RuleName, RuleState};
 use gaslightmq_control_api::selector::Scope;
 
 use crate::app::{Route, Ui};
+use crate::brokers::{BoardRules, BrokerColumn};
 use crate::clients::{ClientBoard, ScopeColumn};
 use crate::components::{ApiPill, ClientDot, Icon, LieBadge, Shape, StateIcon, Tone};
 use crate::process::rule_label;
 use crate::rules::{RuleCommand, operation, scope_label, trigger_text};
 use crate::style::{CRUMB, EMPTY, HEADER, NOTE, SWITCH_KNOB_OFF, SWITCH_KNOB_ON, SWITCH_OFF, SWITCH_ON, TAG};
+use crate::views::BrokerCards;
 use crate::views::rules::{action_label, nothing_runs, selector_label, send};
 
 /// A column, while nothing is dragged over it.
@@ -34,6 +36,9 @@ const HEAD_LABEL: &str = "w-full text-tiny text-subtle";
 /// A rule on the board.
 const CARD: &str =
     "flex cursor-grab flex-col gap-2 rounded-lg border border-edge-strong bg-raised px-3 py-2.5 hover:border-edge-bold";
+
+/// A rule that stands with the brokers, which nobody drags.
+const CARD_FIXED: &str = "flex cursor-pointer flex-col gap-2 rounded-lg border border-edge-strong bg-raised px-3 py-2.5 hover:border-edge-bold";
 
 /// The rule that someone drags.
 const CARD_DRAGGED: &str =
@@ -75,10 +80,23 @@ pub fn Clients() -> Element {
     };
     let environment = running.environment.clone();
     let clients = live.clients();
-    let board = ClientBoard::new(&running.rules, clients.clients(&environment));
+    // A rule that fires an incident is about the cluster and about no client: it stands with the brokers.
+    let presets = live
+        .process()
+        .map_or(&[][..], |process| process.definitions().presets.as_slice());
+    let rules = BoardRules::new(&running.rules, presets);
+    let board = ClientBoard::new(rules.of_clients(), clients.clients(&environment));
+    // The World view says how many partitions each broker leads. The board says who connects to it.
+    let brokers = BrokerColumn::new(
+        &running.backend,
+        &running.sessions,
+        None,
+        rules.of_the_cluster().to_vec(),
+    );
     let failure = clients.list_failure(&environment).map(ToOwned::to_owned);
     let elsewhere = board.elsewhere().len();
     let anonymous = board.anonymous();
+    let without_a_broker = brokers.rules_without_a_broker();
     rsx! {
         div { class: HEADER, {header} }
         if let Some(failure) = failure {
@@ -94,12 +112,16 @@ pub fn Clients() -> Element {
                     over,
                 }
             }
-            // The brokers of the environment take the last column, in a later step.
+            // The brokers of the environment take the last column.
+            Brokers { environment: environment.clone(), column: brokers, dragged, over }
         }
-        if elsewhere > 0 || anonymous > 0 {
+        if elsewhere > 0 || anonymous > 0 || without_a_broker > 0 {
             div { class: "flex shrink-0 gap-4 border-t border-edge px-4 py-2 {NOTE}",
                 if elsewhere > 0 {
                     span { "{rules_elsewhere(elsewhere)}" }
+                }
+                if without_a_broker > 0 {
+                    span { "{rules_without_a_broker(without_a_broker)}" }
                 }
                 if anonymous > 0 {
                     span { "{clients_without_id(anonymous)}" }
@@ -129,6 +151,14 @@ fn rules_elsewhere(count: usize) -> String {
         count => {
             format!("{count} rules have another scope, such as one connection or one host: the Rules view has them.")
         }
+    }
+}
+
+/// What the board says of the rules that fire an incident, in front of a real cluster.
+fn rules_without_a_broker(count: usize) -> String {
+    match count {
+        1 => "1 rule fires an incident, which needs a broker: the Rules view has it.".to_owned(),
+        count => format!("{count} rules fire an incident, which needs a broker: the Rules view has them."),
     }
 }
 
@@ -203,7 +233,42 @@ fn Column(
             }
             Head { column: column.clone() }
             for status in rules {
-                Card { key: "{status.rule.name()}", environment: environment.clone(), status, dragged, over }
+                Card { key: "{status.rule.name()}", environment: environment.clone(), status, dragged, over, moves: true }
+            }
+        }
+    }
+}
+
+/// The last column of the board: the brokers of the environment, and the rules that fire an incident. It is no
+/// scope, so a rule that someone drops on it stays where it was.
+#[component]
+fn Brokers(
+    environment: EnvironmentName,
+    column: BrokerColumn,
+    dragged: Signal<Option<RuleName>>,
+    over: Signal<Option<Scope>>,
+) -> Element {
+    let rules = column.rules().to_vec();
+    let count = column.brokers().len();
+    rsx! {
+        div { class: COLUMN,
+            div { class: "flex h-7.5 items-center gap-2 pr-1 pl-1.5 font-medium text-strong",
+                span { class: "text-muted", Icon { shape: Shape::Server, size: 13 } }
+                span { class: "truncate", "Brokers" }
+                span { class: "font-normal text-subtle", "{count}" }
+            }
+            div { class: HEAD,
+                span { class: "text-muted",
+                    if column.of_a_world() {
+                        "The state of a broker is an incident: it changes the truth for every client, and the World applies it."
+                    } else {
+                        "The brokers of the real cluster, as they are. Incidents need a broker, so nothing here changes them."
+                    }
+                }
+            }
+            BrokerCards { environment: environment.clone(), column }
+            for status in rules {
+                Card { key: "{status.rule.name()}", environment: environment.clone(), status, dragged, over, moves: false }
             }
         }
     }
@@ -284,13 +349,15 @@ fn Head(column: ScopeColumn) -> Element {
 }
 
 /// One rule on the board: someone drags it to another column, arms or disarms it with its switch, and a click opens it
-/// in the Rules view.
+/// in the Rules view. A rule that fires an incident stands with the brokers whatever its scope, so it does not move:
+/// `moves` says whether someone can drag the card.
 #[component]
 fn Card(
     environment: EnvironmentName,
     status: RuleStatus,
     dragged: Signal<Option<RuleName>>,
     over: Signal<Option<Scope>>,
+    moves: bool,
 ) -> Element {
     let ui = use_context::<Ui>();
     let navigator = use_navigator();
@@ -338,9 +405,9 @@ fn Card(
     };
     rsx! {
         div {
-            class: if is_dragged { CARD_DRAGGED } else { CARD },
-            draggable: "true",
-            title: "Drag to another column to change the scope. Click to open it in Rules.",
+            class: if is_dragged { CARD_DRAGGED } else if moves { CARD } else { CARD_FIXED },
+            draggable: if moves { "true" } else { "false" },
+            title: if moves { "Drag to another column to change the scope. Click to open it in Rules." } else { "An incident is about the cluster, and about no client. Click to open the rule in Rules." },
             ondragstart: start,
             ondragend: end,
             onclick: open,

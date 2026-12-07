@@ -183,6 +183,9 @@ enum Listing {
 /// its column while a rule has its scope. A rule with any other scope, such as one connection or one host, stands on
 /// no column: the Rules view has it.
 ///
+/// A rule that fires an incident is about the cluster and about no client. The view hands the board the other
+/// rules, and that one stands with the brokers, in the [`BrokerColumn`](crate::brokers::BrokerColumn).
+///
 /// ```
 /// use gaslightmq_control_api::kernel::ClientId;
 /// use gaslightmq_control_api::prelude::*;

@@ -1,5 +1,6 @@
 //! The views of the UI, and the shell around them.
 
+mod brokers;
 mod call_selector;
 mod capture;
 mod clients;
@@ -15,6 +16,7 @@ mod shell;
 mod world;
 mod world_definition;
 
+pub use brokers::BrokerCards;
 pub use call_selector::SelectorFromCallPanel;
 pub use capture::CaptureSheet;
 pub use clients::Clients;
