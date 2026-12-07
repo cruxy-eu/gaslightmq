@@ -2754,6 +2754,7 @@ dependencies = [
  "gaslightmq_surface",
  "gloo-timers",
  "serde_json",
+ "thiserror 2.0.21",
  "web-sys",
 ]
 

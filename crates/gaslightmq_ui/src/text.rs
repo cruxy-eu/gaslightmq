@@ -1,13 +1,13 @@
 //! How the UI writes times, lengths of time, shares and the values of a call.
 
 use gaslightmq_control_api::call::Call;
-use gaslightmq_control_api::clock::{Duration, Instant, TimeSpan};
+use gaslightmq_control_api::clock::{Duration, Instant, TimeSpan, UtcInstant};
 use gaslightmq_control_api::field::{Field, FieldSource, FieldValue};
 
 /// The time since the clock of the environment started, as a clock writes it: `00:02:11.432`.
 ///
 /// ```
-/// use gaslightmq_control_api::clock::{Duration, Instant, TimeSpan};
+/// use gaslightmq_control_api::clock::{Duration, Instant, TimeSpan, UtcInstant};
 /// use gaslightmq_ui::text::since_start;
 ///
 /// let arrived = Instant::ZERO + Duration::from_millis(131_432);
@@ -18,6 +18,47 @@ pub fn since_start(instant: Instant) -> String {
     let (hours, minutes) = (millis / 3_600_000, millis / 60_000 % 60);
     let (seconds, rest) = (millis / 1000 % 60, millis % 1000);
     format!("{hours:02}:{minutes:02}:{seconds:02}.{rest:03}")
+}
+
+/// An instant in UTC as a clock on the wall shows it, to the second: `2026-01-01 00:03:20`.
+///
+/// ```
+/// use gaslightmq_control_api::clock::UtcInstant;
+/// use gaslightmq_ui::text::utc_time;
+///
+/// let now: UtcInstant = "2026-01-01T00:03:20.000Z".parse().expect("an instant");
+/// assert_eq!(utc_time(now), "2026-01-01 00:03:20");
+/// ```
+pub fn utc_time(instant: UtcInstant) -> String {
+    const MILLIS_OF_A_SECOND: u64 = 1000;
+    // An instant writes itself to the millisecond: `2026-01-01T00:03:20.000Z`. The one at the start of its second
+    // ends in `.000Z`, which a clock on the wall leaves out.
+    let millis = instant.unix_millis();
+    let text = UtcInstant::new(millis - millis % MILLIS_OF_A_SECOND)
+        .map_or_else(|_| instant.to_string(), |second| second.to_string());
+    text.trim_end_matches(".000Z").replacen('T', " ", 1)
+}
+
+/// A count with its digits in groups of three, as an offset of a long log reads best: `16 666 700`.
+/// A narrow space that does not break stands between the groups, so the number stays on one line.
+///
+/// ```
+/// use gaslightmq_ui::text::grouped;
+///
+/// assert_eq!(grouped(16_666_700), "16\u{202f}666\u{202f}700");
+/// assert_eq!(grouped(999), "999");
+/// ```
+pub fn grouped(count: u64) -> String {
+    const GROUP: usize = 3;
+    let digits = count.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / GROUP);
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place).is_multiple_of(GROUP) {
+            text.push('\u{202f}');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// A length of time in the unit that reads best: `850 µs`, `14 ms`, `1.25 s`.

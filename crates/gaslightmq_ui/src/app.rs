@@ -15,7 +15,8 @@ use crate::journal::JournalFilter;
 use crate::live::Live;
 use crate::pads::Desk;
 use crate::recordings::RecordingQuery;
-use crate::views::{Clients, Journal, Pads, Record, Recordings, Rules, Scenarios, Shell};
+use crate::views::{Clients, Journal, Pads, Record, Recordings, Rules, Scenarios, Shell, World};
+use crate::world::RecordPreview;
 
 /// The stylesheet of every view, which dx builds from `tailwind.css` into the root of the bundle.
 const STYLE: &str = "/ui.css";
@@ -46,6 +47,9 @@ pub enum Route {
         /// What changed in the environment shown, when, and from which surface.
         #[route("/journal")]
         Journal {},
+        /// The World of the environment shown, for an environment with a broker.
+        #[route("/world")]
+        World {},
 }
 
 /// What every view shares: what the UI knows, the client of the control plane, and the notices on the screen.
@@ -73,6 +77,8 @@ pub struct Ui {
     pub selector_from_traffic: Signal<Option<SelectorFromCall>>,
     /// The selector that someone builds from a call of a recording, while they build it.
     pub selector_from_recording: Signal<Option<SelectorFromCall>>,
+    /// The preview of the records of the partition that someone clicked in the World view, which stays between views.
+    pub record_preview: Signal<Option<RecordPreview>>,
     /// Tells the live stream that the UI shows something else.
     changes: Coroutine<Changed>,
     configuration: UiConfiguration,
@@ -312,6 +318,7 @@ pub fn App() -> Element {
     let capture_sheet = use_signal(|| None);
     let selector_from_traffic = use_signal(|| None);
     let selector_from_recording = use_signal(|| None);
+    let record_preview = use_signal(|| None);
     let changes = use_coroutine({
         let client = client.clone();
         let configuration = configuration.clone();
@@ -329,6 +336,7 @@ pub fn App() -> Element {
         capture_sheet,
         selector_from_traffic,
         selector_from_recording,
+        record_preview,
         changes,
         configuration,
     });

@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 
 use gaslightmq_control_api::clock::Instant;
 use gaslightmq_control_api::environment::EnvironmentName;
+use gaslightmq_control_api::incident::ExpandedIncident;
 use gaslightmq_control_api::journal::{
     Change, ChangeCause, ChangeSurface, JournalEntry, JournalEntryId, RecordedDefinition, RecordingId,
 };
@@ -159,6 +160,15 @@ impl Journals {
     }
 }
 
+/// An incident that the journal of an environment records, with the entry that records it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AppliedIncident<'a> {
+    /// The entry of the journal, which says when the incident happened and where it came from.
+    pub entry: &'a JournalEntry,
+    /// The incident with its consequences.
+    pub incident: &'a ExpandedIncident,
+}
+
 /// The journal of one environment, as this tab holds it: the newest entries, the oldest first.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EnvironmentJournal {
@@ -185,6 +195,19 @@ impl EnvironmentJournal {
     /// The entry with `id`, while the tab holds it.
     pub fn entry(&self, id: JournalEntryId) -> Option<&JournalEntry> {
         self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// The incidents of the environment, the newest first: the entries that record one, whoever applied it, by hand
+    /// or with a rule. The World view lists them.
+    pub fn incidents(&self) -> Vec<AppliedIncident<'_>> {
+        self.entries
+            .iter()
+            .rev()
+            .filter_map(|entry| match &entry.change {
+                Change::IncidentApplied { incident } => Some(AppliedIncident { entry, incident }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Whether the journal begins with its environment: the tab holds its first entry.

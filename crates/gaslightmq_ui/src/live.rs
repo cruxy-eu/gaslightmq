@@ -17,6 +17,7 @@ use crate::process::Process;
 use crate::recordings::Recordings;
 use crate::scenarios::Captures;
 use crate::traffic::Traffic;
+use crate::world::{ShownWorld, has_world};
 
 /// Where the live stream stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +82,7 @@ pub struct Live {
     journals: Journals,
     recordings: Recordings,
     clients: ClientList,
+    world: ShownWorld,
 }
 
 impl Live {
@@ -102,6 +104,7 @@ impl Live {
             journals: Journals::new(configuration.journal_kept),
             recordings: Recordings::default(),
             clients: ClientList::default(),
+            world: ShownWorld::default(),
         }
     }
 
@@ -140,6 +143,14 @@ impl Live {
     /// The environment the UI shows, while it runs.
     pub fn shown_running(&self) -> Option<&RunningEnvironment> {
         self.process.as_ref()?.environment(self.shown.as_ref()?)
+    }
+
+    /// The environment the UI shows, while it runs and has a World: a broker stands behind its proxy.
+    ///
+    /// A real cluster holds its own truth, so the World view and the clock of a broker are there only for such an
+    /// environment.
+    pub fn shown_with_world(&self) -> Option<&RunningEnvironment> {
+        self.shown_running().filter(|running| has_world(&running.backend))
     }
 
     /// The filter of the live traffic.
@@ -252,6 +263,16 @@ impl Live {
         &mut self.clients
     }
 
+    /// The World of the environment shown, as far as this tab read it.
+    pub fn world(&self) -> &ShownWorld {
+        &self.world
+    }
+
+    /// The World of the environment shown, to read it and take in the answer.
+    pub fn world_mut(&mut self) -> &mut ShownWorld {
+        &mut self.world
+    }
+
     /// What a change of `subject` expects: the run of the snapshot, and the revision that the tab shows.
     /// `None` before the first snapshot, and while the process holds no such subject.
     ///
@@ -265,13 +286,15 @@ impl Live {
     }
 
     /// Applies one message of the live stream. The [history](Self::history), the [captures](Self::captures), the
-    /// [journals](Self::journals), the [recordings](Self::recordings) and the [clients](Self::clients) follow it too.
+    /// [journals](Self::journals), the [recordings](Self::recordings), the [clients](Self::clients) and the
+    /// [World](Self::world) follow it too.
     pub fn apply(&mut self, message: StreamMessage) {
         self.history.apply(&message);
         self.captures.apply(&message);
         self.journals.apply(&message);
         self.recordings.apply(&message);
         self.clients.apply(&message);
+        self.world.apply(&message);
         match message {
             StreamMessage::Snapshot(state) => {
                 let process = Process::new(state, self.configuration.stats_kept);

@@ -87,6 +87,8 @@ It reads the [state of the World](../architecture/control-plane.md#the-world), a
 - **The header holds the clock.**
   It shows the time of the clock, and a control for its speed: pause, real time, ten times and sixty times.
   A button steps the clock by thirty seconds.
+  The speeds and the step are properties of the UI's configuration.
+  The time is the one that the control plane answered last, so it moves with every `stats`.
   A clock that does not run at real time says so in every view, next to the name of the environment,
   because the clients of the environment still [live in real time](../architecture/backends.md#simulated).
 - **The middle lists the topics with their partitions.**
@@ -96,17 +98,22 @@ It reads the [state of the World](../architecture/control-plane.md#the-world), a
 - **A partition and a topic each have a menu of incidents.**
   A partition offers "leader moves", "records expired" and "log truncated", and a topic offers "partition added" and "topic deleted".
   An incident that needs an offset or a count asks for it before it applies.
+  A leader that moves goes to the broker that the World picks.
+  A menu holds only the incidents that the backend of the environment applies.
 - **A click on a partition previews its records.**
   The view asks the control plane for [the records at an offset](../architecture/control-plane.md#drafts), and shows them decoded.
+  The preview opens at the newest records of the partition, and shows a page of them: as many as the UI's configuration says.
   Someone can jump to any offset between the log start and the end.
 - **The left lists the brokers**, as the [Clients view](#brokers) does, each with the number of partitions that it leads.
 - **The right lists the consumer groups.**
   A group shows its protocol, its generation or its group epoch, its members and its coordinator, and offers "rebalance", "coordinator moves" and "committed offset reset".
+  A coordinator that moves goes to the broker that the World picks, and a committed offset reset asks for the partition and the offset.
   Below them, the incidents of the environment stand newest first: the entries of the [journal](observation.md#journal) that record one.
 - **Two buttons write a world definition.**
   *Save world* asks for a name and saves the World as it is structured now.
   *Seed from recording* asks for a recording, a name and whether to take the records.
   Both say what they [do not keep](world.md#seeding).
+  A seed takes no records until someone asks for them.
   A workspace that is read-only shows neither.
 - **Nothing here is undone with ⌘Z.**
   Incidents and the clock are what happened.
