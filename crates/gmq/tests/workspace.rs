@@ -99,7 +99,8 @@ async fn a_start_with_nothing_to_start_names_the_two_forms_and_the_setting() -> 
         refused(&gmq)?,
         format!(
             "nothing to start: name the saved environments to start, as `gmq start <environment>…`, or what stands \
-             behind the proxy, as `gmq start --upstream <cluster>`; `environments` of {} names none\n",
+             behind the proxy, as `gmq start --upstream <cluster>` or `gmq start --simulated`; `environments` of {} \
+             names none\n",
             directory.join("gaslight.yaml").display()
         )
     );

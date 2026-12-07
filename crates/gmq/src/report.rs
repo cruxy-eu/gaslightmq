@@ -10,9 +10,11 @@ use gaslightmq_control_api::field::Endpoint;
 use gaslightmq_control_api::journal::RecordingId;
 use gaslightmq_control_api::scenario::{ScenarioName, ScenarioPosition};
 use gaslightmq_control_api::{Health, Reloaded};
-use gaslightmq_environment::{EnvironmentName, ServerAddress};
+use gaslightmq_environment::EnvironmentName;
 use gaslightmq_host::RunId;
 use gaslightmq_workspace_fs::Access;
+
+use crate::cli::Behind;
 
 /// The files that a process holds its definitions and its recordings in, or memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +29,8 @@ pub(crate) enum Holding {
     Memory,
 }
 
-/// A process of `gmq start` that runs: its run, its workspace, each environment with where its proxy listens, and
-/// where its control plane does. It writes one line for each, and `ready` last.
+/// A process of `gmq start` that runs: its run, its workspace, each environment with what stands behind its proxy
+/// and where it listens, and where its control plane does. It writes one line for each, and `ready` last.
 ///
 /// ```text
 /// run 4be0643f1d98573b97cdca98a65347dd
@@ -39,9 +41,15 @@ pub(crate) enum Holding {
 /// broker 1 on 0.0.0.0:19092
 /// scenario "flaky-orders" active, at step "slow-acks"
 /// recording staging-proxy.2026-12-03T10-00-00.000Z
+/// environment "orders-sim" in front of a broker of the world "orders-world"
+/// bootstrap on 0.0.0.0:29092
+/// broker 1 on 0.0.0.0:29093
+/// schema registry on http://0.0.0.0:8081
 /// control plane and UI on http://127.0.0.1:7092
 /// ready: Ctrl-C stops it
 /// ```
+///
+/// An environment whose broker names no world stands `in front of a broker of the empty World`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Running {
     pub(crate) run: RunId,
@@ -57,9 +65,13 @@ pub(crate) struct Running {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunningEnvironment {
     pub(crate) name: EnvironmentName,
-    pub(crate) upstream: ServerAddress,
-    /// Every endpoint of the proxy that accepts connections, with its address.
+    /// What stands behind the proxy: the real cluster, or the broker with the world that it started from.
+    pub(crate) behind: Behind,
+    /// Every endpoint of the proxy that accepts connections, with its address: the bootstrap endpoint, and one for
+    /// each broker of the cluster, or each node of the World.
     pub(crate) endpoints: Vec<(Endpoint, SocketAddr)>,
+    /// Where the built-in schema registry listens, or `None` for an environment without one.
+    pub(crate) schema_registry: Option<SocketAddr>,
     /// The scenario that the start activated, and where it stands.
     pub(crate) scenario: Option<ScenarioPosition>,
     /// The recording that the start started.
@@ -90,10 +102,13 @@ impl fmt::Display for Running {
                 f,
                 "environment {:?} in front of {}",
                 environment.name.as_str(),
-                environment.upstream
+                InFrontOf(&environment.behind)
             )?;
             for (endpoint, address) in &environment.endpoints {
                 writeln!(f, "{endpoint} on {address}")?;
+            }
+            if let Some(address) = &environment.schema_registry {
+                writeln!(f, "schema registry on http://{address}")?;
             }
             if let Some(scenario) = &environment.scenario {
                 writeln!(f, "{}", Step(scenario))?;
@@ -107,6 +122,25 @@ impl fmt::Display for Running {
             None => writeln!(f, "no control plane")?,
         }
         write!(f, "ready: Ctrl-C stops it")
+    }
+}
+
+/// What a proxy stands in front of: the bootstrap server of a real cluster, or a broker with its world.
+///
+/// ```text
+/// kafka-1.staging:9092
+/// a broker of the world "orders-world"
+/// a broker of the empty World
+/// ```
+struct InFrontOf<'a>(&'a Behind);
+
+impl fmt::Display for InFrontOf<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Behind::Cluster { bootstrap } => write!(f, "{bootstrap}"),
+            Behind::Broker { world: Some(world) } => write!(f, "a broker of the world {:?}", world.as_str()),
+            Behind::Broker { world: None } => write!(f, "a broker of the empty World"),
+        }
     }
 }
 
@@ -209,11 +243,14 @@ mod tests {
             },
             environments: vec![RunningEnvironment {
                 name: "proxy".parse().unwrap(),
-                upstream: "kafka-1.staging:9092".parse().unwrap(),
+                behind: Behind::Cluster {
+                    bootstrap: "kafka-1.staging:9092".parse().unwrap(),
+                },
                 endpoints: vec![
                     (Endpoint::Bootstrap, "0.0.0.0:9092".parse().unwrap()),
                     (Endpoint::Broker(BrokerId::from(1)), "0.0.0.0:19092".parse().unwrap()),
                 ],
+                schema_registry: None,
                 scenario: None,
                 recording: None,
             }],
@@ -234,14 +271,68 @@ mod tests {
     }
 
     #[test]
+    fn an_environment_with_a_broker_says_its_world_every_node_and_its_registry() {
+        let broker = |id: u16, address: &str| (Endpoint::Broker(BrokerId::from(id)), address.parse().unwrap());
+        let orders = RunningEnvironment {
+            name: "orders-sim".parse().unwrap(),
+            behind: Behind::Broker {
+                world: Some("orders-world".parse().unwrap()),
+            },
+            endpoints: vec![
+                (Endpoint::Bootstrap, "0.0.0.0:29092".parse().unwrap()),
+                broker(1, "0.0.0.0:29093"),
+                broker(2, "0.0.0.0:29094"),
+            ],
+            schema_registry: Some("0.0.0.0:8081".parse().unwrap()),
+            scenario: None,
+            recording: None,
+        };
+        let empty = RunningEnvironment {
+            name: "broker".parse().unwrap(),
+            behind: Behind::Broker { world: None },
+            endpoints: vec![
+                (Endpoint::Bootstrap, "0.0.0.0:9092".parse().unwrap()),
+                broker(1, "0.0.0.0:19092"),
+            ],
+            schema_registry: None,
+            scenario: None,
+            recording: None,
+        };
+        let running = Running {
+            run: RunId::from_random_bits(1),
+            holding: Holding::Memory,
+            environments: vec![orders, empty],
+            control: None,
+        };
+
+        let lines: Vec<String> = running.to_string().lines().map(str::to_owned).collect();
+        assert_eq!(
+            lines[2..10],
+            [
+                "environment \"orders-sim\" in front of a broker of the world \"orders-world\"",
+                "bootstrap on 0.0.0.0:29092",
+                "broker 1 on 0.0.0.0:29093",
+                "broker 2 on 0.0.0.0:29094",
+                "schema registry on http://0.0.0.0:8081",
+                "environment \"broker\" in front of a broker of the empty World",
+                "bootstrap on 0.0.0.0:9092",
+                "broker 1 on 0.0.0.0:19092",
+            ]
+        );
+    }
+
+    #[test]
     fn a_proxy_without_files_or_control_plane_says_so() {
         let running = Running {
             run: RunId::from_random_bits(1),
             holding: Holding::Memory,
             environments: vec![RunningEnvironment {
                 name: "proxy".parse().unwrap(),
-                upstream: "kafka:9092".parse().unwrap(),
+                behind: Behind::Cluster {
+                    bootstrap: "kafka:9092".parse().unwrap(),
+                },
                 endpoints: Vec::new(),
+                schema_registry: None,
                 scenario: None,
                 recording: None,
             }],
@@ -260,8 +351,11 @@ mod tests {
     fn each_environment_says_where_it_listens_with_its_scenario_and_its_recording() {
         let environment = |name: &str, bootstrap: &str| RunningEnvironment {
             name: name.parse().unwrap(),
-            upstream: "kafka:9092".parse().unwrap(),
+            behind: Behind::Cluster {
+                bootstrap: "kafka:9092".parse().unwrap(),
+            },
             endpoints: vec![(Endpoint::Bootstrap, bootstrap.parse().unwrap())],
+            schema_registry: None,
             scenario: None,
             recording: None,
         };

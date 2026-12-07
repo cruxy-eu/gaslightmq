@@ -4,6 +4,7 @@
 //! |---|---|
 //! | `gmq start [<environment>…]` | Runs the saved environments of the workspace, or those that `environments` of `gaslight.yaml` names, with the control plane and the UI in front of them. |
 //! | `gmq start --upstream <bootstrap>` | Runs a proxy in front of a real cluster that no file describes, with the control plane and the UI in front of it. |
+//! | `gmq start --simulated [--world <world>]` | Runs a proxy in front of a broker that no file describes: a fake cluster, which starts from a world of the workspace or from the empty World. |
 //! | `gmq run [<environment>] --scenario <scenario>` | Runs one environment with a scenario, and ends once a Sequence ran its last step. |
 //! | `gmq init [<directory>]` | Creates the layout of a workspace: `gaslight.yaml`, the directories of the definitions, and a `.gitignore`. |
 //! | `gmq reload` | Asks a process that runs to read the files of its workspace again, and prints what changed. |
@@ -18,8 +19,8 @@
 //! It hands the host and the control server their configuration, and neither reads a flag, a variable or a file of
 //! its own.
 //! It picks the stores of the workspace: the files of the directory that `--workspace` names, or of the directory
-//! that it runs in when the start names a saved environment or a scenario, or memory when it names nothing of a
-//! workspace.
+//! that it runs in when the start names a saved environment, the world of a broker or a scenario, or memory when it
+//! names nothing of a workspace.
 //! It hands the host the scratch files of a workspace that it may write, which keep the live rules of every
 //! environment: without a workspace, and with a read-only one, they live in memory alone.
 //! It makes the ID of the run from the randomness of the system, and hands it to the host.
@@ -49,6 +50,7 @@
 mod advertised;
 mod brokers;
 mod cli;
+mod clock;
 mod configuration;
 mod error;
 mod health;

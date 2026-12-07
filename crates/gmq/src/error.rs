@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use gaslightmq_control_api::{ReloadWorkspaceError, Unhealthy};
 use gaslightmq_control_client::SendError;
 use gaslightmq_control_server::ControlServerError;
-use gaslightmq_environment::{AdvertisedListenersError, EnvironmentName, EnvironmentSetError, ListenersError};
+use gaslightmq_environment::{
+    AdvertisedListenersError, EnvironmentError, EnvironmentName, EnvironmentSetError, ListenersError,
+};
 use gaslightmq_host::{
     EnvironmentConfigurationError, EnvironmentStartError, RecordingStartError, ScenarioActivationError,
 };
@@ -19,6 +21,9 @@ pub(crate) enum StartError {
     /// The bootstrap listener of the flags takes a port of the brokers.
     #[error("{error}")]
     ListenersMeet { error: ListenersError },
+    /// The built-in schema registry of the flags takes a port of the proxy.
+    #[error("{error}")]
+    RegistryMeetsListeners { error: EnvironmentError },
     /// The standard input, which `--advertised-listeners -` names, ended or could not be read before it named the
     /// advertised listeners. `reason` says why.
     #[error("the advertised listeners did not come from the standard input: {reason}")]
@@ -41,7 +46,7 @@ pub(crate) enum StartError {
     /// `gaslight.yaml`, the file `settings`, names none either.
     #[error(
         "nothing to start: name the saved environments to start, as `gmq start <environment>…`, or what stands behind \
-         the proxy, as `gmq start --upstream <cluster>`; `environments` of {} names none",
+         the proxy, as `gmq start --upstream <cluster>` or `gmq start --simulated`; `environments` of {} names none",
         .settings.display()
     )]
     NothingToStart { settings: PathBuf },
@@ -71,6 +76,14 @@ pub(crate) enum StartError {
     /// The host refuses to run an environment of the start. `error` says why.
     #[error("{error}")]
     Refused { error: EnvironmentConfigurationError },
+    /// `--clock` names the speed of the clock of a broker, and the environment stands in front of a real cluster,
+    /// whose time nobody sets.
+    #[error(
+        "--clock sets the clock of a broker, and environment {:?} stands in front of a real cluster, whose clock \
+         nobody sets",
+        .name.as_str()
+    )]
+    ClockWithoutBroker { name: EnvironmentName },
     /// The scenario of `--scenario` did not activate: the workspace does not have it, it does not resolve, or the
     /// backend does not support its incidents.
     #[error("{error}")]
@@ -78,10 +91,10 @@ pub(crate) enum StartError {
     /// The recording of `--record` did not start.
     #[error("{error}")]
     RecordingNotStarted { error: RecordingStartError },
-    /// The workspace holds an environment with the name of the proxy of the flags, which the control plane would take
-    /// for it.
+    /// The workspace holds an environment with the name of the environment of the flags, which the control plane
+    /// would take for it.
     #[error(
-        "the workspace holds an environment named {:?}: name the proxy of the flags another way with --name",
+        "the workspace holds an environment named {:?}: name the environment of the flags another way with --name",
         .name.as_str()
     )]
     NameTaken { name: EnvironmentName },
@@ -91,8 +104,8 @@ pub(crate) enum StartError {
     /// The system gave no randomness for the ID of the run. `reason` is what the system said.
     #[error("the system gave no randomness for the ID of the run: {reason}")]
     NoRandomness { reason: String },
-    /// An environment did not start: its proxy did not reach the cluster, a listener is taken, or a broker of the
-    /// cluster got no listener.
+    /// An environment did not start: its proxy did not reach the cluster, a listener is taken, a broker of the
+    /// cluster got no listener, or the workspace does not have the world of its broker.
     #[error("{error}")]
     ProxyNotStarted { error: EnvironmentStartError },
     /// The control plane did not start: it cannot listen where the flags say.

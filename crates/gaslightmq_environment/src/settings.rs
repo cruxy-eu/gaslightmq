@@ -43,6 +43,15 @@ pub struct WorkspaceSettings {
     pub recordings: RecordingSettings,
     /// `traffic`: what the traffic of every environment keeps.
     pub traffic: TrafficSettings,
+    /// `world`: what the World of every environment with a broker hands out.
+    pub world: WorldSettings,
+}
+
+/// What `world` of `gaslight.yaml` says about the World of every environment with a broker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorldSettings {
+    /// `world.preview_records`: the records that one preview of a partition holds at most.
+    pub preview_records: Option<u32>,
 }
 
 /// What `traffic` of `gaslight.yaml` says about what the traffic of every environment keeps.
@@ -271,7 +280,7 @@ mod form {
     use gaslightmq_definition_api::WriteBack;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{ControlSettings, RecordingSettings, TrafficSettings, WorkspaceSettings};
+    use super::{ControlSettings, RecordingSettings, TrafficSettings, WorkspaceSettings, WorldSettings};
 
     /// The keys of `gaslight.yaml`. Every key is optional, and a key that the file does not know does not read.
     #[derive(Serialize, Deserialize)]
@@ -289,16 +298,22 @@ mod form {
         recordings: RecordingForm,
         #[serde(default, skip_serializing_if = "TrafficForm::is_empty")]
         traffic: TrafficForm,
-        #[serde(default, skip_serializing)]
+        #[serde(default, skip_serializing_if = "WorldForm::is_empty")]
         world: WorldForm,
     }
 
-    /// The keys of `world`, none of which is read yet.
-    #[derive(Default, Deserialize)]
+    /// The keys of `world`.
+    #[derive(Default, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     struct WorldForm {
-        #[serde(default)]
-        preview_records: Option<NotReadYet>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_records: Option<u32>,
+    }
+
+    impl WorldForm {
+        fn is_empty(&self) -> bool {
+            *self == Self::default()
+        }
     }
 
     /// A key of `gaslight.yaml` that names something that GaslightMQ does not do yet, such as `control.token`.
@@ -446,7 +461,9 @@ mod form {
                 traffic: TrafficForm {
                     client_topics: self.traffic.client_topics,
                 },
-                world: WorldForm::default(),
+                world: WorldForm {
+                    preview_records: self.world.preview_records,
+                },
             }
             .serialize(serializer)
         }
@@ -456,9 +473,6 @@ mod form {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let form = WorkspaceForm::deserialize(deserializer)?;
             // A key that is not read yet never reads, so the form holds none of them.
-            let WorldForm { preview_records: None } = form.world else {
-                unreachable!("world.preview_records never reads");
-            };
             let None = form.control.token else {
                 unreachable!("control.token never reads");
             };
@@ -474,6 +488,9 @@ mod form {
                 recordings: form.recordings.into(),
                 traffic: TrafficSettings {
                     client_topics: form.traffic.client_topics,
+                },
+                world: WorldSettings {
+                    preview_records: form.world.preview_records,
                 },
             })
         }

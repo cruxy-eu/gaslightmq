@@ -8,7 +8,7 @@ use gaslightmq_control_api::scenario::{Mode, ScenarioName, ScenarioPosition};
 use gaslightmq_control_server::{ControlServer, ControlServerConfiguration};
 use gaslightmq_definition_api::Store;
 use gaslightmq_engine::Recordings;
-use gaslightmq_environment::{AdvertisedListeners, Environment, EnvironmentSet, WorkspaceSettings};
+use gaslightmq_environment::{AdvertisedListeners, Environment, EnvironmentSet, Instances, WorkspaceSettings};
 use gaslightmq_host::{EnvironmentConfiguration, Host, HostChange, HostChangesError, RunId};
 use gaslightmq_lie_api::Lies;
 use gaslightmq_recording_segments::SegmentStorage;
@@ -18,7 +18,7 @@ use gaslightmq_workspace_fs::{FileContext, FileStores, SettingsFile};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::advertised::AdvertisedListenersFlag;
-use crate::cli::{EnvironmentFlags, ProcessFlags, RunFlags, Start, StartFlags};
+use crate::cli::{Behind, EnvironmentFlags, ProcessFlags, RunFlags, Start, StartFlags};
 use crate::configuration::{StartConfiguration, Starting, WorkspaceConfiguration};
 use crate::error::StartError;
 use crate::report::{Ended, Holding, Running, RunningEnvironment, Step};
@@ -82,9 +82,9 @@ impl Launch<'_> {
     /// them.
     ///
     /// The workspace is the directory of `--workspace`, or the directory that the command runs in when the start
-    /// names something of a workspace: a saved environment or a scenario. A start that names nothing of one, such
-    /// as `--upstream` alone, keeps every definition and every recording in memory: it writes nothing in the
-    /// directory that someone starts it in.
+    /// names something of a workspace: a saved environment, the world of a broker or a scenario. A start that names
+    /// nothing of one, such as `--upstream` or `--simulated` alone, keeps every definition and every recording in
+    /// memory: it writes nothing in the directory that someone starts it in.
     async fn run(self) -> Result<(), StartError> {
         // The input names the advertised listeners before anything starts: the ports of a container are published
         // only once it runs.
@@ -92,7 +92,7 @@ impl Launch<'_> {
             Some(AdvertisedListenersFlag::FromTheInput) => Some(advertised_of_the_input().await?),
             _ => None,
         };
-        let names_something = matches!(self.start, Start::Saved { .. }) || self.scenario.is_some();
+        let names_something = self.start.names_a_definition() || self.scenario.is_some();
         let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let Some(directory) = self.process.workspace.directory(names_something, &here) else {
             let settings = WorkspaceSettings::default();
@@ -238,8 +238,8 @@ impl Launch<'_> {
     ) -> Result<Vec<Environment>, StartError> {
         let store = context.stores().environments();
         match &self.start {
-            Start::Upstream { bootstrap } => {
-                let environment = StartConfiguration::described(self.environment, bootstrap)?;
+            Start::Described { behind } => {
+                let environment = StartConfiguration::described(self.environment, behind)?;
                 // The environment of the flags is no definition of the workspace, so the workspace holds none of its
                 // name.
                 if store
@@ -352,7 +352,7 @@ struct Started {
     recording: Option<gaslightmq_control_api::journal::RecordingId>,
 }
 
-/// An environment that runs, with where it listens, for the lines of the start.
+/// An environment that runs, with what stands behind its proxy and where it listens, for the lines of the start.
 fn running_environment<C: WorkspaceContext>(
     host: &Host<C>,
     environment: &Environment,
@@ -369,16 +369,19 @@ fn running_environment<C: WorkspaceContext>(
             address.map(|address| (endpoint, address))
         })
         .collect();
-    let upstream = environment
-        .instances()
-        .upstream()
-        .expect("a host runs a proxy in front of a real cluster alone")
-        .bootstrap()
-        .clone();
+    let behind = match environment.instances() {
+        Instances::ProxyInFrontOfCluster { upstream, .. } => Behind::Cluster {
+            bootstrap: upstream.bootstrap().clone(),
+        },
+        Instances::ProxyInFrontOfBroker { broker, .. } => Behind::Broker {
+            world: broker.world().cloned(),
+        },
+    };
     RunningEnvironment {
         name: name.clone(),
-        upstream,
+        behind,
         endpoints,
+        schema_registry: host.registry_address(name).expect("the environment runs"),
         scenario,
         recording,
     }

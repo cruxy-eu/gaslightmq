@@ -19,21 +19,25 @@ use gaslightmq_control_server::{ControlServerConfiguration, PingInterval};
 use gaslightmq_definition_api::WriteBack;
 use gaslightmq_engine::{ReadingConfiguration, RecorderConfiguration};
 use gaslightmq_environment::{
-    AdvertisedListeners, BrokerListeners, ByteSize, Environment, EnvironmentName, HostName, Instances, ListenAddress,
-    Listeners, ProxyDefinition, RecordingCodec, RecordingSettings, ServerAddress, Upstream, WorkspaceSettings,
+    AdvertisedListeners, BrokerDefinition, BrokerListeners, ByteSize, Environment, EnvironmentName, HostName,
+    Instances, ListenAddress, Listeners, ProxyDefinition, RecordingCodec, RecordingSettings, SchemaRegistry, Upstream,
+    WorkspaceSettings,
 };
-use gaslightmq_host::{EnvironmentConfiguration, HostConfiguration};
+use gaslightmq_host::{BackendConfiguration, EnvironmentConfiguration, HostConfiguration, PreviewLimit};
 use gaslightmq_recording_compression::{Compression, ZstandardLevel};
 use gaslightmq_recording_segments::SegmentConfiguration;
 use gaslightmq_recording_segments_fs::FileConfiguration;
 use gaslightmq_workspace_fs::{Access, ScratchFiles};
 
 use crate::advertised::AdvertisedListenersFlag;
-use crate::cli::{ControlPlaneFlags, EnvironmentFlags, ReachedFlags, WorkspaceFlags};
+use crate::cli::{Behind, ControlPlaneFlags, EnvironmentFlags, ReachedFlags, WorkspaceFlags};
 use crate::error::StartError;
 
 /// The name of an environment without a file in front of a real cluster, until `--name` says another.
 const PROXY: &str = "proxy";
+
+/// The name of an environment without a file in front of a broker, until `--name` says another.
+const BROKER: &str = "broker";
 
 /// The bootstrap listener of an environment without a file, until `--listen` says another.
 const LISTEN: &str = "0.0.0.0:9092";
@@ -182,8 +186,10 @@ impl StartConfiguration {
     /// # Errors
     ///
     /// - [`StartError::FlagOfOneEnvironment`] when the start has several environments, and a flag that sets something
-    ///   of one: `--advertise`, `--advertised-listeners`, `--scenario` or `--record`.
+    ///   of one: `--advertise`, `--advertised-listeners`, `--clock`, `--scenario` or `--record`.
     /// - [`StartError::Refused`] when the host refuses to run an environment.
+    /// - [`StartError::ClockWithoutBroker`] when `--clock` names a speed, and the environment stands in front of a
+    ///   real cluster, which has no clock that someone sets.
     /// - [`StartError::InvalidSetting`] when a setting of `gaslight.yaml` holds a value that what it configures does
     ///   not take.
     pub(crate) fn new(started: Starting<'_>, settings: &WorkspaceSettings) -> Result<Self, StartError> {
@@ -208,25 +214,37 @@ impl StartConfiguration {
                     configuration.engine.seed = Seed::new(seed);
                 }
                 configuration.engine.recorder = recorder(&settings.recordings);
+                if let Some(speed) = flags.clock {
+                    match &mut configuration.backend {
+                        BackendConfiguration::Simulated(simulated) => simulated.clock_speed = speed,
+                        BackendConfiguration::Upstream(_) => {
+                            return Err(StartError::ClockWithoutBroker {
+                                name: environment.name().clone(),
+                            });
+                        }
+                    }
+                }
                 Ok(configuration)
             })
             .collect::<Result<Vec<_>, StartError>>()?;
         Ok(Self {
             environments,
-            host: host(settings),
+            host: host(settings)?,
             configurations,
             control: control_server(control, settings)?,
         })
     }
 
-    /// The environment that the flags describe, without a file: a proxy in front of the real cluster of
-    /// `bootstrap`. Every property that no flag sets is its default.
+    /// The environment that the flags describe, without a file: a proxy in front of what `behind` says, a real
+    /// cluster or a broker with the built-in schema registry of `--schema-registry-listen` next to it. Every
+    /// property that no flag sets is its default, and so is its name: `proxy` in front of a real cluster, and
+    /// `broker` in front of a broker, whatever its world is called.
     ///
     /// # Errors
     ///
-    /// [`StartError::ListenersMeet`] when the bootstrap listener takes a port of the brokers.
-    pub(crate) fn described(flags: &EnvironmentFlags, bootstrap: &ServerAddress) -> Result<Environment, StartError> {
-        let name = flags.name.clone().unwrap_or_else(|| default(PROXY));
+    /// - [`StartError::ListenersMeet`] when the bootstrap listener takes a port of the brokers.
+    /// - [`StartError::RegistryMeetsListeners`] when the built-in schema registry takes a port of the proxy.
+    pub(crate) fn described(flags: &EnvironmentFlags, behind: &Behind) -> Result<Environment, StartError> {
         let listen = flags.listen.unwrap_or_else(|| default::<ListenAddress>(LISTEN));
         let brokers = flags
             .brokers
@@ -234,13 +252,29 @@ impl StartConfiguration {
             .unwrap_or_else(|| default::<BrokerListeners>(BROKERS));
         let listeners = Listeners::new(listen, brokers, default::<HostName>(ADVERTISE))
             .map_err(|error| StartError::ListenersMeet { error })?;
-        Ok(Environment::new(
-            name,
-            Instances::ProxyInFrontOfCluster {
-                proxy: ProxyDefinition::new(listeners),
-                upstream: Upstream::new(bootstrap.clone()),
-            },
-        ))
+        let proxy = ProxyDefinition::new(listeners);
+        let name = |of_the_shape: &str| flags.name.clone().unwrap_or_else(|| default(of_the_shape));
+        match behind {
+            Behind::Cluster { bootstrap } => Ok(Environment::new(
+                name(PROXY),
+                Instances::ProxyInFrontOfCluster {
+                    proxy,
+                    upstream: Upstream::new(bootstrap.clone()),
+                },
+            )),
+            Behind::Broker { world } => {
+                let broker = world
+                    .clone()
+                    .map_or_else(BrokerDefinition::empty, BrokerDefinition::new);
+                let environment = Environment::new(name(BROKER), Instances::ProxyInFrontOfBroker { proxy, broker });
+                match flags.broker.schema_registry_listen {
+                    Some(listen) => environment
+                        .with_schema_registry(SchemaRegistry::BuiltIn { listen })
+                        .map_err(|error| StartError::RegistryMeetsListeners { error }),
+                    None => Ok(environment),
+                }
+            }
+        }
     }
 
     /// The names of the saved environments that a start starts: those of the command, or `environments` of
@@ -299,6 +333,9 @@ fn one_environment(
         return Ok(());
     }
     let mut given = flags.reached.given();
+    if flags.clock.is_some() {
+        given.push("--clock");
+    }
     if scenario.is_some() {
         given.push("--scenario");
     }
@@ -317,14 +354,17 @@ fn one_environment(
     }
 }
 
-/// What the host is configured with: `traffic.client_topics` of `gaslight.yaml`, and the default of every other
-/// property.
-fn host(settings: &WorkspaceSettings) -> HostConfiguration {
+/// What the host is configured with: `traffic.client_topics` and `world.preview_records` of `gaslight.yaml`, and the
+/// default of every other property.
+fn host(settings: &WorkspaceSettings) -> Result<HostConfiguration, StartError> {
     let mut host = HostConfiguration::default();
     if let Some(topics) = settings.traffic.client_topics {
         host.traffic.client_topics = topics;
     }
-    host
+    if let Some(records) = settings.world.preview_records {
+        host.preview_records = PreviewLimit::new(records).map_err(|error| invalid("world.preview_records", &error))?;
+    }
+    Ok(host)
 }
 
 /// What the control server is configured with, or `None` for a process without one.
@@ -404,11 +444,11 @@ mod tests {
     use std::net::SocketAddr;
 
     use clap::Parser;
-    use gaslightmq_control_api::clock::TimeSpan;
+    use gaslightmq_control_api::clock::{Speed, TimeSpan};
     use gaslightmq_definition_text::DefinitionText;
 
     use super::*;
-    use crate::cli::{Command, Gmq, StartFlags};
+    use crate::cli::{Command, Gmq, Start, StartFlags};
 
     /// A cluster that the tests name, and that nothing reaches.
     const CLUSTER: &str = "kafka:9092";
@@ -452,6 +492,19 @@ mod tests {
     /// The directory of the recordings below the workspace, as `gaslight.yaml` names it.
     const CAPTURES: &str = "captures";
 
+    /// The records of one preview of a partition, as `gaslight.yaml` names it.
+    const PREVIEW_RECORDS: u32 = 25;
+
+    /// The world of the workspace that a broker of the tests starts from.
+    const ORDERS_WORLD: &str = "orders-world";
+
+    /// Where the built-in schema registry listens, as a flag names it.
+    const REGISTRY_LISTEN: &str = "127.0.0.1:8081";
+
+    /// How many times real time the clock of a broker runs, as a flag names it.
+    const CLOCK_TIMES: &str = "60";
+    const SIXTY_TIMES: Speed = Speed::times(60);
+
     fn start(arguments: &[&str]) -> StartFlags {
         let gmq = Gmq::try_parse_from(["gmq", "start"].iter().chain(arguments)).expect("the flags of gmq start");
         let Command::Start(flags) = gmq.command else {
@@ -468,10 +521,12 @@ mod tests {
         text.parse().expect("an address of the test")
     }
 
-    /// The environment that the flags of the start describe, in front of the cluster of the tests.
+    /// The environment without a file that the flags of the start describe.
     fn described(flags: &StartFlags) -> Environment {
-        StartConfiguration::described(&flags.environment, &CLUSTER.parse().expect("the cluster of the tests"))
-            .expect("the defaults of an environment hold together")
+        let Start::Described { behind } = flags.start() else {
+            panic!("the flags say what stands behind the proxy");
+        };
+        StartConfiguration::described(&flags.environment, &behind).expect("the flags describe an environment")
     }
 
     /// The configuration of a start of `environments`, with the flags of `flags`.
@@ -502,6 +557,119 @@ mod tests {
         assert_eq!(listeners.brokers(), &default::<BrokerListeners>(BROKERS));
         assert_eq!(listeners.advertised_host(), &default::<HostName>(ADVERTISE));
         assert!(listeners.advertised_listeners().is_empty());
+    }
+
+    #[test]
+    fn an_environment_without_a_file_in_front_of_a_broker_is_called_broker_whatever_its_world_is_called() {
+        let empty = described(&start(&["--simulated"]));
+        let orders = described(&start(&["--simulated", "--world", ORDERS_WORLD]));
+
+        assert_eq!(empty.name().as_str(), BROKER);
+        assert_eq!(empty.instances().broker(), Some(&BrokerDefinition::empty()));
+        assert_eq!(empty.schema_registry(), None);
+        // Its listeners are those of every environment without a file.
+        assert_eq!(
+            empty.listeners(),
+            described(&start(&["--upstream", CLUSTER])).listeners()
+        );
+        assert_eq!(orders.name().as_str(), BROKER);
+        assert_eq!(
+            orders.instances().broker(),
+            Some(&BrokerDefinition::new(ORDERS_WORLD.parse().expect("a world name")))
+        );
+    }
+
+    #[test]
+    fn the_registry_of_the_flags_listens_next_to_the_broker_and_takes_no_port_of_the_proxy() {
+        let flags = start(&["--simulated", "--schema-registry-listen", REGISTRY_LISTEN]);
+        assert_eq!(
+            described(&flags).schema_registry(),
+            Some(&SchemaRegistry::BuiltIn {
+                listen: REGISTRY_LISTEN.parse().expect("a listen address")
+            })
+        );
+
+        let on_the_bootstrap = start(&["--simulated", "--schema-registry-listen", LISTEN]);
+        let Start::Described { behind } = on_the_bootstrap.start() else {
+            panic!("the flags say what stands behind the proxy");
+        };
+        let error = StartConfiguration::described(&on_the_bootstrap.environment, &behind)
+            .expect_err("the registry takes the port of the bootstrap listener");
+        assert_eq!(
+            error.to_string(),
+            "environment \"broker\" has its schema registry and a Kafka listener both on 0.0.0.0:9092"
+        );
+    }
+
+    #[test]
+    fn the_clock_of_a_broker_runs_as_fast_as_the_flag_says_and_at_real_time_without_it() -> Result<(), StartError> {
+        let simulated = |configuration: &StartConfiguration| match &configuration.configurations[0].backend {
+            BackendConfiguration::Simulated(simulated) => simulated.clone(),
+            BackendConfiguration::Upstream(_) => panic!("the environment runs a broker"),
+        };
+        let nothing = WorkspaceSettings::default();
+
+        let flags = start(&["--simulated", "--clock", CLOCK_TIMES]);
+        let fast = configured(&flags, vec![described(&flags)], &nothing)?;
+        assert_eq!(simulated(&fast).clock_speed, SIXTY_TIMES);
+
+        let flags = start(&["--simulated", "--clock", "0"]);
+        let paused = configured(&flags, vec![described(&flags)], &nothing)?;
+        assert_eq!(simulated(&paused).clock_speed, Speed::PAUSED);
+
+        let flags = start(&["--simulated", "--world", ORDERS_WORLD]);
+        let real_time = configured(&flags, vec![described(&flags)], &nothing)?;
+        assert_eq!(simulated(&real_time).clock_speed, Speed::REAL_TIME);
+        assert_eq!(
+            simulated(&real_time).world,
+            Some(ORDERS_WORLD.parse().expect("a world name"))
+        );
+
+        // A saved environment with a broker takes the flag too: it says how the environment runs, and not what it is.
+        let saved = start(&["orders-sim", "--clock", CLOCK_TIMES]);
+        let orders_sim = described(&start(&["--simulated", "--name", "orders-sim"]));
+        let fast = configured(&saved, vec![orders_sim], &nothing)?;
+        assert_eq!(simulated(&fast).clock_speed, SIXTY_TIMES);
+        Ok(())
+    }
+
+    #[test]
+    fn a_clock_is_refused_for_an_environment_in_front_of_a_real_cluster() {
+        let flags = start(&["staging-proxy", "--clock", CLOCK_TIMES]);
+        let staging = described(&start(&["--upstream", CLUSTER, "--name", "staging-proxy"]));
+
+        let error = configured(&flags, vec![staging], &WorkspaceSettings::default())
+            .expect_err("nobody sets the clock of a real cluster");
+
+        assert_eq!(
+            error.to_string(),
+            "--clock sets the clock of a broker, and environment \"staging-proxy\" stands in front of a real cluster, \
+             whose clock nobody sets"
+        );
+    }
+
+    #[test]
+    fn the_records_of_a_preview_come_from_gaslight_yaml_or_the_default() -> Result<(), StartError> {
+        let flags = start(&["--simulated"]);
+        let gaslight_yaml = settings(&format!("world:\n  preview_records: {PREVIEW_RECORDS}\n"));
+
+        let configuration = configured(&flags, vec![described(&flags)], &gaslight_yaml)?;
+        assert_eq!(configuration.host.preview_records.records(), PREVIEW_RECORDS);
+
+        let nothing = configured(&flags, vec![described(&flags)], &WorkspaceSettings::default())?;
+        assert_eq!(nothing.host.preview_records, PreviewLimit::DEFAULT);
+
+        let error = configured(
+            &flags,
+            vec![described(&flags)],
+            &settings("world:\n  preview_records: 0\n"),
+        )
+        .expect_err("a preview of no record shows nothing");
+        assert_eq!(
+            error.to_string(),
+            "world.preview_records of gaslight.yaml: a preview holds at least one record"
+        );
+        Ok(())
     }
 
     #[test]
@@ -637,8 +805,8 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "nothing to start: name the saved environments to start, as `gmq start <environment>…`, or what stands \
-             behind the proxy, as `gmq start --upstream <cluster>`; `environments` of gaslight/gaslight.yaml names \
-             none"
+             behind the proxy, as `gmq start --upstream <cluster>` or `gmq start --simulated`; `environments` of \
+             gaslight/gaslight.yaml names none"
         );
         Ok(())
     }
@@ -664,6 +832,23 @@ mod tests {
             "--advertise sets something of one environment, and the start has 2: \"proxy\", \"orders-proxy\""
         );
         configured(&flags, vec![staging], &WorkspaceSettings::default())?;
+
+        // The clock of a broker is the clock of one environment.
+        let flags = start(&["orders-sim", "payments-sim", "--clock", CLOCK_TIMES]);
+        let orders = described(&start(&["--simulated", "--name", "orders-sim"]));
+        let payments = described(&start(&[
+            "--simulated",
+            "--name",
+            "payments-sim",
+            "--listen",
+            "0.0.0.0:9093",
+        ]));
+        let error = configured(&flags, vec![orders, payments], &WorkspaceSettings::default())
+            .expect_err("--clock needs one environment");
+        assert_eq!(
+            error.to_string(),
+            "--clock sets something of one environment, and the start has 2: \"orders-sim\", \"payments-sim\""
+        );
         Ok(())
     }
 

@@ -14,7 +14,7 @@
 //! | [`RecordingMode`] | How much of a call a recording keeps. |
 //! | [`EnvironmentSet`] | The environments of a workspace by [`EnvironmentName`], and the ones a process can start together. |
 //! | [`Setting`] | One setting with what each [`SettingSource`] gave for it, and the [`EffectiveSetting`] that wins. |
-//! | [`WorkspaceSettings`] | The settings of a workspace, as its `gaslight.yaml` holds them: [`ControlSettings`], [`RecordingSettings`], [`TrafficSettings`], with sizes as a [`ByteSize`] and the [`RecordingCodec`] of a recording. |
+//! | [`WorkspaceSettings`] | The settings of a workspace, as its `gaslight.yaml` holds them: [`ControlSettings`], [`RecordingSettings`], [`TrafficSettings`], [`WorldSettings`], with sizes as a [`ByteSize`] and the [`RecordingCodec`] of a recording. |
 //! | [`EnvironmentStore`] | What keeps the environments: the store contract. |
 //!
 //! ```
@@ -214,7 +214,7 @@ pub use set::{EnvironmentSet, EnvironmentSetError};
 pub use setting::{EffectiveSetting, Setting, SettingSource, SettingSourceError};
 pub use settings::{
     ByteSize, ByteSizeError, ControlSettings, RecordingCodec, RecordingCodecError, RecordingSettings, TrafficSettings,
-    WorkspaceSettings,
+    WorkspaceSettings, WorldSettings,
 };
 pub use store::EnvironmentStore;
 pub use title::{EnvironmentTitle, EnvironmentTitleError, WorldTitle, WorldTitleError};
@@ -247,6 +247,6 @@ pub mod prelude {
         SaslMechanismError, SaslUsername, SaslUsernameError, SchemaRegistry, SchemaRegistryError, SchemaRegistryUrl,
         SchemaRegistryUrlError, SecretRef, SecretRefError, ServerAddress, ServerAddressError, Setting, SettingSource,
         SettingSourceError, Tls, TrafficSettings, Upstream, VariableName, VariableNameError, WorkspaceSettings,
-        WorldName, WorldNameError, WorldTitle, WorldTitleError,
+        WorldName, WorldNameError, WorldSettings, WorldTitle, WorldTitleError,
     };
 }
