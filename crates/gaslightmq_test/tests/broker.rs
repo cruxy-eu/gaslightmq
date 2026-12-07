@@ -10,7 +10,7 @@
 use anyhow::Context;
 use gaslightmq_control_api::clock::{Speed, TimeSpan};
 use gaslightmq_control_api::incident::{Consequence, Incident};
-use gaslightmq_control_api::kernel::{BrokerId, Offset as LogOffset, PartitionNumber, TopicName, TopicPartition};
+use gaslightmq_control_api::kernel::{BrokerId, Offset as LogOffset, TopicPartition};
 use gaslightmq_control_api::{RecordData, RecordFormat, TopicRecords};
 use gaslightmq_kafka_client_native::{ConsumerConfiguration, KafkaConsumer, KafkaProducer};
 use gaslightmq_test::{GaslightMq, GaslightMqStartError, incident, rule, selector, world};
@@ -24,10 +24,11 @@ const EXISTING_ORDERS: u64 = 1000;
 /// replica of every partition, so each node leads one partition when the World starts.
 const BROKER_NODES: u16 = 3;
 
-/// The broker node that a test takes down, the partition of the orders that it leads when the World starts, and the
-/// node with the next replica of that partition, which takes over.
+/// The broker node that a test takes down, the partition of the orders that it leads when the World starts, as a
+/// client names it and as the World does, and the node with the next replica of that partition, which takes over.
 const SECOND_BROKER: u16 = 2;
-const LED_BY_THE_SECOND_BROKER: u16 = 1;
+const LED_BY_THE_SECOND_BROKER: u32 = 1;
+const ORDERS_OF_THE_SECOND_BROKER: &str = "orders/1";
 const THIRD_BROKER: u16 = 3;
 
 /// The key of the first order of the partition that the second broker leads: the world gives every order the key
@@ -42,7 +43,8 @@ const SESSION_TIMEOUT: TimeSpan = TimeSpan::from_secs(6);
 /// A step of the clock well past the session timeout of the consumer.
 const PAST_THE_SESSION: TimeSpan = TimeSpan::from_secs(30);
 
-/// The name of a world that a test writes without one.
+/// The name of a world that a test writes without one: crates.md § What a test says gives it, "a world without a name
+/// is `world`", and `gaslightmq_test` names the world so when it reads its text.
 const UNNAMED_WORLD: &str = "world";
 
 /// A topic that no World of a test has until a client names it, and when its payment was settled, in milliseconds
@@ -112,9 +114,6 @@ const THREE_REPLICAS: u32 = 3;
 const MORE_REPLICAS_THAN_BROKER_NODES: &str = "world \"world\" does not fit the workspace: world \"world\": \
     the world does not read: topics[0].replication: topic orders has 3 replicas, and the cluster has 1 broker nodes";
 
-/// The bootstrap server of a real cluster that no test reaches: a proxy that names a world never starts.
-const SOME_CLUSTER: &str = "127.0.0.1:9092";
-
 /// The Produce calls of a record whose first try is refused: that try, and the one after it.
 const TRIES_OF_THE_PAYMENT: u64 = 2;
 
@@ -144,8 +143,9 @@ async fn a_client_follows_the_leader_when_a_broker_node_goes_down_and_a_step_of_
     let consumer = KafkaConsumer::new(configuration);
     consumer.join_group(ANALYTICS_ETL).await?;
     consumer.sync_group(ANALYTICS_ETL).await?;
-    let partition = Partition::from(u32::from(LED_BY_THE_SECOND_BROKER));
-    let from_the_second_broker = consumer.fetch(ORDERS, partition, Offset::new(0)).await?;
+    let from_the_second_broker = consumer
+        .fetch(ORDERS, Partition::new(LED_BY_THE_SECOND_BROKER), Offset::new(0))
+        .await?;
 
     let paused = gaslight.clock().pause().await?;
     let down = gaslight
@@ -153,12 +153,14 @@ async fn a_client_follows_the_leader_when_a_broker_node_goes_down_and_a_step_of_
         .apply(incident! { incident: broker-goes-down, broker: (SECOND_BROKER), failover: true })
         .await?;
     // The consumer still knows the second broker as the leader: it learns who leads now, and reads there.
-    let from_the_new_leader = consumer.fetch(ORDERS, partition, Offset::new(0)).await?;
+    let from_the_new_leader = consumer
+        .fetch(ORDERS, Partition::new(LED_BY_THE_SECOND_BROKER), Offset::new(0))
+        .await?;
     let stepped = gaslight.clock().step(PAST_THE_SESSION).await?;
     let world = gaslight.world().state().await?;
 
     // The incident moved the partition that the second broker led, because the test asked for failover.
-    let moved = TopicPartition::new(TopicName::new(ORDERS)?, PartitionNumber::from(LED_BY_THE_SECOND_BROKER));
+    let moved: TopicPartition = ORDERS_OF_THE_SECOND_BROKER.parse()?;
     assert!(
         down.consequences().iter().any(|consequence| matches!(
             consequence,
@@ -183,7 +185,11 @@ async fn a_client_follows_the_leader_when_a_broker_node_goes_down_and_a_step_of_
         .iter()
         .find(|topic| topic.topic == ORDERS)
         .context("the World has the topic of the orders")?;
-    let led_by_the_third = &orders.partitions[usize::from(LED_BY_THE_SECOND_BROKER)];
+    let led_by_the_third = orders
+        .partitions
+        .iter()
+        .find(|partition| partition.partition == moved.partition())
+        .context("the orders have the partition that the second broker led")?;
     assert_eq!(led_by_the_third.leader, Some(BrokerId::from(THIRD_BROKER)));
     assert!(!led_by_the_third.in_sync.contains(&BrokerId::from(SECOND_BROKER)));
     // The session of the consumer ended on the clock of the broker, so its group has no member any more.
@@ -412,15 +418,4 @@ async fn a_world_that_the_workspace_does_not_have_fails_the_start() {
         panic!("a broker started from a world that is not there, or failed for another reason");
     };
     assert_eq!(error.to_string(), NO_SUCH_WORLD_IN_THE_WORKSPACE);
-}
-
-#[tokio::test]
-async fn a_proxy_in_front_of_a_real_cluster_starts_from_no_world() -> anyhow::Result<()> {
-    let started = GaslightMq::proxy_in_front_of(SOME_CLUSTER.parse()?)
-        .with_world(world! { brokers: (BROKER_NODES) })
-        .start()
-        .await;
-
-    assert_eq!(started.err(), Some(GaslightMqStartError::WorldWithoutBroker));
-    Ok(())
 }

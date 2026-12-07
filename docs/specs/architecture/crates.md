@@ -1377,7 +1377,8 @@ let world = gaslight.world().state().await?;
   The control plane [carries no world definition](control-plane.md#saving-and-seeding-a-world), so a test creates none later.
   `test` creates a world that the test wrote in its workspace, before the environment that names it, and a start whose world is no start of a World fails there.
   A world of a name is one of the workspace that the test hands over: in its context, or among the files of a workspace.
-  A start that names a world that is not there fails, and so does one that names a world for a proxy in front of a real cluster.
+  A start that names a world that is not there fails.
+  `with_world` is a word of a broker alone: the configuration of a proxy in front of a real cluster, which has no World, has no such word, and a test that says it does not compile.
 - **A world of the files brings its files.**
   A world names its templates, its schemas and its data files by their paths.
   `test` reads the ones that the worlds of the handed-over files name, once, and the store of the worlds of its workspace hands them out, where the context of the test holds no file of that path.

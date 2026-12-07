@@ -40,10 +40,6 @@ pub enum GaslightMqStartError {
     /// The workspace of the test did not take a definition of the files: it does not fit the others.
     #[error("{error}")]
     WorkspaceNotTaken { error: CreateDefinitionError },
-    /// The test [named a world](crate::GaslightMqConfiguration::with_world), and the proxy stands in front of a real
-    /// cluster, which holds its own truth and starts from no world.
-    #[error("a proxy in front of a real cluster starts from no world")]
-    WorldWithoutBroker,
     /// The world that the test wrote does not read. `error` names the path of the key that failed.
     #[error("the world does not read: {error}")]
     WorldUnreadable { error: ReadDefinitionError },

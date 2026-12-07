@@ -25,7 +25,7 @@ use gaslightmq_world::{WorldDefinition, WorldFiles, WorldStore};
 
 use crate::configuration::described;
 use crate::world_files::WithWorldFiles;
-use crate::{GaslightMqConfiguration, GaslightMqStartError};
+use crate::{GaslightMqConfiguration, GaslightMqStartError, InFrontOfBroker, InstanceShape};
 
 /// The name of a world that a test wrote without one.
 const UNNAMED_WORLD: &str = "world";
@@ -64,7 +64,7 @@ impl GaslightMq {
     /// against a real cluster. A test that wants a cluster names its world [first](GaslightMqConfiguration::with_world):
     /// one broker simulates all the broker nodes of that world, and the proxy gives each of them a listener.
     /// A test that arms nothing has a truthful fake Kafka.
-    pub fn broker() -> GaslightMqConfiguration {
+    pub fn broker() -> GaslightMqConfiguration<MemoryContext, InFrontOfBroker> {
         GaslightMqConfiguration::broker()
     }
 }
@@ -201,7 +201,7 @@ impl<C: WorkspaceContext + 'static> GaslightMq<C> {
     }
 }
 
-impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
+impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C, S> {
     /// Starts GaslightMQ in the process of the test, on the runtime that the test runs on.
     ///
     /// The workspace gets the definitions of the [files](Self::with_workspace) that the test named, the
@@ -211,8 +211,6 @@ impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
     ///
     /// # Errors
     ///
-    /// - [`GaslightMqStartError::WorldWithoutBroker`] when the test names a world, and the proxy stands in front of a
-    ///   real cluster.
     /// - [`GaslightMqStartError::NoRandomness`] when the test names no run, and the system gives no randomness.
     /// - [`GaslightMqStartError::WorkspaceUnreadable`] and [`GaslightMqStartError::WorkspaceNotTaken`] when the files
     ///   of the workspace do not read, or do not fit.
@@ -232,12 +230,9 @@ impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
             control_plane,
             context,
             workspace,
-            world,
+            shape,
             preparation,
         } = self;
-        if world.is_some() && !matches!(configuration.backend, BackendConfiguration::Simulated(_)) {
-            return Err(GaslightMqStartError::WorldWithoutBroker);
-        }
         let run = match run {
             Some(run) => run,
             None => random_run()?,
@@ -263,11 +258,15 @@ impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
             handed_over.give(&host).await?;
         }
         // The environment names its world, so the workspace holds the world first.
-        if let (Some(world), BackendConfiguration::Simulated(broker)) = (world, &mut configuration.backend) {
-            broker.world = Some(match world {
+        if let Some(world) = shape.into_world() {
+            let world = match world {
                 WorldToStartFrom::Named(name) => name,
                 WorldToStartFrom::Written(text) => take_the_world(&host, &text).await?,
-            });
+            };
+            // A broker starts from it. A test that put another backend in the place of its broker has none.
+            if let BackendConfiguration::Simulated(broker) = &mut configuration.backend {
+                broker.world = Some(world);
+            }
         }
         host.create(described(&configuration, environment.clone()), ChangeSurface::Test)
             .await
