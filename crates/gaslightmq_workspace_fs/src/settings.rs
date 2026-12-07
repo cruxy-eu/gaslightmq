@@ -87,7 +87,8 @@ mod tests {
              write_back: on-save\n\
              control:\n  listen: 127.0.0.1:7093\n  presence_grace: 30s\n\
              recordings:\n  directory: captures\n  segment_size: 64MiB\n  compression: none\n\
-             traffic:\n  client_topics: 20\n",
+             traffic:\n  client_topics: 20\n\
+             world:\n  preview_records: 25\n",
         )
         .unwrap();
 
@@ -102,6 +103,7 @@ mod tests {
         assert_eq!(settings.recordings.compression, Some(RecordingCodec::None));
         assert_eq!(settings.recordings.block_size, None);
         assert_eq!(settings.traffic.client_topics, Some(20));
+        assert_eq!(settings.world.preview_records, Some(25));
     }
 
     #[test]
@@ -121,17 +123,13 @@ mod tests {
         );
 
         // A key of something that GaslightMQ does not do yet is no typo, and the error says so.
-        for (text, key) in [
-            ("control:\n  token: { file: secrets/control-token }\n", "control.token"),
-            ("world:\n  preview_records: 100\n", "world.preview_records"),
-        ] {
-            assert_eq!(
-                text::settings(text),
-                Err(format!(
-                    "{key}: this key is not read yet: GaslightMQ does not do what it configures, so leave it out"
-                ))
-            );
-        }
+        assert_eq!(
+            text::settings("control:\n  token: { file: secrets/control-token }\n"),
+            Err(
+                "control.token: this key is not read yet: GaslightMQ does not do what it configures, so leave it out"
+                    .to_owned()
+            )
+        );
     }
 
     #[tokio::test]
