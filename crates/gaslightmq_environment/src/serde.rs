@@ -1,7 +1,8 @@
 //! The `serde` form of the types that are not text, and that do not derive their form.
 //!
-//! An environment is one of two shapes, and its form is the one of a file: a `proxy` block and a `broker` block.
-//! Reading takes the blocks as they are, and then checks that they make one of the shapes.
+//! An environment is a proxy in front of a real cluster or in front of a broker, and its form is the one of a file: a
+//! `proxy` block and a `broker` block. Reading takes the blocks as they are, and then checks that they make one of
+//! the two.
 //!
 //! Broker listeners and secret references look at what is there, so they need a format that describes itself,
 //! such as YAML or JSON.
@@ -484,7 +485,7 @@ impl Serialize for Environment {
     }
 }
 
-/// Reads the blocks, and checks that they make one of the two shapes of an environment.
+/// Reads the blocks, and checks that they make a proxy in front of a real cluster, or one in front of a broker.
 impl<'de> Deserialize<'de> for Environment {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         EnvironmentForm::deserialize(deserializer)?

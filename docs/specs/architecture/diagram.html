@@ -159,18 +159,18 @@ h2{color:var(--t1);font-size:15px;font-weight:600;letter-spacing:-.01em}
 .insp .list button:hover{border-color:var(--border3);color:var(--t1)}
 .insp .none{color:var(--t4);font-size:12px}
 
-/* ── 4 · shapes and drivers ── */
+/* ── 4 · instances and drivers ── */
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.shape{padding:14px}
-.shape h4{color:var(--t1);font-size:13px;font-weight:600}
-.shape p{color:var(--t3);font-size:12.5px;margin-top:2px}
+.tile{padding:14px}
+.tile h4{color:var(--t1);font-size:13px;font-weight:600}
+.tile p{color:var(--t3);font-size:12.5px;margin-top:2px}
 .mini{display:flex;align-items:center;gap:6px;margin:12px 0 10px;flex-wrap:wrap}
 .mini .b{height:28px;padding:0 9px;border-radius:6px;border:1px solid;display:inline-flex;align-items:center;font-size:12px;white-space:nowrap}
 .mini .b.sans{border-color:var(--sans-bd);background:var(--sans-bg);color:#c9c8ff}
 .mini .b.io{border-color:var(--io-bd);background:var(--io-bg);color:#ffd0a3}
 .mini .b.x{border-color:var(--border3);border-style:dashed;color:var(--t2)}
 .mini .a{color:var(--t4);font:10.5px var(--mono);white-space:nowrap}
-.shape code{color:var(--t3)}
+.tile code{color:var(--t3)}
 h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
 </style>
 </head>
@@ -183,7 +183,7 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
     <a href="#session">Session</a>
     <a href="#stages">Pipeline stages</a>
     <a href="#crates">Crates</a>
-    <a href="#shapes">Shapes and drivers</a>
+    <a href="#instances">Instances and drivers</a>
   </nav>
   <div class="sp"></div>
   <div class="legend">
@@ -301,18 +301,18 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
   </div>
 </section>
 
-<!-- ───────────────────────── 4 · shapes ───────────────────────── -->
-<section id="shapes">
-  <h2>Shapes and drivers</h2>
-  <p class="lead">A proxy stands in front of a real cluster or in front of a broker: two shapes. One process hosts any number of them, behind one control plane.</p>
+<!-- ───────────────────────── 4 · instances ───────────────────────── -->
+<section id="instances">
+  <h2>Instances and drivers</h2>
+  <p class="lead">A proxy stands in front of a real cluster or in front of a broker. One process hosts any number of them, behind one control plane.</p>
 
   <div class="grid3" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-    <div class="panel shape">
+    <div class="panel tile">
       <h4>A proxy in front of a real cluster</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">→</span><span class="b io">backend_upstream</span><span class="a">TCP →</span><span class="b x">real cluster</span></div>
       <p>Lie about real traffic. Wall clock. <code>gmq start --upstream kafka:9092</code></p>
     </div>
-    <div class="panel shape">
+    <div class="panel tile">
       <h4>A proxy in front of a broker</h4>
       <div class="mini"><span class="b x">clients</span><span class="a">TCP →</span><span class="b io">listener</span><span class="b sans">pipeline</span><span class="a">in memory →</span><span class="b sans">broker</span></div>
       <p>A fake cluster, fully reproducible: truthful until someone arms a rule. Both state machines read one virtual clock. No broker runs alone. <code>gmq start --simulated --world orders-world</code></p>
@@ -321,15 +321,15 @@ h3.sub{color:var(--t2);font-size:13px;font-weight:600;margin:22px 0 10px}
 
   <h3 class="sub">The same pipeline interface serves three drivers</h3>
   <div class="grid3">
-    <div class="panel shape">
+    <div class="panel tile">
       <h4>Engine <span class="tag io">async</span></h4>
       <p>Feeds the pipeline from real sockets, real backends and the engine's clock.</p>
     </div>
-    <div class="panel shape">
+    <div class="panel tile">
       <h4>Unit and property tests <span class="tag sans">plain calls</span></h4>
       <p>Hand-written inputs and a virtual clock. No runtime, no socket.</p>
     </div>
-    <div class="panel shape">
+    <div class="panel tile">
       <h4>Replay <span class="tag sans">plain calls</span></h4>
       <p>A recording goes in, and the verdicts that come out are compared with the recorded ones. Every recording is a regression test.</p>
     </div>

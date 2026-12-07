@@ -137,9 +137,9 @@ Time triggers, duration lifetimes, step endings, arriving records and the World'
 
 ## Instances and processes
 
-A proxy stands in front of one of two things, so an environment has one of two shapes.
+A proxy stands in front of one of two things: a real cluster, or a broker.
 
-| Shape | Instances | Use |
+| Environment | Instances | Use |
 |---|---|---|
 | A proxy in front of a real cluster | One proxy | Lie about real traffic. |
 | A proxy in front of a broker | One proxy, one broker | A fake cluster, fully reproducible. It answers truthfully until someone arms a rule. |
@@ -174,7 +174,7 @@ flowchart LR
   The engine hands the request that the pipeline forwards to the broker in memory,
   and hands the broker's answer back to the pipeline.
   Both read the same virtual clock.
-- **An [environment](storage.md#environments) names one shape.**
+- **An [environment](storage.md#environments) is one of the two.**
   A process starts one environment or several.
   Each environment has its own listeners and its own live state.
   Environments share the workspace and the control plane.
@@ -196,7 +196,7 @@ A `Broker` of the facade is a proxy with a broker behind it, as `gmq start --sim
 Each is one environment in a process of its own, and each hands out its host, through which the program arms rules, runs scenarios and reads the World.
 A program that runs several environments of a workspace starts them with `gaslightmq::Host::in_workspace`.
 
-## Deployment shapes
+## Deployments
 
 | Command | Starts | Use |
 |---|---|---|

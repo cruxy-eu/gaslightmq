@@ -215,7 +215,7 @@ Without a name and without a flag for what stands behind the proxy, its environm
 - **It fails when the scenario does not run.**
   A scenario that the workspace does not have, or whose incidents the backend of the environment does not support, starts nothing.
   The command names the reason and exits with a failure.
-- **It does not judge the client.** See [deployment shapes](README.md#deployment-shapes).
+- **It does not judge the client.** See [deployments](README.md#deployments).
 
 `gmq init [directory]` creates the [layout of a workspace](#workspace) in a directory, the one that the command runs in when it names none:
 `gaslight.yaml`, the directories of the definitions, and a `.gitignore` for the three ignored directories.
@@ -629,7 +629,7 @@ The name of an environment follows the same rule as the [name of a rule](../doma
 and so does the name of the world that a broker names.
 An environment can have a `title`, which follows the rule for the [title of a rule](../domains/rules.md#titles).
 
-An environment has one of these two shapes.
+An environment is one of these two.
 A proxy stands in front of its `upstream` or in front of the broker of its environment, and never in front of both.
 A broker has no listeners of its own, because clients reach it through the proxy.
 
@@ -728,7 +728,7 @@ A process starts one environment or several.
   A built-in schema registry is a listener too.
 
 `gmq start` describes an environment without a file, when it names none: see [the flags of gmq](#the-flags-of-gmq).
-See [deployment shapes](README.md#deployment-shapes).
+See [deployments](README.md#deployments).
 
 ## Secrets
 
