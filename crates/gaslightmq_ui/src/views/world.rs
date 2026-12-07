@@ -12,14 +12,16 @@ use gaslightmq_control_api::kernel::{BrokerId, Offset, TopicName, TopicPartition
 use gaslightmq_control_api::prelude::*;
 
 use crate::app::Ui;
+use crate::brokers::BrokerColumn;
 use crate::components::{Icon, InspectorPanel, Shape};
 use crate::journal::EnvironmentJournal;
 use crate::recordings::Answered;
 use crate::style::{
     BUTTON, BUTTON_GHOST, BUTTON_PRIMARY, CODE, CRUMB, EMPTY, HEADER, ICON_BUTTON, INPUT, MENU_BELOW, MENU_ITEM,
-    MENU_SECTION, NOTE, PANE_HEADER_INSET, SEGMENT, SEGMENT_ON, SEGMENTS, TAG, TIME_CELL,
+    MENU_SECTION, NOTE, PANE_HEADER, PANE_HEADER_INSET, SEGMENT, SEGMENT_ON, SEGMENTS, TAG, TIME_CELL,
 };
 use crate::text::{grouped, lasting, since_start, utc_time};
+use crate::views::BrokerCards;
 use crate::views::rules::nothing_runs;
 use crate::views::world_definition::{SaveWorldSheet, SeedWorldSheet};
 use crate::world::{
@@ -192,6 +194,9 @@ pub fn World() -> Element {
             div { class: "border-b border-edge px-4 py-2 text-small text-danger", "The World was not read again: {failure}" }
         }
         div { class: "flex min-h-0 flex-1",
+            div { class: "min-h-0 w-70 shrink-0 overflow-auto border-r border-edge",
+                Brokers { environment: environment.clone() }
+            }
             div { class: "flex min-h-0 min-w-0 flex-1 flex-col",
                 div { class: "relative min-h-0 flex-1 overflow-auto",
                     Topics { environment: environment.clone(), previewed: previewed.clone(), menu }
@@ -314,6 +319,29 @@ fn SpeedButton(environment: EnvironmentName, clock: BrokerClock, speed: Speed) -
                 Icon { shape: Shape::Pause, size: 11 }
             }
             "{OfferedSpeed(speed)}"
+        }
+    }
+}
+
+/// The brokers of the World, as the Clients board shows them, each with the number of partitions that it leads.
+#[component]
+fn Brokers(environment: EnvironmentName) -> Element {
+    let ui = use_context::<Ui>();
+    let live = ui.live.read();
+    let Some(running) = live.shown_running() else {
+        return rsx! {};
+    };
+    // The rules that fire an incident stand with the brokers on the Clients board, and not here.
+    let column = BrokerColumn::new(
+        &running.backend,
+        &running.sessions,
+        live.world().state(&environment),
+        Vec::new(),
+    );
+    rsx! {
+        div { class: PANE_HEADER, "Brokers" span { class: "font-normal text-subtle", "{column.brokers().len()}" } }
+        div { class: "flex flex-col gap-2 p-3",
+            BrokerCards { environment, column }
         }
     }
 }

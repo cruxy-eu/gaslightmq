@@ -171,8 +171,8 @@ fn Sidebar() -> Element {
 }
 
 /// Reads what the views show beside the live stream, whenever the tab needs it: the journal of the environment
-/// shown, the list of the recordings, what each recording is, and the World of an environment with a broker, whose
-/// clock every view shows. It draws nothing.
+/// shown, the list of the recordings, what each recording is, the World of an environment with a broker, whose
+/// clock every view shows, and its backend, for the state of its brokers. It draws nothing.
 ///
 /// Each is read once until its answer comes, and again when the live stream says that the tab is behind: a new
 /// snapshot, a recording that started or stopped, or a World that changed.
@@ -194,9 +194,16 @@ fn Readers() -> Element {
             .shown_with_world()
             .map(|running| running.environment.clone())
             .filter(|environment| live.world().wants_reading(environment, WorldDetail::Changes));
+        let backend = live
+            .shown_running()
+            .map(|running| running.environment.clone())
+            .filter(|environment| live.backends().wants_reading(environment));
         drop(live);
         if let Some(environment) = world {
             read_world(&ui, &environment, WorldDetail::Changes);
+        }
+        if let Some(environment) = backend {
+            read_backend(&ui, &environment);
         }
         if let Some(environment) = journal {
             read_journal(&ui, &environment);
@@ -209,6 +216,19 @@ fn Readers() -> Element {
         }
     });
     rsx! {}
+}
+
+/// Reads the backend of `environment`, whose World changed: the state of a broker is in no message of the stream.
+fn read_backend(ui: &Ui, environment: &EnvironmentName) {
+    let mut live = ui.live;
+    let Some(get) = live.write().backends_mut().to_read(environment) else {
+        return;
+    };
+    let environment = environment.clone();
+    ui.ask(get, move |answer| match answer {
+        Ok(backend) => live.write().backend_read(&environment, backend),
+        Err(reason) => live.write().backends_mut().not_read(&environment, reason),
+    });
 }
 
 /// Reads the journal of `environment`, after the last entry that the tab holds.

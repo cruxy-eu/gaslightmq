@@ -45,8 +45,10 @@
 //! a drop of a rule on another column sends; it also gives each client the colour it shows in. The module [`world`]
 //! holds what the World view decides, for an environment with a broker: the World as the tab read it last, and when it
 //! reads it again, the requests that set and step the clock, the incidents that a partition, a topic and a group offer
-//! by hand, and the pages of the preview of a partition. The module [`text`] writes times, counts and the values of a
-//! call.
+//! by hand, and the pages of the preview of a partition. The module [`brokers`] holds the brokers of the environment
+//! shown, which the Clients board and the World view show: what each broker says, the switch of its state as an
+//! incident by hand, the rules that fire an incident, and when the tab reads the backend again. The module [`text`]
+//! writes times, counts and the values of a call.
 //!
 //! # The live stream
 //!
@@ -78,6 +80,7 @@
 //! Undo reverses what someone set, and never what happened: an incident by hand, a change of the clock of a broker
 //! and a world that someone saved or seeded leave no step.
 
+pub mod brokers;
 pub mod call_selector;
 pub mod clients;
 mod configuration;
