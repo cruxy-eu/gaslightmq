@@ -37,9 +37,10 @@ USER 65534:65534
 # The control plane and the UI listen on every address of the container, so a published port reaches them.
 ENV GMQ_CONTROL_LISTEN=0.0.0.0:7092
 
-# 9092: where the clients of `gmq start --upstream` connect first. 19092-19191: its brokers. 7092: the control plane
-# and the UI.
-EXPOSE 9092 19092-19191 7092
+# 9092: where the clients of `gmq start --upstream` and of `gmq start --simulated` connect first. 19092-19191: its
+# brokers. 7092: the control plane and the UI. 8081: the built-in schema registry of a broker, which listens once
+# `--schema-registry-listen 0.0.0.0:8081` or an environment names it.
+EXPOSE 9092 19092-19191 7092 8081
 
 # Healthy while every environment that the process was started with runs. `gmq health` asks the control plane over
 # localhost, and fails when nothing answers.

@@ -3045,6 +3045,7 @@ dependencies = [
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
  "getrandom 0.4.3",
+ "reqwest 0.13.5",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

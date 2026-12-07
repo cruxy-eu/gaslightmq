@@ -9,7 +9,7 @@ workspace = true
 
 # The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.gaslightmq]
-sans_io_modules = ["advertised", "brokers", "cli", "configuration", "error", "report"]
+sans_io_modules = ["advertised", "brokers", "cli", "clock", "configuration", "error", "report"]
 
 # One feature per crate of a lie kind, so a build can leave a kind out.
 # The one backend, in front of a real cluster, comes with the host, so it has no feature yet.
@@ -58,6 +58,8 @@ gaslightmq_kafka_client_native.workspace = true
 # The real cluster behind the proxy.
 gaslightmq_test_kafka.workspace = true
 gaslightmq_wire.workspace = true
+# A client of the built-in schema registry of a test, over HTTP.
+reqwest.workspace = true
 # The workspaces of the tests that write their own files.
 tempfile.workspace = true
 # The binary runs as a process of its own, and the test reads what it prints and waits for its end.

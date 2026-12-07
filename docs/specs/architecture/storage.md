@@ -111,7 +111,7 @@ recordings:
 A process reads the `gaslight.yaml` of its workspace once, when it starts.
 Every key is optional: a workspace without the file, or a file that names nothing, leaves every setting to a flag, a variable, an environment or the default.
 A key that the file does not know does not read, and the process does not start.
-`control.token` and `world.preview_records` do not read until what they configure is there, and the error says that the key is not read yet.
+`control.token` does not read until what it configures is there, and the error says that the key is not read yet.
 
 ### The flags of gmq
 
@@ -154,6 +154,8 @@ gmq start --simulated [--world <world>]       no saved environment: in front of 
 - **`--world` belongs to `--simulated`.**
   It says which world the broker starts from, and without it the broker starts empty.
   `--world` without `--simulated` is refused, and the error says what to add.
+  So are `--schema-registry-listen` and `--storage`, which describe a broker too.
+  Next to `--upstream`, each of the three is refused as a flag that does not go with it: a real cluster has no world, no built-in registry and no storage of ours.
 - **The forms do not mix.**
   A saved environment says what stands behind its proxy in its file.
   `--upstream`, `--simulated` and `--world` next to a name are refused: `gmq start checkout-test --upstream …` starts nothing.
@@ -163,6 +165,9 @@ gmq start --simulated [--world <world>]       no saved environment: in front of 
   The flags that describe an environment without a file are refused next to a name: `--name`, `--listen`, `--brokers`, `--schema-registry-listen` and `--storage`.
 - **A flag of one environment needs one environment.**
   `gmq start` refuses `--advertise`, `--advertised-listeners`, `--clock`, `--scenario` and `--record` when it starts several.
+- **`--clock` belongs to a broker, saved or not.**
+  It says how an environment runs, and not what it is, so it goes with `--simulated` and with the name of a saved environment that has a broker.
+  Next to `--upstream`, and for a saved environment in front of a real cluster, it is refused: nobody sets the clock of a real cluster.
 - **A start with no environment to start is an error.**
   It names the two forms, and the setting that could have said one.
 - **A start is all or nothing.**
@@ -220,15 +225,30 @@ With a workspace, the recordings are files below `recordings.directory` of its `
 without one, they live in memory.
 No flag sets a property `recordings.*`: `gaslight.yaml` does, or the default holds.
 
-`gmq start` prints a line for each thing once it runs: its run, its workspace and where its recordings are, each environment,
-each endpoint that accepts connections with its address, the scenario and the recording that it started, and where the control plane listens.
+`gmq start` prints a line for each thing once it runs: its run, its workspace and where its recordings are, each environment with what stands behind its proxy,
+each endpoint that accepts connections with its address, the built-in schema registry with its address, the scenario and the recording that it started, and where the control plane listens.
 `ready` comes last, so a script or a test waits for it.
+
+```
+run 4be0643f1d98573b97cdca98a65347dd
+workspace gaslight, each change written back
+recordings in gaslight/recordings
+environment "orders-sim" in front of a broker of the world "orders-world"
+bootstrap on 0.0.0.0:29092
+broker 1 on 0.0.0.0:29093
+schema registry on http://0.0.0.0:8081
+control plane and UI on http://127.0.0.1:7092
+ready: Ctrl-C stops it
+```
+
+An environment in front of a real cluster names its bootstrap server there, `in front of kafka-1.staging:9092`,
+and one whose broker names no world stands `in front of a broker of the empty World`.
+An environment with a broker has an endpoint for each node of its World.
 `SIGINT` and `SIGTERM` stop the control plane and then the environments.
 
-Today the binary starts saved environments in front of a real cluster, and one without a file with `--upstream`,
+Today the binary starts saved environments, in front of a real cluster or of a broker, and one without a file with `--upstream` or with `--simulated`,
 runs one with a scenario, creates a workspace with `gmq init`, and has `gmq reload` and `gmq health`.
-A saved environment with a broker starts too, from the world that it names or from the empty World.
-`--simulated`, `--world`, `--clock`, `--storage` and `--schema-registry-listen` come next.
+`--storage` comes with `broker.storage` of an environment, which no broker bounds yet.
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
 plane, `http://127.0.0.1:7092` by default. Neither takes `--workspace`.
