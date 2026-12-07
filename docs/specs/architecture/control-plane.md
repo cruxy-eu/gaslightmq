@@ -721,6 +721,11 @@ and `seed-world` writes one [from a recording](../domains/world.md#seeded-from-a
 - **Both create a definition, and neither overwrites one.**
   A name that a world of the workspace has fails with `name-taken`.
   A workspace that is [read-only](storage.md#read-only-workspaces) refuses with `read-only`, and a file that is there already with [`changed-outside`](storage.md#the-check-before-a-write).
+  A store that did not write fails with `store-failed`, and the reason.
+- **A save fails as every operation on a World does.**
+  An environment that does not run fails with `not-running`, one in front of a real cluster with `no-broker`, and one whose broker failed with `broker-stopped`.
+  A World that no longer reads as a world of the workspace fails with `does-not-fit`, and the reason says what does not fit:
+  it started with a template whose file is gone since.
 - **The new world is a definition like every other.**
   It has a [revision](#revisions), the journal of every environment that runs records `definition-created`, and the stream tells it.
 - **A world travels by its name.**
@@ -733,8 +738,10 @@ and `seed-world` writes one [from a recording](../domains/world.md#seeded-from-a
 - **`records` of a seed asks for the records.**
   The answer says whether the world got them: a recording that is [metadata-only](storage.md#privacy) holds none, and the seed then writes the structure alone.
   A recording that the storage does not have fails with `no-recording`.
+  One that the storage has and does not hand out fails with `store-failed`, and the reason: this build cannot read it, or the readers of the process hold as much memory as they may.
 - **A seed needs no environment.**
   It reads a recording of the process, whichever environment wrote it and whether that one still runs.
+  A recording that still runs seeds what it holds until the request.
 
 ## Clients
 
@@ -1019,7 +1026,7 @@ A server that falls behind the changes of the host sends every client a new `sna
 
 ### What the server does not send yet
 
-Every operation of `control_api` is served but `save-world` and `seed-world`, so they are the one `501` today.
+Every operation of `control_api` is served, so no request gets a `501` today.
 `RequestError::NotServed` stays for a process that knows fewer operations than its client:
 an older process, or one built without a part.
 
@@ -1046,7 +1053,8 @@ The UI sends no `expects` yet.
 It keeps the run and every revision that the stream tells, and sends them with its changes once it keeps an undo history.
 
 The server serves [the World](#the-world) of an environment with a broker: `get-world`, `set-clock`, `preview-records`, `list-worlds` and [`apply-incident`](#an-incident-by-hand), with `world-changed` on the stream.
-`save-world` and `seed-world` wait for the host, which makes no world definition from a World or from a recording yet.
+It serves [`save-world` and `seed-world`](#saving-and-seeding-a-world) too: the host makes the world definition, from the World of an environment or from a recording of the process.
+A saved world holds no record that a client produced, and a seeded one names its recording: both wait for [a home that CI reaches](../open-questions.md#storage).
 `get-backend` answers with the kind of the backend, and with the brokers of an environment with a broker: the nodes of its World.
 It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.

@@ -1,9 +1,13 @@
 //! What the host says about the World of an environment with a broker.
 
 #[cfg(feature = "simulated")]
+use std::num::NonZeroU32;
+#[cfg(feature = "simulated")]
 use std::sync::Arc;
 
 use gaslightmq_clock::{Instant, Speed, UtcInstant};
+#[cfg(feature = "simulated")]
+use gaslightmq_incident::PartitionCount;
 #[cfg(feature = "simulated")]
 use gaslightmq_kernel::{Offset, TopicName};
 #[cfg(feature = "simulated")]
@@ -11,7 +15,9 @@ use gaslightmq_schema::{Frame, Subjects, Value};
 #[cfg(feature = "simulated")]
 use gaslightmq_wire::Record;
 #[cfg(feature = "simulated")]
-use gaslightmq_world::{RecordSource, World, WorldDefinition};
+use gaslightmq_workspace::Revision;
+#[cfg(feature = "simulated")]
+use gaslightmq_world::{Brokers, RecordSource, Topic, TopicDefinition, World, WorldDefinition, WorldName, WorldTitle};
 
 /// Where the clock of an environment with a broker stands, and how fast it runs.
 ///
@@ -55,6 +61,99 @@ pub struct WorldState {
     pub world: World,
     /// Where the clock of the World stands, and how fast it runs.
     pub clock: ClockState,
+}
+
+#[cfg(feature = "simulated")]
+impl WorldState {
+    /// The World as a world definition under `name`: the starting state that a broker starts from again.
+    ///
+    /// | The definition holds | And not |
+    /// |---|---|
+    /// | The seed, the start, the broker nodes and the properties of the cluster. | The clock: a saved world starts at its `start` again. |
+    /// | The topics that are there, with the partitions and the replicas that they have now. | The records that clients produced. |
+    /// | The properties of each topic, and where its records come from. | The state of the nodes, the leaders and their epochs. |
+    /// | The groups that are there, by their IDs. | The members of a group, and its committed offsets. |
+    ///
+    /// - **The topics of the definition that the World started from come first**, in the order of that definition,
+    ///   and the topics that clients created follow in the order of their names.
+    /// - **A topic keeps where its records come from** while it is the topic of the definition. A topic that a
+    ///   client created starts empty, also under the name of a topic of the definition that is gone.
+    /// - **The lists of the definition stay**, because the templates of its topics pick from them.
+    pub(crate) fn saved_as(&self, name: WorldName, title: Option<WorldTitle>) -> WorldDefinition {
+        let world = &self.world;
+        let started_from = self.definition.as_deref();
+        let mut saved = WorldDefinition::new(name)
+            .with_seed(world.seed())
+            .starting_at(world.started_at())
+            .with_configs(world.configs().clone());
+        if let Some(title) = title {
+            saved = saved.with_title(title);
+        }
+        // The nodes of a World never change, so they are the ones that its definition wrote, in the form that it
+        // wrote them in. The empty World has the one node of every world.
+        if let Some(definition) = started_from {
+            saved = saved
+                .with_brokers(definition.brokers().clone())
+                .with_lists(definition.lists().clone());
+        } else {
+            saved = saved.with_brokers(Brokers::default());
+        }
+        let defined = started_from.map_or(&[][..], WorldDefinition::topics);
+        let of_the_definition = defined
+            .iter()
+            .filter_map(|defined| world.topic(defined.name()).map(|topic| (defined.name(), topic)));
+        let created_by_clients = world
+            .topics()
+            .iter()
+            .filter(|(name, _)| !defined.iter().any(|defined| defined.name() == *name));
+        for (name, topic) in of_the_definition.chain(created_by_clients) {
+            let records = defined
+                .iter()
+                .find(|defined| defined.name() == name)
+                .and_then(TopicDefinition::records)
+                .filter(|_| topic.source() != RecordSource::Produced);
+            saved = saved.with_topic(saved_topic(name, topic, records.cloned()));
+        }
+        world
+            .groups()
+            .keys()
+            .fold(saved, |saved, group| saved.with_group(group.clone()))
+    }
+}
+
+/// A topic of a World as a world definition writes it: its partitions and its replicas as they are now, its
+/// properties, and where its records come from.
+#[cfg(feature = "simulated")]
+fn saved_topic(name: &TopicName, topic: &Topic, records: Option<gaslightmq_virtual_log::Records>) -> TopicDefinition {
+    let mut saved = TopicDefinition::new(name.clone()).with_configs(topic.configs().clone());
+    let partitions = u32::try_from(topic.partitions().len())
+        .ok()
+        .and_then(|count| PartitionCount::new(count).ok());
+    if let Some(partitions) = partitions {
+        saved = saved.with_partitions(partitions);
+    }
+    let replicas = topic.partitions().first().map(|partition| partition.replicas().len());
+    if let Some(replication) = replicas
+        .and_then(|replicas| u32::try_from(replicas).ok())
+        .and_then(NonZeroU32::new)
+    {
+        saved = saved.with_replication(replication);
+    }
+    match records {
+        Some(records) => saved.with_records(records),
+        None => saved,
+    }
+}
+
+/// The world that a seed wrote into the workspace: [`Host::seed_world`](crate::Host::seed_world) gives it.
+#[cfg(feature = "simulated")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldSeeded {
+    /// The revision that the new world has.
+    pub revision: Revision,
+    /// Whether the topics of the world take their records from the recording: the seed asked for them, and the
+    /// recording holds them. A recording that is metadata-only holds none.
+    pub records: bool,
 }
 
 /// The records of a partition of a World from an offset on, with where its log starts and ends:

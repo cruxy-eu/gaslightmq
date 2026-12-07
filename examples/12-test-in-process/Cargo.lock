@@ -831,6 +831,7 @@ dependencies = [
  "gaslightmq_virtual_log",
  "gaslightmq_workspace",
  "gaslightmq_world",
+ "gaslightmq_world_seed",
  "getrandom 0.4.3",
  "rust-embed",
  "serde",
@@ -954,6 +955,7 @@ dependencies = [
  "gaslightmq_wire",
  "gaslightmq_workspace",
  "gaslightmq_world",
+ "gaslightmq_world_seed",
  "thiserror",
  "tokio",
  "tracing",
@@ -1438,6 +1440,22 @@ dependencies = [
  "gaslightmq_wire",
  "serde",
  "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "gaslightmq_world_seed"
+version = "0.2.2"
+dependencies = [
+ "bytes",
+ "gaslightmq_field",
+ "gaslightmq_incident",
+ "gaslightmq_index",
+ "gaslightmq_kernel",
+ "gaslightmq_recording",
+ "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_world",
  "thiserror",
 ]
 

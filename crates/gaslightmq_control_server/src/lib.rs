@@ -78,7 +78,9 @@
 //!   World has it. The server makes the view of the control plane from it: the state of the World, the brokers of
 //!   its backend, which are the nodes of the World, and the records of a preview, each decoded where it can be.
 //!   A change of the clock and an incident by hand go to the host, which records them in the journal.
-//!   The worlds of the workspace are listed by their names. Saving a World and seeding a world are not served yet.
+//!   The worlds of the workspace are listed by their names. The host saves the World of an environment as a world,
+//!   and seeds one from a recording of the process, and the server answers with the name, the title and the
+//!   revision of the new world, in the words of the control plane.
 //! - **A rule that fires an incident needs a broker.** Where the host refuses to arm one, or to turn an armed rule
 //!   into one, the server answers with the incidents that the backend of the environment cannot apply.
 //!

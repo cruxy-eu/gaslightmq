@@ -698,6 +698,15 @@ topics:
       recording: staging-proxy.2026-11-21T14-02-11.527Z
 ```
 
+- **A seed reads what the cluster answered.**
+  It takes the truth of a call, and never what a lie made of it: a call that a lie ended before it reached the cluster shows nothing.
+- **The cluster knew a topic when it answered for it.**
+  An answer to Metadata tells the partitions and the replicas of a topic, and the latest answer counts.
+  A topic that the cluster only answered a Produce or a Fetch for has as many partitions as the highest that the cluster answered on, and the replication of the cluster's default.
+  A topic of the cluster's own, such as `__consumer_offsets`, is left out.
+- **The brokers are the ones that an answer to Metadata named**: the nodes of the cluster, and the replicas of its partitions.
+  A recording without such an answer gives one broker node, as every world without `brokers` has.
+- **Everything else has its default**: the seed, and the properties of the cluster and of each topic.
 - **The records stay in the recording.**
   The topic names the [ID of the recording](../architecture/identity.md#recording-id), and the broker reads its records when the environment starts.
   A seed copies no record and writes no data file.
@@ -712,6 +721,9 @@ topics:
 - **An environment whose recording is not there does not start.**
   The recordings of a process are in its [storage](../architecture/storage.md#recordings), and the error names the recording that is missing.
   The workspace does not check that name, because it knows no recording.
+  A recording that is metadata-only holds no records, so an environment that names one does not start either.
+- **A topic has the partitions of its definition.**
+  The log of a partition that the definition does not give the topic is left out, and a partition that the recording saw nothing of starts empty.
 - **A seeded World makes up its own cluster ID and topic IDs.**
   Transactional IDs are left out, with the [transactions](../README.md#first-version).
 - **A recorded record keeps the schema ID that it had.**
@@ -733,3 +745,11 @@ topics:
 
 A saved world is a starting state, as every world definition is.
 The records that clients produced have [no home in a workspace yet](../open-questions.md#storage).
+
+- **The topics of the definition that the World started from come first**, in the order of that definition.
+  The topics that clients created follow, in the order of their names.
+- **Every topic is written with its partitions and its replication**, as they are now, also where they are those of the cluster.
+- **A topic keeps where its records come from** while it is the topic of the definition.
+  A topic that a client created under the name of one that someone deleted starts empty.
+- **The broker nodes and the lists are those of the definition**, as it wrote them: the nodes of a World never change, and the templates of its topics pick from the lists.
+  The [empty World](#the-empty-world) saves with its one node.

@@ -15,7 +15,7 @@ use gaslightmq_recording::{
 use gaslightmq_selector::{EffectiveSelector, StretchValues};
 
 use crate::recorder::Queue;
-use crate::{ListRecordingsError, OpenRecordingError, QueryRecordingError, ReadingConfiguration};
+use crate::{ListRecordingsError, OpenRecordingError, QueryRecordingError, ReadRecordingError, ReadingConfiguration};
 
 /// Where the recordings of a process are kept: a [storage of recordings](RecordingStorage), whichever layout it is.
 ///
@@ -38,6 +38,7 @@ use crate::{ListRecordingsError, OpenRecordingError, QueryRecordingError, Readin
 /// | Say what a recording is, and how far it goes. | [`open`](Self::open) | Nothing: the storage says it. |
 /// | Find the calls that a selector matches, and count them. | [`query`](Self::query) | The stretches whose summaries can match, and no frame. |
 /// | Group the calls into facets, under a filter. | [`index`](Self::index) | Every entry once, and no frame. |
+/// | Read it whole, as whoever seeds a world from it does. | [`reader`](Self::reader) | What its caller asks of the storage contract. |
 ///
 /// - **A recording stays open.** The handle keeps the last [`open_recordings`](ReadingConfiguration::open_recordings)
 ///   recordings that someone read open, with what the storage holds of each in memory, such as the manifest of the
@@ -329,6 +330,30 @@ impl Recordings {
         })
     }
 
+    /// The recording as a reader of the storage contract, whichever layout keeps it, for whoever reads it whole:
+    /// a seed of a world reads the frames of its calls that way.
+    ///
+    /// The recording stays open as after every other reading. A recording that an engine of this handle writes is
+    /// committed first, so a stream of the reader sees every entry that its engine handed over until the call.
+    ///
+    /// # Errors
+    ///
+    /// - [`ReadRecordingError::NotFound`] when the storage has no recording with that ID.
+    /// - [`ReadRecordingError::Unreadable`] when this build cannot read what is there.
+    pub async fn reader(&self, recording: &RecordingId) -> Result<ReadableRecording, ReadRecordingError> {
+        self.commit_if_running(recording).await;
+        match self.opened(recording).await {
+            Ok(open) => Ok(ReadableRecording { open }),
+            Err(Unopened::NotFound) => Err(ReadRecordingError::NotFound {
+                recording: recording.clone(),
+            }),
+            Err(Unopened::Unreadable { reason }) => Err(ReadRecordingError::Unreadable {
+                recording: recording.clone(),
+                reason,
+            }),
+        }
+    }
+
     /// Commits `recording` when an engine of this handle writes it, so a reader sees every entry that its engine
     /// handed over until now.
     async fn commit_if_running(&self, recording: &RecordingId) {
@@ -408,6 +433,60 @@ impl Recordings {
     /// The recordings that the engines of this handle write. The map is whole whenever the lock is free.
     fn running(&self) -> MutexGuard<'_, BTreeMap<RecordingId, Arc<Queue>>> {
         self.inner.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A recording of the storage, open for whoever reads it through the storage contract: [`Recordings::reader`]
+/// gives it.
+///
+/// It is a [`RecordingReader`], whichever layout keeps the recording, so a reader that is written against the
+/// contract reads every storage through it. A clone reads the same open recording.
+#[derive(Clone)]
+pub struct ReadableRecording {
+    open: Arc<OpenRecording>,
+}
+
+/// Writes the ID of the recording.
+impl fmt::Debug for ReadableRecording {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let recording = self.open.reader.description().id().to_string();
+        f.debug_struct("ReadableRecording")
+            .field("recording", &recording)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordingReader for ReadableRecording {
+    type Entries = ReadableEntries;
+
+    fn description(&self) -> &Description {
+        self.open.reader.description()
+    }
+
+    fn extent(&self) -> impl Future<Output = Result<Extent, ExtentError>> + Send {
+        self.open.reader.extent()
+    }
+
+    fn read(
+        &self,
+        from: Place,
+        direction: Direction,
+        wanted: impl Wanted,
+        frames: Frames,
+    ) -> impl Future<Output = Result<Self::Entries, ReadError>> + Send {
+        let entries = self.open.reader.read(from, direction, Box::new(wanted), frames);
+        async move { entries.await.map(|entries| ReadableEntries { entries }) }
+    }
+}
+
+/// A stream of the entries of a [`ReadableRecording`], a batch at a time.
+pub struct ReadableEntries {
+    entries: Box<dyn Entries>,
+}
+
+impl RecordedEntries for ReadableEntries {
+    fn next(&mut self) -> impl Future<Output = Result<Option<Batch>, NextBatchError>> + Send {
+        self.entries.next()
     }
 }
 

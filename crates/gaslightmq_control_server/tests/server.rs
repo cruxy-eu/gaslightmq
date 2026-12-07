@@ -29,7 +29,7 @@ use gaslightmq_control_api::scenario::{Mode, Scenario, Step};
 use gaslightmq_control_api::selector::{Condition, Conditions, Selector, SelectorRef};
 use gaslightmq_control_api::surface::{Column, Intent, Layer, Pad, Row};
 use gaslightmq_control_api::trigger::Seed;
-use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
+use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, StreamError};
 use gaslightmq_control_server::prelude::*;
 use gaslightmq_host::{BackendConfiguration, EnvironmentConfiguration, Host, HostConfiguration};
 use gaslightmq_lie_api::prelude::*;
@@ -256,8 +256,7 @@ async fn a_command_on_an_environment_that_does_not_run_fails_as_its_operation_sa
 }
 
 #[tokio::test]
-async fn the_world_of_an_environment_that_does_not_run_is_not_read_and_saving_one_is_not_served_yet()
--> anyhow::Result<()> {
+async fn the_world_of_an_environment_that_does_not_run_is_neither_read_nor_saved() -> anyhow::Result<()> {
     let host = Arc::new(Host::new(
         HostConfiguration::default(),
         MemoryContext::new(),
@@ -301,14 +300,14 @@ async fn the_world_of_an_environment_that_does_not_run_is_not_read_and_saving_on
             },
         })
         .await?;
-    // Saving the World of an environment is no operation that the server serves yet.
+    // An environment that does not run has no World to save either.
     let saved = client
         .send(SaveWorld {
             environment: staging.clone(),
             name: "staging-copy".parse()?,
             title: None,
         })
-        .await;
+        .await?;
 
     assert_eq!(
         world,
@@ -328,15 +327,13 @@ async fn the_world_of_an_environment_that_does_not_run_is_not_read_and_saving_on
             environment: staging.clone()
         })
     );
-    assert_eq!(applied, Err(ApplyIncidentError::NotRunning { environment: staging }));
     assert_eq!(
-        saved,
-        Err(SendError::Rejected {
-            error: RequestError::NotServed {
-                operation: "save-world".to_owned()
-            }
+        applied,
+        Err(ApplyIncidentError::NotRunning {
+            environment: staging.clone()
         })
     );
+    assert_eq!(saved, Err(SaveWorldError::NotRunning { environment: staging }));
     server.stop().await;
     Ok(())
 }

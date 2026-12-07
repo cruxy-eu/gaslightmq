@@ -5,7 +5,7 @@
 //! browser builds too, and this module makes that view from what the host hands out.
 
 use gaslightmq_control_api::clock::UtcInstant;
-use gaslightmq_control_api::environment::{ListenAddress, WorldName};
+use gaslightmq_control_api::environment::{ListenAddress, WorldName, WorldTitle};
 use gaslightmq_control_api::kernel::{BrokerId, GroupId, Offset, PartitionNumber, TopicName};
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_schema::Format;
@@ -85,6 +85,26 @@ pub(crate) fn world_name(of_the_workspace: &gaslightmq_world::WorldName) -> Worl
     match of_the_workspace.as_str().parse() {
         Ok(name) => name,
         Err(error) => unreachable!("the name of a world is a name that the control plane carries: {error}"),
+    }
+}
+
+/// The name that a request gives a new world, as the workspace holds the name of a world.
+///
+/// Both follow the rule of every name, so the text of the one is always the other.
+pub(crate) fn world_of_the_workspace(of_the_control_plane: &WorldName) -> gaslightmq_world::WorldName {
+    match of_the_control_plane.as_str().parse() {
+        Ok(name) => name,
+        Err(error) => unreachable!("the name of a world is a name that the workspace holds: {error}"),
+    }
+}
+
+/// The title that a request gives a new world, as the workspace holds the title of a world.
+///
+/// Both follow the rule of every title, so the text of the one is always the other.
+pub(crate) fn title_of_the_workspace(of_the_control_plane: &WorldTitle) -> gaslightmq_world::WorldTitle {
+    match of_the_control_plane.as_str().parse() {
+        Ok(title) => title,
+        Err(error) => unreachable!("the title of a world is a title that the workspace holds: {error}"),
     }
 }
 

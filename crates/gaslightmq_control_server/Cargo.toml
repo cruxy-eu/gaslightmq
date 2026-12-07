@@ -30,6 +30,8 @@ gaslightmq_session.workspace = true
 gaslightmq_virtual_log.workspace = true
 gaslightmq_workspace.workspace = true
 gaslightmq_world.workspace = true
+# What a request asks of a seed of a world, as the host takes it.
+gaslightmq_world_seed.workspace = true
 axum.workspace = true
 futures.workspace = true
 # The ID of each presence, and in the demo, which is a process of its own, the ID of its run.

@@ -31,7 +31,8 @@ use gaslightmq_surface::{EncoderMapping, PresenceId};
 use gaslightmq_traffic::{Statistics, Traffic, TrafficConfiguration};
 use gaslightmq_trigger::Seed;
 use gaslightmq_workspace::{
-    DefinitionName, Revision, RevisionCounter, SaveError, Stores, Workspace, WorkspaceContext, WorkspaceDefinition,
+    CreateError, DefinitionName, Revision, RevisionCounter, SaveError, Stores, Workspace, WorkspaceContext,
+    WorkspaceDefinition,
 };
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -402,8 +403,20 @@ impl<C: WorkspaceContext> Host<C> {
                 return Err(CreateDefinitionError::NameTaken { rule, holder });
             }
         }
-        let created = workspace.create(definition).await;
-        let revision = created.map_err(|error| CreateDefinitionError::NotCreated { error })?;
+        let added = self.add_in(workspace, definition, from).await;
+        added.map_err(|error| CreateDefinitionError::NotCreated { error })
+    }
+
+    /// Adds a definition to `workspace`, which the caller holds, and records it in the journal of every environment
+    /// that runs. The caller checked what the workspace does not: that no rule of an environment has its name.
+    async fn add_in<D: WorkspaceDefinition>(
+        &self,
+        workspace: &mut Workspace<C>,
+        definition: D,
+        from: ChangeSource,
+    ) -> Result<Revision, CreateError> {
+        let name: DefinitionName = definition.name().clone().into();
+        let revision = workspace.create(definition).await?;
         let definition = journaling::definition(&name);
         self.record_everywhere(&Change::DefinitionCreated { definition }, from, revision);
         Ok(revision)
@@ -646,6 +659,9 @@ impl<C: WorkspaceContext> Host<C> {
     /// - [`EnvironmentStartError::WorldNotFound`] when the workspace does not have the world of the broker,
     ///   [`EnvironmentStartError::WorldStoreFailed`] when the workspace could not hand it out with its files, and
     ///   [`EnvironmentStartError::WorldDoesNotFit`] when it is no start of a World.
+    /// - [`EnvironmentStartError::RecordingNotFound`] when a topic of the world takes its records from a recording
+    ///   that the storage does not have, and [`EnvironmentStartError::RecordingNotRead`] when the recording gave
+    ///   none.
     /// - [`EnvironmentStartError::RegistryNotStarted`] when the built-in schema registry could not listen.
     /// - [`EnvironmentStartError::ProxyNotStarted`] when an endpoint of the cluster got no listener.
     ///

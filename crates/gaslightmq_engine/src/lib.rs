@@ -15,6 +15,7 @@
 //! | [`EngineEvent`] | What a session hands over: the record of a call, or an incident that a rule fired. Also an entry of the journal, and a client whose context the engine let go of. |
 //! | [`Journal`] | The journal of the proxy: what changed in its environment, with the recent entries in memory. |
 //! | [`Recordings`], [`StoredRecording`] | The storage of recordings that the engine holds, whichever layout it has, and a recording as it holds it. |
+//! | [`ReadableRecording`], [`ReadableEntries`] | A recording of that storage as a reader of the storage contract, and a stream of its entries. |
 //! | [`ReadingConfiguration`], [`QueriedCalls`], [`RecordingFacets`] | What reading the recordings is configured with, the calls of a recording that a selector matches, and the facets of its index. |
 //! | [`Recorder`], [`RecordingStart`], [`RecorderConfiguration`] | The recorder of the proxy, what whoever starts a recording says about it, and what the recorder is configured with. |
 //! | [`LiveEvents`], [`EveryEvent`] | The events as a listener receives them: one that watches and may miss the oldest, and one that keeps every event. |
@@ -24,7 +25,7 @@
 //! | [`ActivateScenarioError`], [`DeactivateScenarioError`], [`StepScenarioError`] | Why a scenario was not activated, deactivated or advanced to its next step. |
 //! | [`StartCaptureError`], [`StopCaptureError`] | Why the journal did not start a capture, or did not stop one. |
 //! | [`NotOpenError`] | No session is open on the connection that someone asked to close. |
-//! | [`StartRecordingError`], [`StopRecordingError`], [`ListRecordingsError`], [`OpenRecordingError`], [`QueryRecordingError`] | Why a recording did not start, did not stop in order, and why the recordings were not listed, one did not open, or one was not queried. |
+//! | [`StartRecordingError`], [`StopRecordingError`], [`ListRecordingsError`], [`OpenRecordingError`], [`QueryRecordingError`], [`ReadRecordingError`] | Why a recording did not start, did not stop in order, and why the recordings were not listed, one did not open, one was not queried, or one gave no reader. |
 //!
 //! The [`prelude`] holds all of them.
 //!
@@ -305,6 +306,9 @@
 //!   A query streams only the stretches whose summaries can hold a call that its selector matches, and neither
 //!   reads a frame. A reading that finds no room in the budget of the readers is refused, and waits for nothing.
 //!   See [reading a recording](Recordings#reading-a-recording).
+//! - **Whoever reads a recording whole reads it through the storage contract**: [`Recordings::reader`] hands the
+//!   recording out as a [`ReadableRecording`], whichever layout keeps it. A seed of a world reads the frames of its
+//!   calls that way.
 //!
 //! # Time
 //!
@@ -385,14 +389,14 @@ pub use configuration::{
 pub use engine::Engine;
 pub use error::{
     ActivateScenarioError, ArmError, DeactivateScenarioError, DisarmError, EndpointOpenError, EngineStartError,
-    ListRecordingsError, LiveEventsError, NotOpenError, OpenRecordingError, QueryRecordingError, RetuneError,
-    StartCaptureError, StartRecordingError, StepScenarioError, StopCaptureError, StopRecordingError,
+    ListRecordingsError, LiveEventsError, NotOpenError, OpenRecordingError, QueryRecordingError, ReadRecordingError,
+    RetuneError, StartCaptureError, StartRecordingError, StepScenarioError, StopCaptureError, StopRecordingError,
 };
 pub use events::{EngineEvent, EveryEvent, LiveEvents};
 pub use journal::Journal;
 pub use open_sessions::{OpenSession, SessionEvent};
 pub use recorder::{Recorder, RecordingStart};
-pub use recordings::{QueriedCalls, RecordingFacets, Recordings, StoredRecording};
+pub use recordings::{QueriedCalls, ReadableEntries, ReadableRecording, RecordingFacets, Recordings, StoredRecording};
 pub use rules::{ArmedRules, RuleChanges, ScenarioChange, StepsTaken};
 
 /// Every item of this crate.
@@ -414,8 +418,9 @@ pub mod prelude {
         ActivateScenarioError, ArmError, ArmedRules, DeactivateScenarioError, DisarmError, EndpointOpenError, Engine,
         EngineConfiguration, EngineEvent, EngineStartError, EventBacklog, EventBacklogError, EveryEvent, Journal,
         ListRecordingsError, LiveEvents, LiveEventsError, NotOpenError, OpenRecordingError, OpenSession, QueriedCalls,
-        QueryRecordingError, ReadingConfiguration, RecorderConfiguration, RecordingFacets, RecordingStart, Recordings,
-        RetuneError, RuleChanges, ScenarioChange, SessionEvent, StartCaptureError, StartRecordingError,
-        StepScenarioError, StepsTaken, StopCaptureError, StopRecordingError, StoredRecording,
+        QueryRecordingError, ReadRecordingError, ReadableEntries, ReadableRecording, ReadingConfiguration,
+        RecorderConfiguration, RecordingFacets, RecordingStart, Recordings, RetuneError, RuleChanges, ScenarioChange,
+        SessionEvent, StartCaptureError, StartRecordingError, StepScenarioError, StepsTaken, StopCaptureError,
+        StopRecordingError, StoredRecording,
     };
 }

@@ -1,6 +1,8 @@
 //! The World of an environment with a broker, on the side of the host: the start of the broker, its clock, an incident
 //! by hand, and the built-in schema registry next to it.
 
+#[cfg(feature = "simulated")]
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 #[cfg(feature = "simulated")]
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use gaslightmq_clock::{Speed, TimeSpan};
 #[cfg(feature = "simulated")]
 use gaslightmq_definition_api::Store;
 #[cfg(feature = "simulated")]
-use gaslightmq_engine::{Engine, EngineConfiguration};
+use gaslightmq_engine::{Engine, EngineConfiguration, QueryRecordingError, ReadRecordingError};
 use gaslightmq_environment::EnvironmentName;
 #[cfg(feature = "simulated")]
 use gaslightmq_environment::WorldName;
@@ -21,16 +23,22 @@ use gaslightmq_journal::{Change, ChangeSource};
 #[cfg(feature = "simulated")]
 use gaslightmq_kernel::{Offset, TopicPartition};
 #[cfg(feature = "simulated")]
+use gaslightmq_recording::RecordingId;
+#[cfg(feature = "simulated")]
 use gaslightmq_schema::Subjects;
 #[cfg(feature = "simulated")]
 use gaslightmq_schema_registry::RegistryServer;
 #[cfg(feature = "simulated")]
-use gaslightmq_virtual_log::{Seed, VirtualTopic};
+use gaslightmq_selector::EffectiveSelector;
 #[cfg(feature = "simulated")]
-use gaslightmq_workspace::Stores;
+use gaslightmq_virtual_log::{Records, Seed, Source, VirtualTopic};
 use gaslightmq_workspace::WorkspaceContext;
 #[cfg(feature = "simulated")]
-use gaslightmq_world::{World, WorldDefinition, WorldStore};
+use gaslightmq_workspace::{CreateError, DefinitionName, Revision, Stores};
+#[cfg(feature = "simulated")]
+use gaslightmq_world::{World, WorldDefinition, WorldStart, WorldStore, WorldTitle};
+#[cfg(feature = "simulated")]
+use gaslightmq_world_seed::{RecordedRecords, RecordedRecordsError, SeedError, WorldSeed};
 
 use super::Host;
 #[cfg(feature = "simulated")]
@@ -45,7 +53,7 @@ use crate::{ApplyIncidentError, NotRunningError};
 #[cfg(feature = "simulated")]
 use crate::{
     ClockState, EnvironmentStartError, HostChange, PreviewRecordsError, PreviewedRecords,
-    SimulatedBackendConfiguration, WorldError, WorldState,
+    SimulatedBackendConfiguration, WorldError, WorldSaveError, WorldSeedError, WorldSeeded, WorldState,
 };
 
 impl<C: WorkspaceContext> Host<C> {
@@ -162,8 +170,8 @@ impl<C: WorkspaceContext> Host<C> {
     /// Fetch of a client finds it. Reading changes nothing, and it waits for no call of a client.
     /// The brokers of the cluster are the endpoints of the environment: see [`endpoints`](Self::endpoints).
     ///
-    /// Whoever saves the World as a world definition starts from this: the World as it stands, with the definition
-    /// that says where the records of its topics come from. [`create`](Self::create) takes the definition.
+    /// [`save_world`](Self::save_world) starts from this: the World as it stands, with the definition that says
+    /// where the records of its topics come from.
     ///
     /// # Errors
     ///
@@ -228,6 +236,129 @@ impl<C: WorkspaceContext> Host<C> {
                 environment: environment.clone(),
             }),
         }
+    }
+
+    /// Saves the World of an environment that runs as a new world of the workspace, under `name`, and returns the
+    /// revision that the world has.
+    ///
+    /// The world is a starting state: the seed, the start, the broker nodes and the properties of the cluster, the
+    /// topics that are there with the partitions that they have now, the properties of each and where its records
+    /// come from, and the groups that are there. It holds no clock, no record that a client produced, no state of a
+    /// node, no leader, no member and no committed offset.
+    ///
+    /// The new world is a definition like every other: `from` says where it comes from, the journal of every
+    /// environment that runs records that it was created, and whoever follows the host learns of it. A save
+    /// never overwrites a world, and nothing undoes it.
+    ///
+    /// # Errors
+    ///
+    /// - [`WorldSaveError::NotRunning`] when no environment of that name runs.
+    /// - [`WorldSaveError::NoBroker`] when the environment stands in front of a real cluster, which has no World.
+    /// - [`WorldSaveError::BrokerStopped`] when the broker of the environment failed.
+    /// - [`WorldSaveError::ReadOnly`] when the workspace takes no change.
+    /// - [`WorldSaveError::NotCreated`] with the [`CreateError`] of the workspace: a world has the name, or the
+    ///   store did not write.
+    #[cfg(feature = "simulated")]
+    pub async fn save_world(
+        &self,
+        environment: &EnvironmentName,
+        name: gaslightmq_world::WorldName,
+        title: Option<WorldTitle>,
+        from: impl Into<ChangeSource>,
+    ) -> Result<Revision, WorldSaveError> {
+        let state = self.world(environment).await.map_err(|error| match error {
+            WorldError::NotRunning { environment } => WorldSaveError::NotRunning { environment },
+            WorldError::NoBroker { environment } => WorldSaveError::NoBroker { environment },
+            WorldError::BrokerStopped { environment } => WorldSaveError::BrokerStopped { environment },
+        })?;
+        let saved = state.saved_as(name, title);
+        self.create_world(saved, from.into())
+            .await
+            .map_err(|error| match error {
+                WorldNotCreated::ReadOnly { world } => WorldSaveError::ReadOnly { world },
+                WorldNotCreated::NotCreated { error } => WorldSaveError::NotCreated { error },
+            })
+    }
+
+    /// Seeds a new world of the workspace from a recording, as `seed` asks, and returns the revision that the world
+    /// has, and whether it got the records.
+    ///
+    /// The world gets what the recording showed of its cluster: the instant at which the recording started as its
+    /// start, the brokers that the answers of the cluster named, every topic that a call named and the cluster
+    /// knew, with its partitions and its replication, and every group that a call named.
+    /// A seed that asks for the records gives each topic the recording as the source of its records: the records
+    /// stay in the recording, and the broker of an environment reads them when it starts from the world.
+    /// A recording that is metadata-only holds none, so its seed writes the structure alone.
+    ///
+    /// A seed needs no environment: it reads a recording of the storage of the host, whichever environment wrote
+    /// it, and whether that one still runs. A recording that runs is committed first.
+    /// The new world is a definition like every other, as after a [save](Self::save_world).
+    ///
+    /// # Errors
+    ///
+    /// - [`WorldSeedError::NoRecording`] when the storage has no recording with that ID.
+    /// - [`WorldSeedError::RecordingNotRead`] when the recording gave no seed.
+    /// - [`WorldSeedError::ReadOnly`] when the workspace takes no change.
+    /// - [`WorldSeedError::NotCreated`] with the [`CreateError`] of the workspace: a world has the name, or the
+    ///   store did not write.
+    #[cfg(feature = "simulated")]
+    pub async fn seed_world(
+        &self,
+        recording: &RecordingId,
+        seed: WorldSeed,
+        from: impl Into<ChangeSource>,
+    ) -> Result<WorldSeeded, WorldSeedError> {
+        let not_read = |reason: String| WorldSeedError::RecordingNotRead {
+            recording: recording.clone(),
+            reason,
+        };
+        let no_recording = || WorldSeedError::NoRecording {
+            recording: recording.clone(),
+        };
+        let reader = self.recordings.reader(recording).await.map_err(|error| match error {
+            ReadRecordingError::NotFound { .. } => no_recording(),
+            ReadRecordingError::Unreadable { reason, .. } => not_read(reason),
+        })?;
+        // The index of the recording says which topics and which groups its calls named, under no filter.
+        let named = self.recordings.index(recording, &EffectiveSelector::new()).await;
+        let named = named.map_err(|error| match error {
+            QueryRecordingError::NotFound { .. } => no_recording(),
+            QueryRecordingError::Unreadable { reason, .. }
+            | QueryRecordingError::StorageUnavailable { reason, .. }
+            | QueryRecordingError::Busy { reason, .. } => not_read(reason),
+        })?;
+        let seeded = seed.read(&reader, &named.facets).await.map_err(|error| match error {
+            SeedError::NotRead { reason } | SeedError::Busy { reason } => not_read(reason),
+        })?;
+        let created = self.create_world(seeded.definition, from.into()).await;
+        let revision = created.map_err(|error| match error {
+            WorldNotCreated::ReadOnly { world } => WorldSeedError::ReadOnly { world },
+            WorldNotCreated::NotCreated { error } => WorldSeedError::NotCreated { error },
+        })?;
+        Ok(WorldSeeded {
+            revision,
+            records: seeded.records,
+        })
+    }
+
+    /// Adds a world that a save or a seed made to the workspace, records it in the journal of every environment
+    /// that runs, and tells whoever follows the host. A workspace that is read-only is asked for nothing.
+    #[cfg(feature = "simulated")]
+    async fn create_world(&self, world: WorldDefinition, from: ChangeSource) -> Result<Revision, WorldNotCreated> {
+        let name: DefinitionName = world.name().clone().into();
+        let revision = {
+            let mut workspace = self.workspace.lock().await;
+            if workspace.read_only() {
+                return Err(WorldNotCreated::ReadOnly {
+                    world: world.name().clone(),
+                });
+            }
+            let added = self.add_in(&mut workspace, world, from).await;
+            added.map_err(|error| WorldNotCreated::NotCreated { error })?
+        };
+        self.publish(HostChange::DefinitionChanged { name });
+        self.publish_unsaved().await;
+        Ok(revision)
     }
 
     /// The address on which the built-in schema registry of an environment answers, or `None` for an environment
@@ -392,7 +523,8 @@ impl<C: WorkspaceContext> Host<C> {
             let misfits: Vec<String> = error.errors.iter().map(ToString::to_string).collect();
             does_not_fit(misfits.join("; "))
         })?;
-        let (start, virtual_topics, subjects) = read.into_parts();
+        let (mut start, virtual_topics, subjects) = read.into_parts();
+        self.read_recorded_records(name, world, &definition, &mut start).await?;
         let world = World::new(start).map_err(|error| does_not_fit(error.to_string()))?;
         Ok(WorldRead {
             definition: Some(Arc::new(definition)),
@@ -401,6 +533,64 @@ impl<C: WorkspaceContext> Host<C> {
             subjects,
         })
     }
+
+    /// Gives every topic of `definition` whose records come from a recording the logs that the recording holds of
+    /// it, in `start`. The recordings are those of the storage of the host, and each is read once.
+    #[cfg(feature = "simulated")]
+    async fn read_recorded_records(
+        &self,
+        name: &EnvironmentName,
+        world: &WorldName,
+        definition: &WorldDefinition,
+        start: &mut WorldStart,
+    ) -> Result<(), EnvironmentStartError> {
+        let not_read = |recording: &RecordingId, reason: String| EnvironmentStartError::RecordingNotRead {
+            name: name.clone(),
+            world: world.clone(),
+            recording: recording.clone(),
+            reason,
+        };
+        let partitions_of_the_cluster = start.configs.num_partitions;
+        let mut read: BTreeMap<RecordingId, RecordedRecords> = BTreeMap::new();
+        for defined in definition.topics() {
+            let Some(Source::Recording(recording)) = defined.records().map(Records::source) else {
+                continue;
+            };
+            if !read.contains_key(recording) {
+                let reader = self.recordings.reader(recording).await.map_err(|error| match error {
+                    ReadRecordingError::NotFound { recording } => EnvironmentStartError::RecordingNotFound {
+                        name: name.clone(),
+                        world: world.clone(),
+                        recording,
+                    },
+                    ReadRecordingError::Unreadable { recording, reason } => not_read(&recording, reason),
+                })?;
+                let records = RecordedRecords::read(&reader).await.map_err(|error| match error {
+                    RecordedRecordsError::NoRecords { recording } => {
+                        not_read(&recording, "it is metadata-only, and holds no records".to_owned())
+                    }
+                    RecordedRecordsError::NotRead { reason } | RecordedRecordsError::Busy { reason } => {
+                        not_read(recording, reason)
+                    }
+                })?;
+                read.insert(recording.clone(), records);
+            }
+            let topic = start.topics.iter_mut().find(|topic| topic.name == *defined.name());
+            if let (Some(topic), Some(records)) = (topic, read.get(recording)) {
+                let partitions = topic.partitions.unwrap_or(partitions_of_the_cluster);
+                topic.records = records.of(&topic.name, partitions);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why a world that a save or a seed made is no world of the workspace, for each to say in the words of its own
+/// error.
+#[cfg(feature = "simulated")]
+enum WorldNotCreated {
+    ReadOnly { world: gaslightmq_world::WorldName },
+    NotCreated { error: CreateError },
 }
 
 /// What a broker starts from: the World, the virtual records of its topics and its subjects, and the definition
