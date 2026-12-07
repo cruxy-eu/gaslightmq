@@ -15,7 +15,7 @@ sans_io_modules = ["configuration", "error"]
 gaslightmq_control_api.workspace = true
 gaslightmq_control_client.workspace = true
 gaslightmq_control_server.workspace = true
-gaslightmq_host.workspace = true
+gaslightmq_host = { workspace = true, features = ["upstream", "simulated"] }
 gaslightmq_lie_api.workspace = true
 gaslightmq_lie_refusal.workspace = true
 # The workspace of a test that hands over no context: stores in memory.

@@ -28,7 +28,7 @@ gaslightmq_definition_api.workspace = true
 # The storage of the recordings that the host is handed: the segment layout on the files of the workspace.
 gaslightmq_engine.workspace = true
 gaslightmq_environment.workspace = true
-gaslightmq_host.workspace = true
+gaslightmq_host = { workspace = true, features = ["upstream", "simulated"] }
 gaslightmq_lie_api.workspace = true
 gaslightmq_lie_refusal = { workspace = true, optional = true }
 # The codec of a new recording, as `recordings.compression` of `gaslight.yaml` names it.
