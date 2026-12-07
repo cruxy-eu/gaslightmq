@@ -18,6 +18,7 @@
 //! | [`Preparation`], [`Prepared`], [`PrepareError`] | What an instance starts with, declared before it starts, what that did, and why it did not. |
 //! | [`RuleToArm`], [`ScenarioToActivate`], [`SelectorToMatch`], [`ScenarioText`], [`IncidentToApply`] | What a caller hands over: a definition as its text or its value, or a name. |
 //! | [`DefinitionText`], [`ReadDefinitionError`] | The text of a definition, as a file holds it and as [`rule!`], [`scenario!`], [`selector!`] and [`incident!`] write it, and why it did not read. |
+//! | [`WorldText`], [`WorldToStartFrom`] | The text of a world, as a file holds it and as [`world!`] writes it, and the world that the broker of an instance starts from: that text, or the name of a world of the workspace. This crate reads neither. |
 //! | [`ArmError`], [`DisarmError`], [`FireError`], [`FiringsError`], [`ActivateError`], [`StepError`], [`DeactivateError`], [`DefineError`], [`RecordingStartError`], [`RecordingStopError`], [`QueryError`], [`JournalError`], [`FollowError`], [`WaitForCallsError`], [`EnvironmentStateError`], [`CurrentRecordingError`], [`ClockError`], [`ClockStepError`], [`WorldStateError`], [`ApplyError`], [`RecordsError`] | Why each call of an environment did not do what it asked. |
 //!
 //! # An operation gets its answer or its error
@@ -196,7 +197,7 @@ pub use error::{
 pub use gaslightmq_definition_text::{DefinitionText, ReadDefinitionError, definition_text};
 pub use prepare::{Preparation, Prepared};
 pub use world::{EnvironmentClock, EnvironmentWorld};
-pub use written::{IncidentToApply, RuleToArm, ScenarioToActivate, SelectorToMatch};
+pub use written::{IncidentToApply, RuleToArm, ScenarioToActivate, SelectorToMatch, WorldText, WorldToStartFrom};
 
 /// The kinds of definition that the macros of this crate write, for the macros alone.
 #[doc(hidden)]

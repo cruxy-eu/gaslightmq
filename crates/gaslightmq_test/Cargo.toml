@@ -24,6 +24,13 @@ gaslightmq_workspace = { workspace = true, features = ["memory"] }
 gaslightmq_workspace_fs.workspace = true
 # The definitions of the files, which the workspace of the test gets.
 gaslightmq_definition_api.workspace = true
+# The world that a test writes, which the workspace of the test gets, read as the file of a world is read, and the
+# store of the worlds of that workspace, which hands out the files that the worlds of a handed-over directory name.
+gaslightmq_world = { workspace = true, features = ["serde"] }
+# The path that a world names a file by.
+gaslightmq_virtual_log.workspace = true
+# The bytes of a file that a world names.
+bytes.workspace = true
 # The ID of the run of a test that names none.
 getrandom.workspace = true
 thiserror.workspace = true
@@ -36,4 +43,6 @@ gaslightmq_kafka_client_native.workspace = true
 # The real cluster behind the proxy.
 gaslightmq_test_kafka.workspace = true
 gaslightmq_wire.workspace = true
+# The key of a record that a test reads back from the World.
+serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }

@@ -1300,6 +1300,7 @@ dependencies = [
 name = "gaslightmq_test"
 version = "0.2.2"
 dependencies = [
+ "bytes",
  "gaslightmq_control_api",
  "gaslightmq_control_client",
  "gaslightmq_control_server",
@@ -1307,8 +1308,10 @@ dependencies = [
  "gaslightmq_host",
  "gaslightmq_lie_api",
  "gaslightmq_lie_refusal",
+ "gaslightmq_virtual_log",
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
+ "gaslightmq_world",
  "getrandom 0.4.3",
  "thiserror",
 ]
@@ -2134,6 +2137,7 @@ name = "orders"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gaslightmq_control_api",
  "gaslightmq_kafka_client_api",
  "gaslightmq_kafka_client_native",
  "gaslightmq_test",

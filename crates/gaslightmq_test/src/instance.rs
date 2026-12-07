@@ -1,31 +1,37 @@
 //! GaslightMQ that runs in the process of a test, and how it starts and stops.
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
-use std::path::Path;
-
-use gaslightmq_control_api::environment::{EnvironmentName, ServerAddress};
+use gaslightmq_control_api::environment::{EnvironmentName, ServerAddress, WorldName};
 use gaslightmq_control_api::field::Endpoint;
 use gaslightmq_control_api::journal::{ChangeSurface, JournalEntry};
 use gaslightmq_control_api::rule::RuleName;
 use gaslightmq_control_api::{RequestSurface, RunId, ScenarioStatus};
 use gaslightmq_control_client::{
     ActiveScenario, ControlClient, ControlClientConfiguration, ControlPlaneAddress, ControlledEnvironment,
-    EnvironmentRule, EnvironmentStateError, FollowError, FollowedCalls, JournalError, Prepared, Recordings, Rules,
-    Scenarios, SelectorToMatch,
+    DefinitionText, EnvironmentClock, EnvironmentRule, EnvironmentStateError, EnvironmentWorld, FollowError,
+    FollowedCalls, JournalError, Prepared, Recordings, Rules, Scenarios, SelectorToMatch, WorldText, WorldToStartFrom,
 };
 use gaslightmq_control_server::ControlServer;
-use gaslightmq_definition_api::Store;
-use gaslightmq_host::{CreateDefinitionError, Host};
+use gaslightmq_definition_api::{Store, StoreReadError};
+use gaslightmq_host::{BackendConfiguration, CreateDefinitionError, Host};
 use gaslightmq_lie_api::Lies;
 use gaslightmq_lie_refusal::Refusal;
 use gaslightmq_workspace::{MemoryContext, Stores, WorkspaceContext, WorkspaceDefinition};
 use gaslightmq_workspace_fs::{Access, FileStores};
+use gaslightmq_world::{WorldDefinition, WorldFiles, WorldStore};
 
-use crate::{GaslightMqConfiguration, GaslightMqStartError};
+use crate::configuration::described;
+use crate::world_files::WithWorldFiles;
+use crate::{GaslightMqConfiguration, GaslightMqStartError, InFrontOfBroker, InstanceShape};
 
-/// GaslightMQ in the process of a test: a proxy in front of a real cluster, and a control plane in front of it.
+/// The name of a world that a test wrote without one.
+const UNNAMED_WORLD: &str = "world";
+
+/// GaslightMQ in the process of a test: a proxy in front of a real cluster or in front of a broker, and a control
+/// plane in front of it.
 ///
 /// It runs from [`start`](GaslightMqConfiguration::start) until the test [stops](Self::stop) it.
 /// Every listener of the proxy and the control plane takes a free port, so tests run side by side,
@@ -35,7 +41,7 @@ use crate::{GaslightMqConfiguration, GaslightMqStartError};
 /// The test reaches the proxy through the [control plane](Self::control), as it would reach any other process of
 /// GaslightMQ, and its clients connect to the [bootstrap address](Self::bootstrap) of the proxy.
 pub struct GaslightMq<C: WorkspaceContext + 'static = MemoryContext> {
-    host: Arc<Host<C>>,
+    host: Arc<Host<WithWorldFiles<C>>>,
     server: ControlServer,
     control: ControlClient,
     environment: ControlledEnvironment,
@@ -50,6 +56,16 @@ impl GaslightMq {
     /// [`start`](GaslightMqConfiguration::start) starts it, and the test changes what it wants to first.
     pub fn proxy_in_front_of(cluster: ServerAddress) -> GaslightMqConfiguration {
         GaslightMqConfiguration::proxy_in_front_of(cluster)
+    }
+
+    /// A fake cluster: a proxy in front of a broker, with every default.
+    ///
+    /// The broker starts from the empty World, with one broker node and no topic, so the test creates its topics as
+    /// against a real cluster. A test that wants a cluster names its world [first](GaslightMqConfiguration::with_world):
+    /// one broker simulates all the broker nodes of that world, and the proxy gives each of them a listener.
+    /// A test that arms nothing has a truthful fake Kafka.
+    pub fn broker() -> GaslightMqConfiguration<MemoryContext, InFrontOfBroker> {
+        GaslightMqConfiguration::broker()
     }
 }
 
@@ -110,6 +126,23 @@ impl<C: WorkspaceContext + 'static> GaslightMq<C> {
         self.environment.follow(selector).await
     }
 
+    /// The clock of a broker, which is the clock of its whole environment: to [pause](EnvironmentClock::pause) it, to
+    /// set its speed, to [step](EnvironmentClock::step) it over a timeout, and to read its time.
+    ///
+    /// A proxy in front of a real cluster runs on the wall clock, which nobody changes: every word of its clock fails.
+    pub fn clock(&self) -> EnvironmentClock {
+        self.environment.clock()
+    }
+
+    /// The World of a broker: to read its [state](EnvironmentWorld::state) and the
+    /// [records](EnvironmentWorld::records) of a partition, and to [apply](EnvironmentWorld::apply) an
+    /// [`incident!`](gaslightmq_control_client::incident) by hand.
+    ///
+    /// A proxy in front of a real cluster has no World, and no incident: every word of it fails.
+    pub fn world(&self) -> EnvironmentWorld {
+        self.environment.world()
+    }
+
     /// Every entry of the journal of the proxy.
     ///
     /// # Errors
@@ -168,28 +201,36 @@ impl<C: WorkspaceContext + 'static> GaslightMq<C> {
     }
 }
 
-impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
+impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C, S> {
     /// Starts GaslightMQ in the process of the test, on the runtime that the test runs on.
     ///
-    /// The workspace gets the environment of the proxy, the proxy starts with the [configuration](Self::proxy) of its
-    /// environment, and the control plane starts in front of it. The proxy tells every lie that GaslightMQ has.
+    /// The workspace gets the definitions of the [files](Self::with_workspace) that the test named, the
+    /// [world](Self::with_world) that it wrote, and the environment of the proxy. The proxy starts with the
+    /// [configuration](Self::proxy) of its environment, with the broker behind it when it has one, and the control
+    /// plane starts in front of it. The proxy tells every lie that GaslightMQ has.
     ///
     /// # Errors
     ///
     /// - [`GaslightMqStartError::NoRandomness`] when the test names no run, and the system gives no randomness.
-    /// - [`GaslightMqStartError::EnvironmentNotCreated`] when the workspace does not take the environment.
+    /// - [`GaslightMqStartError::WorkspaceUnreadable`] and [`GaslightMqStartError::WorkspaceNotTaken`] when the files
+    ///   of the workspace do not read, or do not fit.
+    /// - [`GaslightMqStartError::WorldUnreadable`] and [`GaslightMqStartError::WorldNotTaken`] when the world that the
+    ///   test wrote does not read, or is no start of a World.
+    /// - [`GaslightMqStartError::EnvironmentNotCreated`] when the workspace does not take the environment: it holds
+    ///   one of its name, or no world of the name that the test named.
     /// - [`GaslightMqStartError::ProxyNotStarted`] when the proxy does not reach the cluster, or a broker of the
     ///   cluster gets no listener.
     /// - [`GaslightMqStartError::ControlPlaneNotStarted`] when the control plane cannot listen.
+    /// - [`GaslightMqStartError::NotPrepared`] when the instance ran, and did not do what the test declared.
     pub async fn start(self) -> Result<GaslightMq<C>, GaslightMqStartError> {
-        let proxy = self.environment();
         let Self {
-            proxy: configuration,
+            proxy: mut configuration,
             run,
             host,
             control_plane,
             context,
             workspace,
+            shape,
             preparation,
         } = self;
         let run = match run {
@@ -197,19 +238,39 @@ impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
             None => random_run()?,
         };
         let environment = configuration.name().clone();
+        let handed_over = match &workspace {
+            Some(directory) => Some(HandedOver::open(directory).await?),
+            None => None,
+        };
+        // The worlds of the files name templates, schemas and data files, which the workspace of the test finds.
+        let world_files = match &handed_over {
+            Some(handed_over) => handed_over.world_files().await?,
+            None => WorldFiles::new(),
+        };
 
         let host = Arc::new(Host::new(
             host,
-            context,
+            WithWorldFiles::new(context, world_files),
             every_lie(),
             gaslightmq_host::RunId::from_random_bits(run.bits()),
         ));
-        host.create(proxy, ChangeSurface::Test)
+        if let Some(handed_over) = &handed_over {
+            handed_over.give(&host).await?;
+        }
+        // The environment names its world, so the workspace holds the world first.
+        if let Some(world) = shape.into_world() {
+            let world = match world {
+                WorldToStartFrom::Named(name) => name,
+                WorldToStartFrom::Written(text) => take_the_world(&host, &text).await?,
+            };
+            // A broker starts from it. A test that put another backend in the place of its broker has none.
+            if let BackendConfiguration::Simulated(broker) = &mut configuration.backend {
+                broker.world = Some(world);
+            }
+        }
+        host.create(described(&configuration, environment.clone()), ChangeSurface::Test)
             .await
             .map_err(|error| GaslightMqStartError::EnvironmentNotCreated { error })?;
-        if let Some(directory) = &workspace {
-            take_the_workspace(&host, directory).await?;
-        }
         // The environment of the test is the one that the process starts with, so the process is healthy while it runs.
         host.start_with([configuration])
             .await
@@ -249,36 +310,88 @@ impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
     }
 }
 
-/// The workspace of `host` gets the definitions of the files in `directory`: those that others name first.
-async fn take_the_workspace<C: WorkspaceContext>(host: &Host<C>, directory: &Path) -> Result<(), GaslightMqStartError> {
-    let files = FileStores::open(directory, Access::ReadOnly).await.map_err(|error| {
+/// The workspace of `host` gets the world that `text` writes, under the name `world` when the text names none, and
+/// the name of that world is the answer.
+async fn take_the_world<C: WorkspaceContext>(
+    host: &Host<C>,
+    text: &WorldText,
+) -> Result<WorldName, GaslightMqStartError> {
+    let world: WorldDefinition = DefinitionText::new(text.as_str())
+        .read_named(UNNAMED_WORLD)
+        .map_err(|error| GaslightMqStartError::WorldUnreadable { error })?;
+    // An environment names a world by a name of the same rule.
+    let name = WorldName::new(world.name().as_str()).expect("the name of a world is a world name");
+    host.create(world, ChangeSurface::Test)
+        .await
+        .map_err(|error| GaslightMqStartError::WorldNotTaken { error })?;
+    Ok(name)
+}
+
+/// The files of the workspace that the test handed over, which the crate reads once, and never writes.
+struct HandedOver<'d> {
+    directory: &'d Path,
+    files: FileStores,
+}
+
+impl<'d> HandedOver<'d> {
+    /// The files of the workspace in `directory`.
+    async fn open(directory: &'d Path) -> Result<Self, GaslightMqStartError> {
+        match FileStores::open(directory, Access::ReadOnly).await {
+            Ok(files) => Ok(Self { directory, files }),
+            Err(error) => Err(GaslightMqStartError::WorkspaceUnreadable {
+                directory: directory.to_owned(),
+                reason: error.to_string(),
+            }),
+        }
+    }
+
+    /// The error of a file that does not read.
+    fn unreadable(&self, error: &StoreReadError) -> GaslightMqStartError {
         GaslightMqStartError::WorkspaceUnreadable {
-            directory: directory.to_owned(),
+            directory: self.directory.to_owned(),
             reason: error.to_string(),
         }
-    })?;
-    let unreadable = |reason: String| GaslightMqStartError::WorkspaceUnreadable {
-        directory: directory.to_owned(),
-        reason,
-    };
-    let not_taken = |error| GaslightMqStartError::WorkspaceNotTaken { error };
-    let read = |error: gaslightmq_definition_api::StoreReadError| unreadable(error.to_string());
-    take_all(host, files.selectors().list().await.map_err(read)?)
-        .await
-        .map_err(not_taken)?;
-    take_all(host, files.presets().list().await.map_err(read)?)
-        .await
-        .map_err(not_taken)?;
-    take_all(host, files.rules().list().await.map_err(read)?)
-        .await
-        .map_err(not_taken)?;
-    take_all(host, files.scenarios().list().await.map_err(read)?)
-        .await
-        .map_err(not_taken)?;
-    take_all(host, files.layouts().list().await.map_err(read)?)
-        .await
-        .map_err(not_taken)?;
-    Ok(())
+    }
+
+    /// Every file that a world of the workspace names, and that is there: its templates, its schemas and its data
+    /// files. A file that is not there is not among them, and reading its world says so.
+    async fn world_files(&self) -> Result<WorldFiles, GaslightMqStartError> {
+        let worlds = self.files.worlds();
+        let mut named = WorldFiles::new();
+        for world in worlds.list().await.map_err(|error| self.unreadable(&error))? {
+            let files = worlds.files_of(&world).await.map_err(|error| self.unreadable(&error))?;
+            for (path, bytes) in files.iter() {
+                named.insert(path.clone(), bytes.clone());
+            }
+        }
+        Ok(named)
+    }
+
+    /// The workspace of `host` gets the definitions of the files: those that others name first.
+    async fn give<C: WorkspaceContext>(&self, host: &Host<C>) -> Result<(), GaslightMqStartError> {
+        let files = &self.files;
+        let read = |error: StoreReadError| self.unreadable(&error);
+        let not_taken = |error| GaslightMqStartError::WorkspaceNotTaken { error };
+        take_all(host, files.selectors().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        take_all(host, files.presets().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        take_all(host, files.rules().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        take_all(host, files.scenarios().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        take_all(host, files.layouts().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        take_all(host, files.worlds().list().await.map_err(read)?)
+            .await
+            .map_err(not_taken)?;
+        Ok(())
+    }
 }
 
 /// The workspace of `host` gets each of `definitions`.

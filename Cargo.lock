@@ -2660,6 +2660,7 @@ name = "gaslightmq_test"
 version = "0.2.2"
 dependencies = [
  "anyhow",
+ "bytes",
  "gaslightmq_control_api",
  "gaslightmq_control_client",
  "gaslightmq_control_server",
@@ -2670,10 +2671,13 @@ dependencies = [
  "gaslightmq_lie_api",
  "gaslightmq_lie_refusal",
  "gaslightmq_test_kafka",
+ "gaslightmq_virtual_log",
  "gaslightmq_wire",
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
+ "gaslightmq_world",
  "getrandom 0.4.3",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]
