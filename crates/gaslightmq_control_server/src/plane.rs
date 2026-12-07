@@ -22,6 +22,7 @@ use gaslightmq_host::{
 };
 use gaslightmq_quick_inject::{CompletionKind, Sentence};
 use gaslightmq_workspace::{CreateError, DefinitionChange as Changed, ReloadError, SaveError, WorkspaceContext};
+use gaslightmq_world_seed::{SeedTakes, WorldSeed};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -232,12 +233,8 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             AnyOperation::SetClock(set) => Reply::of::<SetClock>(self.set_clock(set, from).await),
             AnyOperation::PreviewRecords(preview) => Reply::of::<PreviewRecords>(self.preview_records(preview).await),
             AnyOperation::ListWorlds(_) => Reply::of::<ListWorlds>(self.list_worlds().await),
-            // The host neither saves a World as a world definition nor seeds one from a recording yet.
-            unserved @ (AnyOperation::SaveWorld(_) | AnyOperation::SeedWorld(_)) => {
-                Reply::Refused(RequestError::NotServed {
-                    operation: unserved.name().to_owned(),
-                })
-            }
+            AnyOperation::SaveWorld(save) => Reply::of::<SaveWorld>(self.save_world(save, from).await),
+            AnyOperation::SeedWorld(seed) => Reply::of::<SeedWorld>(self.seed_world(seed, from).await),
         }
     }
 
@@ -458,6 +455,19 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             Err(EnvironmentStartError::WorldDoesNotFit { world, reason, .. }) => {
                 Err(failed(format!("world {:?} does not fit: {reason}", world.as_str())))
             }
+            Err(EnvironmentStartError::RecordingNotFound { world, recording, .. }) => Err(failed(format!(
+                "world {:?} names the recording {recording}, which is not there",
+                world.as_str()
+            ))),
+            Err(EnvironmentStartError::RecordingNotRead {
+                world,
+                recording,
+                reason,
+                ..
+            }) => Err(failed(format!(
+                "the recording {recording} of world {:?} gave no records: {reason}",
+                world.as_str()
+            ))),
             Err(EnvironmentStartError::RegistryNotStarted { reason, .. }) => Err(failed(reason)),
             Err(EnvironmentStartError::ProxyNotStarted { error, .. }) => Err(failed(error.to_string())),
         }
@@ -1277,6 +1287,89 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
         definitions::worlds(&*self.host.workspace().await)
             .await
             .map_err(|reason| ListDefinitionsError::StoreFailed { reason })
+    }
+
+    /// Saves the World of an environment as a new world of the workspace, and answers with the world that the
+    /// workspace has now.
+    async fn save_world(&self, save: SaveWorld, from: ChangeSource) -> Result<WorldSummary, SaveWorldError> {
+        use gaslightmq_host::WorldSaveError as Host;
+        let SaveWorld {
+            environment,
+            name,
+            title,
+        } = save;
+        let as_a_world = world::world_of_the_workspace(&name);
+        let with_the_title = title.as_ref().map(world::title_of_the_workspace);
+        let saved = self
+            .host
+            .save_world(&environment, as_a_world, with_the_title, from)
+            .await;
+        match saved {
+            Ok(left) => Ok(WorldSummary {
+                world: name,
+                title,
+                revision: revision(left),
+            }),
+            Err(Host::NotRunning { environment }) => Err(SaveWorldError::NotRunning { environment }),
+            Err(Host::NoBroker { environment }) => Err(SaveWorldError::NoBroker { environment }),
+            Err(Host::BrokerStopped { environment }) => Err(SaveWorldError::BrokerStopped { environment }),
+            Err(Host::ReadOnly { .. }) => Err(SaveWorldError::ReadOnly { world: name }),
+            Err(Host::NotCreated { error }) => Err(match error {
+                CreateError::NameTaken { .. } => SaveWorldError::NameTaken { world: name },
+                CreateError::DoesNotFit { errors, .. } => SaveWorldError::DoesNotFit {
+                    world: name,
+                    reason: each(&errors),
+                },
+                CreateError::ChangedOutside { reason, .. } => SaveWorldError::ChangedOutside { world: name, reason },
+                CreateError::StoreFailed { reason, .. } => SaveWorldError::StoreFailed { world: name, reason },
+            }),
+        }
+    }
+
+    /// Seeds a new world of the workspace from a recording of the process, and answers with the world that the
+    /// workspace has now, and whether it got the records.
+    async fn seed_world(&self, seed: SeedWorld, from: ChangeSource) -> Result<SeededWorld, SeedWorldError> {
+        use gaslightmq_host::WorldSeedError as Host;
+        let SeedWorld {
+            recording,
+            name,
+            title,
+            records,
+        } = seed;
+        let asked = WorldSeed {
+            name: world::world_of_the_workspace(&name),
+            title: title.as_ref().map(world::title_of_the_workspace),
+            takes: if records {
+                SeedTakes::StructureAndRecords
+            } else {
+                SeedTakes::Structure
+            },
+        };
+        match self.host.seed_world(&recording, asked, from).await {
+            Ok(seeded) => Ok(SeededWorld {
+                world: name,
+                title,
+                revision: revision(seeded.revision),
+                records: seeded.took == SeedTakes::StructureAndRecords,
+            }),
+            Err(Host::NoRecording { recording }) => Err(SeedWorldError::NoRecording { recording }),
+            Err(unread @ Host::RecordingNotRead { .. }) => Err(SeedWorldError::StoreFailed {
+                world: name,
+                reason: unread.to_string(),
+            }),
+            Err(Host::ReadOnly { .. }) => Err(SeedWorldError::ReadOnly { world: name }),
+            Err(Host::NotCreated { error }) => Err(match error {
+                CreateError::NameTaken { .. } => SeedWorldError::NameTaken { world: name },
+                // What a recording shows of a cluster reads as the start of a World, so the workspace has no
+                // reason to say this of a seed. It is no failure of its own on the control plane.
+                CreateError::DoesNotFit { errors, .. } => SeedWorldError::StoreFailed {
+                    world: name,
+                    reason: each(&errors),
+                },
+                CreateError::ChangedOutside { reason, .. } => SeedWorldError::ChangedOutside { world: name, reason },
+                CreateError::StoreFailed { reason, .. } => SeedWorldError::StoreFailed { world: name, reason },
+            }),
+        }
     }
 
     async fn parse(&self, environment: EnvironmentName, text: &str) -> Result<ParsedSentence, EnvironmentReadError> {

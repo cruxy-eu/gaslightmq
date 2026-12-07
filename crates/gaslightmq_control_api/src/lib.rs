@@ -157,7 +157,7 @@
 //! | [`GetWorld`], [`SetClock`] | [`WorldError`] | The environment does not run, it has no broker, or its broker stopped. |
 //! | [`ApplyIncident`] | [`ApplyIncidentError`] | The environment does not run, the incident leaves out what it is about, the broker rejected it, or the backend cannot apply it. |
 //! | [`PreviewRecords`] | [`PreviewRecordsError`] | The environment does not run, it has no broker, its broker stopped, or its World has no such partition. |
-//! | [`SaveWorld`] | [`SaveWorldError`] | The environment does not run, it has no broker, a world has the name, the workspace is read-only, a file is where the world would go, or the store failed. |
+//! | [`SaveWorld`] | [`SaveWorldError`] | The environment does not run, it has no broker, its broker stopped, a world has the name, the World does not fit the workspace any more, the workspace is read-only, a file is where the world would go, or the store failed. |
 //! | [`SeedWorld`] | [`SeedWorldError`] | No recording has the ID, a world has the name, the workspace is read-only, a file is where the world would go, or the recording or the store failed. |
 //! | [`ListEnvironmentRules`], [`ParseSentence`] | [`EnvironmentReadError`] | The environment does not run, or a store could not read. |
 //! | [`CreateLiveRule`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not fit the workspace, it was to arm and fires an incident that the backend cannot apply, or a store could not read. |
@@ -234,8 +234,6 @@
 //!
 //! # What the control plane does not hold yet
 //!
-//! [Saving the World](SaveWorld) of an environment and [seeding a world](SeedWorld) from a recording have their
-//! types, and no process serves them yet: a server answers each of them as [not served](RequestError::NotServed).
 //! A backend in front of a real cluster has no [brokers](BackendStatus::brokers) yet: the brokers of an
 //! environment with a broker are the nodes of its World.
 //!

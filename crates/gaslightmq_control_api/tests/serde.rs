@@ -2991,6 +2991,18 @@ fn an_error_of_a_saved_or_seeded_world_names_its_variant() -> anyhow::Result<()>
         environment: "staging-proxy".parse()?,
     })
     .writes(json!({ "error": "no-broker", "environment": "staging-proxy" }));
+    Form(SaveWorldError::BrokerStopped {
+        environment: "orders-sim".parse()?,
+    })
+    .writes(json!({ "error": "broker-stopped", "environment": "orders-sim" }));
+    Form(SaveWorldError::DoesNotFit {
+        world: "orders-copy".parse()?,
+        reason: "topics[0].records.template: the file `templates/order.json` is not in the workspace".to_owned(),
+    })
+    .writes(json!({
+        "error": "does-not-fit", "world": "orders-copy",
+        "reason": "topics[0].records.template: the file `templates/order.json` is not in the workspace",
+    }));
     Form(SaveWorldError::ChangedOutside {
         world: "orders-copy".parse()?,
         reason: "worlds/orders-copy.yaml exists now".to_owned(),

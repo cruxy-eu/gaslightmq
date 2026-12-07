@@ -32,6 +32,7 @@
 //! | [`BackendConfiguration`], [`SimulatedBackendConfiguration`] | The backend of an environment: a real cluster, or a broker that starts from a world, with its built-in schema registry. |
 //! | [`ClockState`], [`WorldError`], [`ApplyIncidentError`] | Where the clock of an environment with a broker stands, why its World was not read or its clock not changed, and why an incident by hand was not applied. |
 //! | [`WorldState`] | The World of an environment at one instant of its clock, with the definition that it started from. |
+//! | [`WorldSaveError`], [`WorldSeeded`], [`WorldSeedError`] | Why the World of an environment was not saved as a world of the workspace, the world that a seed wrote from a recording, and why a recording seeded none. |
 //! | [`PreviewedRecords`], [`PreviewedRecord`], [`PreviewRecordsError`] | The records of a partition of a World from an offset on, each decoded where its topic says how, and why they were not read. |
 //! | [`PreviewLimit`], [`PreviewLimitError`] | How many records one preview holds at most. |
 //!
@@ -212,12 +213,18 @@
 //!   stops with the environment, and its address meets no listener of its own proxy, and none of another
 //!   environment that runs.
 //! - **A recording keeps the whole of every call**, unless the environment says otherwise.
+//! - **A World is saved as a world of the workspace.** [`Host::save_world`] writes the World of an environment as a
+//!   world definition, under a name that no world has: the structure that it has now, and where the records of its
+//!   topics come from. It holds no clock, no record that a client produced and no member of a group.
+//! - **A world is seeded from a recording.** [`Host::seed_world`] writes the world that a recording of the storage
+//!   of the host shows: the brokers, the topics and the groups of the cluster that it saw. A seed that asks for the
+//!   records gives every topic the recording as the source of its records, and a broker that starts from the world
+//!   reads them from the recording. An environment whose recording is not there does not start.
+//! - **A saved and a seeded world is a definition like every other**: it has a revision, the journal of every
+//!   environment that runs records that it was created, and whoever follows the host learns of it.
 //!
 //! # What is not here yet
 //!
-//! - **Saving and seeding a world.** A save writes the [`WorldState`] of an environment as a world definition, which
-//!   [`Host::create`] takes as it takes every definition, and a seed writes one from a recording. Both come next,
-//!   with what makes a world definition from a World and from a recording.
 //! - **What a process configures.** No workspace setting reaches an environment by itself:
 //!   whoever starts one sets its seed and its other properties in its [`EnvironmentConfiguration`].
 //! - **The control plane** stands in front of the host, in the crate `gaslightmq_control_server`.
@@ -229,9 +236,11 @@
 //! | What fails | Error | What is wrong |
 //! |---|---|---|
 //! | [`EnvironmentConfiguration::new`] | [`EnvironmentConfigurationError`] | The build of the host does not run the backend of the environment. |
-//! | [`Host::start`], [`Host::start_with`] | [`EnvironmentStartError`] | The environment runs already, its listeners meet those of another or its own registry, its world is not there, was not handed out or does not fit, or its backend, its proxy or its registry did not start. |
+//! | [`Host::start`], [`Host::start_with`] | [`EnvironmentStartError`] | The environment runs already, its listeners meet those of another or its own registry, its world is not there, was not handed out or does not fit, a recording that its world names is not there or gave no records, or its backend, its proxy or its registry did not start. |
 //! | [`Host::world`], [`Host::set_clock_speed`], [`Host::step_clock`] | [`WorldError`] | The environment does not run, has no broker, or its broker stopped. |
 //! | [`Host::preview_records`] | [`PreviewRecordsError`] | The environment does not run, has no broker, its broker stopped, or its World has no such partition. |
+//! | [`Host::save_world`] | [`WorldSaveError`] | The environment does not run, has no broker, its broker stopped, the workspace is read-only, or the workspace did not take the world. |
+//! | [`Host::seed_world`] | [`WorldSeedError`] | No recording has the ID, the recording gave no seed, the workspace is read-only, or the workspace did not take the world. |
 //! | [`Host::apply_incident`] | [`ApplyIncidentError`] | The environment does not run, or its backend rejected the incident. |
 //! | [`Host::stop`], and every question about an environment that runs | [`NotRunningError`] | No environment of that name runs. |
 //! | [`Host::update`] | [`UpdateDefinitionError`] | The change expects another run, a scenario would own a rule with the name of a live rule, an armed live rule would not resolve with it, an armed rule would fire an incident that the backend of its environment cannot apply, or the workspace did not take the update. |
@@ -320,6 +329,8 @@ pub use error::{
     RecordingStopError, ReloadWorkspaceError, RuleHolder, ScenarioActivationError, ScenarioDeactivationError,
     ScenarioStepError, UpdateDefinitionError, UpdateLiveRuleError, WorldError,
 };
+#[cfg(feature = "simulated")]
+pub use error::{WorldSaveError, WorldSeedError};
 pub use host::{EnvironmentClient, Host, Scratch, ScratchReadError, ScratchWriteError};
 pub use reloaded::{Reloaded, Unsaved};
 pub use rules::{EnvironmentRule, IntentEffect};
@@ -327,7 +338,7 @@ pub use run::{Expects, RunId, RunIdError};
 pub use scenario::EnvironmentScenario;
 pub use world::ClockState;
 #[cfg(feature = "simulated")]
-pub use world::{PreviewedRecord, PreviewedRecords, WorldState};
+pub use world::{PreviewedRecord, PreviewedRecords, WorldSeeded, WorldState};
 
 /// Every item of this crate.
 ///
@@ -359,5 +370,8 @@ pub mod prelude {
     };
     #[cfg(feature = "simulated")]
     #[doc(no_inline)]
-    pub use crate::{PreviewedRecord, PreviewedRecords, SimulatedBackendConfiguration, WorldState};
+    pub use crate::{
+        PreviewedRecord, PreviewedRecords, SimulatedBackendConfiguration, WorldSaveError, WorldSeedError, WorldSeeded,
+        WorldState,
+    };
 }

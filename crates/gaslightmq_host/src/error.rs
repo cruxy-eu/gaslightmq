@@ -30,6 +30,8 @@ use crate::run::RunId;
 /// | [`WorldNotFound`](Self::WorldNotFound) | Write the world, or name one that the workspace has. |
 /// | [`WorldStoreFailed`](Self::WorldStoreFailed) | Look at what keeps the worlds: it could not hand out the world or one of its files. |
 /// | [`WorldDoesNotFit`](Self::WorldDoesNotFit) | Fix the world or its files: its `reason` says everything that does not fit, each with the path of its key. |
+/// | [`RecordingNotFound`](Self::RecordingNotFound) | Bring the recording back to the storage of the process, or take its name out of the world. |
+/// | [`RecordingNotRead`](Self::RecordingNotRead) | Look at the recording: its `reason` says whether it holds no records, or was not handed out. |
 /// | [`RegistryNotStarted`](Self::RegistryNotStarted) | Look at the address of the built-in schema registry: its `reason` says why it did not open. |
 /// | [`ProxyNotStarted`](Self::ProxyNotStarted) | Look at the listeners: its `error` says which endpoint did not open, and why. |
 ///
@@ -111,6 +113,30 @@ pub enum EnvironmentStartError {
     WorldDoesNotFit {
         name: EnvironmentName,
         world: WorldName,
+        reason: String,
+    },
+    /// A topic of the world takes its records from a recording that the storage of the process does not have.
+    #[error(
+        "environment {:?} did not start: world {:?} names the recording {recording}, which is not there",
+        .name.as_str(),
+        .world.as_str()
+    )]
+    RecordingNotFound {
+        name: EnvironmentName,
+        world: WorldName,
+        recording: RecordingId,
+    },
+    /// A topic of the world takes its records from a recording that gave none: it is metadata-only, this build
+    /// cannot read it, or the storage did not hand it out. `reason` says which.
+    #[error(
+        "environment {:?} did not start: the recording {recording} of world {:?} gave no records: {reason}",
+        .name.as_str(),
+        .world.as_str()
+    )]
+    RecordingNotRead {
+        name: EnvironmentName,
+        world: WorldName,
+        recording: RecordingId,
         reason: String,
     },
     /// The built-in schema registry of the environment did not start. `reason` says why, such as an address that
@@ -469,6 +495,68 @@ pub enum WorldError {
     /// The broker of the environment failed, and its World went with it. The environment answers no call any more.
     #[error("the broker of environment {:?} stopped", .environment.as_str())]
     BrokerStopped { environment: EnvironmentName },
+}
+
+/// Why a host did not [save the World](crate::Host::save_world) of an environment as a world of the workspace.
+/// It wrote nothing.
+///
+/// ```
+/// use gaslightmq_host::prelude::*;
+///
+/// let error = WorldSaveError::ReadOnly { world: "orders-after-the-outage".parse().expect("a world name") };
+/// assert_eq!(
+///     error.to_string(),
+///     "world \"orders-after-the-outage\" was not saved, because the workspace is read-only",
+/// );
+/// ```
+#[cfg(feature = "simulated")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorldSaveError {
+    /// No environment of this name runs.
+    #[error("environment {:?} does not run", .environment.as_str())]
+    NotRunning { environment: EnvironmentName },
+    /// The environment stands in front of a real cluster, which has no World.
+    #[error("environment {:?} has no broker: a real cluster holds its own truth", .environment.as_str())]
+    NoBroker { environment: EnvironmentName },
+    /// The broker of the environment failed, and its World went with it.
+    #[error("the broker of environment {:?} stopped", .environment.as_str())]
+    BrokerStopped { environment: EnvironmentName },
+    /// The workspace is read-only: it takes no change.
+    #[error("world {:?} was not saved, because the workspace is read-only", .world.as_str())]
+    ReadOnly { world: gaslightmq_world::WorldName },
+    /// The workspace did not take the world. Its error says why: a world has the name, the world does not read as
+    /// the start of a World any more, a file is where it would go, or the store failed.
+    #[error("the World was not saved: {error}")]
+    NotCreated { error: CreateError },
+}
+
+/// Why a host did not [seed a world](crate::Host::seed_world) of the workspace from a recording. It wrote nothing.
+///
+/// ```
+/// use gaslightmq_host::prelude::*;
+///
+/// let error = WorldSeedError::NoRecording {
+///     recording: "staging-proxy.2026-11-21T14-02-11.527Z".parse().expect("a recording ID"),
+/// };
+/// assert_eq!(error.to_string(), "no recording staging-proxy.2026-11-21T14-02-11.527Z is there");
+/// ```
+#[cfg(feature = "simulated")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorldSeedError {
+    /// The storage of the process has no recording with that ID.
+    #[error("no recording {recording} is there")]
+    NoRecording { recording: RecordingId },
+    /// The recording gave no seed: this build cannot read it, the storage did not hand it out, or the readers of
+    /// the process hold as much memory as they may. `reason` says which.
+    #[error("recording {recording} gave no world: {reason}")]
+    RecordingNotRead { recording: RecordingId, reason: String },
+    /// The workspace is read-only: it takes no change.
+    #[error("world {:?} was not seeded, because the workspace is read-only", .world.as_str())]
+    ReadOnly { world: gaslightmq_world::WorldName },
+    /// The workspace did not take the world. Its error says why: a world has the name, a file is where it would
+    /// go, or the store failed.
+    #[error("the world was not seeded: {error}")]
+    NotCreated { error: CreateError },
 }
 
 /// Why a host did not [preview the records](crate::Host::preview_records) of a partition of a World.

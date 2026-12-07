@@ -1996,6 +1996,7 @@ dependencies = [
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
  "gaslightmq_world",
+ "gaslightmq_world_seed",
  "getrandom 0.4.3",
  "rust-embed",
  "serde",
@@ -2171,6 +2172,7 @@ dependencies = [
  "gaslightmq_workspace",
  "gaslightmq_workspace_fs",
  "gaslightmq_world",
+ "gaslightmq_world_seed",
  "reqwest 0.13.5",
  "tempfile",
  "thiserror 2.0.21",
@@ -2887,6 +2889,30 @@ dependencies = [
  "gaslightmq_kernel",
  "gaslightmq_virtual_log",
  "gaslightmq_world",
+]
+
+[[package]]
+name = "gaslightmq_world_seed"
+version = "0.2.2"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "futures",
+ "gaslightmq_call",
+ "gaslightmq_clock",
+ "gaslightmq_definition_text",
+ "gaslightmq_environment",
+ "gaslightmq_field",
+ "gaslightmq_incident",
+ "gaslightmq_index",
+ "gaslightmq_kernel",
+ "gaslightmq_recording",
+ "gaslightmq_recording_conformance",
+ "gaslightmq_selector",
+ "gaslightmq_virtual_log",
+ "gaslightmq_wire",
+ "gaslightmq_world",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

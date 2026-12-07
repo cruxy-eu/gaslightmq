@@ -68,6 +68,9 @@ const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 /// The run of the host of a test, as the snapshot writes it. A test names its own run.
 const RUN: &str = "4be0643f1d98573b97cdca98a65347dd";
 
+/// The world that a test asks an environment in front of a real cluster to save its World as.
+const STAGING_AS_A_WORLD: &str = "staging-as-a-world";
+
 /// Port 0: the system picks a free port.
 const ANY_PORT: u16 = 0;
 
@@ -1922,6 +1925,11 @@ async fn the_clients_of_an_environment_say_who_wrote_through_it_and_what_it_call
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test asks an environment in front of a real cluster for everything of a World, and reads each \
+              refusal"
+)]
 async fn a_real_cluster_has_no_world_and_takes_no_incident_by_hand() -> anyhow::Result<()> {
     let cluster = KafkaCluster::plaintext().start().await?;
     let orders = cluster.topics().create("orders").await?;
@@ -1974,14 +1982,21 @@ async fn a_real_cluster_has_no_world_and_takes_no_incident_by_hand() -> anyhow::
             },
         })
         .await?;
+    let saved = client
+        .send(SaveWorld {
+            environment: staging.name().clone(),
+            name: STAGING_AS_A_WORLD.parse()?,
+            title: None,
+        })
+        .await?;
     let backend = client
         .send(GetBackend {
             environment: staging.name().clone(),
         })
         .await??;
 
-    // A real cluster holds its own truth: it has no World to read, no partition to preview, and its clock is the
-    // wall clock, which nobody pauses.
+    // A real cluster holds its own truth: it has no World to read or to save, no partition to preview, and its
+    // clock is the wall clock, which nobody pauses.
     let no_broker = WorldError::NoBroker {
         environment: staging.name().clone(),
     };
@@ -2001,6 +2016,13 @@ async fn a_real_cluster_has_no_world_and_takes_no_incident_by_hand() -> anyhow::
             }
         })
     );
+    assert_eq!(
+        saved,
+        Err(SaveWorldError::NoBroker {
+            environment: staging.name().clone()
+        })
+    );
+    assert_eq!(client.send(ListWorlds {}).await??, Vec::<WorldSummary>::new());
     // Incidents need a broker: the backend rejects every incident by hand, and names what it cannot apply.
     assert_eq!(
         applied,

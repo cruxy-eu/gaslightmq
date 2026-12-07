@@ -314,6 +314,25 @@ pub enum OpenRecordingError {
     StorageUnavailable { recording: RecordingId, reason: String },
 }
 
+/// Why a recording gave no [reader](crate::Recordings::reader).
+///
+/// ```
+/// use gaslightmq_engine::prelude::*;
+///
+/// let error = ReadRecordingError::NotFound { recording: "orders-sim.2026-11-21T14-02-11.527Z".parse().expect("an ID") };
+/// assert_eq!(error.to_string(), "no recording orders-sim.2026-11-21T14-02-11.527Z is there");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReadRecordingError {
+    /// The storage has no recording with that ID.
+    #[error("no recording {recording} is there")]
+    NotFound { recording: RecordingId },
+    /// What is there is no recording that this build reads: a later version wrote it, or it is no recording.
+    /// It will not open, however often someone asks.
+    #[error("recording {recording} does not open: {reason}")]
+    Unreadable { recording: RecordingId, reason: String },
+}
+
 /// Why a recording was not [queried](crate::Recordings::query), or did not give its [index](crate::Recordings::index).
 ///
 /// ```

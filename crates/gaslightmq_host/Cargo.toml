@@ -24,6 +24,7 @@ simulated = [
     "dep:gaslightmq_virtual_log",
     "dep:gaslightmq_wire",
     "dep:gaslightmq_world",
+    "dep:gaslightmq_world_seed",
 ]
 
 [dependencies]
@@ -63,6 +64,8 @@ gaslightmq_virtual_log = { workspace = true, optional = true }
 gaslightmq_wire = { workspace = true, optional = true }
 gaslightmq_workspace.workspace = true
 gaslightmq_world = { workspace = true, optional = true }
+# A world seeded from a recording, and the records of a recording as the logs that a topic of a World starts with.
+gaslightmq_world_seed = { workspace = true, optional = true }
 futures.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
@@ -75,6 +78,8 @@ anyhow.workspace = true
 gaslightmq_definition_text.workspace = true
 gaslightmq_virtual_log.workspace = true
 gaslightmq_world.workspace = true
+# What a test asks of a seed of a world.
+gaslightmq_world_seed.workspace = true
 # Where the built-in schema registry of a test listens, and a client of it, over HTTP.
 gaslightmq_schema_registry.workspace = true
 reqwest.workspace = true

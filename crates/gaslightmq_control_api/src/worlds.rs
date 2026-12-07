@@ -181,9 +181,16 @@ pub enum SaveWorldError {
     /// The environment stands in front of a real cluster, which has no World.
     #[error("environment {:?} has no broker: a real cluster holds its own truth", .environment.as_str())]
     NoBroker { environment: EnvironmentName },
+    /// The broker of the environment failed, and its World went with it.
+    #[error("the broker of environment {:?} stopped", .environment.as_str())]
+    BrokerStopped { environment: EnvironmentName },
     /// A world of the workspace has the name already. Saving never overwrites it.
     #[error("world {:?} exists already", .world.as_str())]
     NameTaken { world: WorldName },
+    /// The World does not read as a world of the workspace any more, such as one that started with a template
+    /// whose file is gone since. `reason` says everything that does not fit.
+    #[error("world {:?} does not fit the workspace: {reason}", .world.as_str())]
+    DoesNotFit { world: WorldName, reason: String },
     /// The workspace is read-only: it takes no change.
     #[error("world {:?} was not saved, because the workspace is read-only", .world.as_str())]
     ReadOnly { world: WorldName },
@@ -222,8 +229,8 @@ pub enum SeedWorldError {
     /// it in. `reason` says which file.
     #[error("world {:?} was not seeded, because {reason}", .world.as_str())]
     ChangedOutside { world: WorldName, reason: String },
-    /// The recording could not be read, or the workspace could not write the world. `reason` is what the storage of
-    /// the recordings or the store of the workspace said.
+    /// The recording could not be read, or the workspace did not take the world. `reason` is what the storage of
+    /// the recordings or the workspace said.
     #[error("world {:?} was not seeded: {reason}", .world.as_str())]
     StoreFailed { world: WorldName, reason: String },
 }
