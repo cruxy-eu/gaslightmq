@@ -90,7 +90,7 @@ const ORDER_SUBJECTS: &str = r#"["orders.eu-value","orders.us-value"]"#;
 /// The environment of a test: a proxy in front of a broker.
 const ORDERS_SIM: &str = "orders-sim";
 
-/// A second environment of that shape, for a test that runs two.
+/// A second environment with a broker, for a test that runs two.
 const PAYMENTS_SIM: &str = "payments-sim";
 
 /// A topic that no world of a test has until a client names it.

@@ -6,7 +6,7 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`Environment`] | A named definition of instances that run together, with a [`SchemaRegistry`] when it has one. |
-//! | [`Instances`] | The shape of an environment: a proxy in front of a real cluster, or a proxy in front of a broker. |
+//! | [`Instances`] | The instances of an environment: a proxy in front of a real cluster, or a proxy in front of a broker. |
 //! | [`ProxyDefinition`], [`BrokerDefinition`] | What an environment says about its proxy and about its broker. |
 //! | [`Upstream`] | The real cluster behind a proxy: its bootstrap [`ServerAddress`], [`Tls`] and [`Sasl`]. |
 //! | [`Listeners`] | Where an instance listens for clients: a bootstrap [`ListenAddress`], [`BrokerListeners`], and the [`HostName`] clients see. |
@@ -56,10 +56,10 @@
 //! # Ok::<(), ListenAddressError>(())
 //! ```
 //!
-//! # Two shapes
+//! # A real cluster or a broker
 //!
-//! An environment has one of two shapes, and [`Instances`] holds nothing else.
-//! Clients connect to the proxy in either shape, so its [`Listeners`] are the only ones.
+//! The proxy of an environment stands in front of a real cluster or in front of a broker, and [`Instances`] holds
+//! nothing else. Clients connect to the proxy in front of either, so its [`Listeners`] are the only ones.
 //! No broker runs alone: clients reach a broker through the proxy of its environment.
 //!
 //! A proxy has no backend of its own to choose.
@@ -119,7 +119,7 @@
 //! The `proxy` block has `listen`, and `upstream` and `recording` when the proxy has them.
 //! The `broker` block has `world` when the broker names one, and no `listen`: clients reach a broker through its proxy.
 //! `broker: {}` starts from the empty World: one broker node, no topic, and Kafka's defaults.
-//! Reading checks that the blocks make one of the two shapes, and refuses a key it does not know.
+//! Reading checks that the blocks make one of the two, and refuses a key it does not know.
 //!
 //! ```yaml
 //! name: orders-sim
@@ -156,7 +156,7 @@
 //! | [`RecordingMode`], [`SettingSource`], [`RecordingCodec`] | [`RecordingModeError`], [`SettingSourceError`], [`RecordingCodecError`] | Nothing has this name. |
 //! | [`ByteSize`] | [`ByteSizeError`] | The text is no whole number with a unit of 1024s. |
 //! | [`SchemaRegistry`] | [`SchemaRegistryError`] | The registry names no place, or two. |
-//! | [`Environment`] | [`EnvironmentError`] | The blocks make none of the two shapes, or the schema registry does not fit. |
+//! | [`Environment`] | [`EnvironmentError`] | The blocks make neither a proxy in front of a real cluster nor one in front of a broker, or the schema registry does not fit. |
 //! | [`EnvironmentSet`] | [`EnvironmentSetError`] | Two environments share a name or a listener, or a name is unknown. |
 //!
 //! The message of every error is complete, so no error has a [`source`](std::error::Error::source).

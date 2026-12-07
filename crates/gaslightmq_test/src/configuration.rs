@@ -34,19 +34,15 @@ const PROXY: &str = "proxy";
 /// The name of the environment of a proxy in front of a broker that the test names no other for.
 const BROKER: &str = "broker";
 
-/// The shape of the instance of a test: a proxy [in front of a real cluster](InFrontOfCluster), or
-/// [in front of a broker](InFrontOfBroker).
-///
-/// A [configuration](GaslightMqConfiguration) has the words of its shape: a world is a word of a broker alone.
-/// The two shapes of this crate are the only ones.
-pub trait InstanceShape: shape::Declared {}
-
-/// A proxy in front of a real cluster, which holds its own truth: what
+/// A real cluster behind the proxy of a test, which holds its own truth: what
 /// [`GaslightMq::proxy_in_front_of`](crate::GaslightMq::proxy_in_front_of) configures.
+///
+/// A [configuration](GaslightMqConfiguration) says what stands behind its proxy, a real cluster or
+/// [a broker](InFrontOfBroker), and has the words of that: a world is a word of a broker alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InFrontOfCluster;
 
-/// A proxy in front of a broker, which starts from a world or from the empty World: what
+/// A broker behind the proxy of a test, which starts from a world or from the empty World: what
 /// [`GaslightMq::broker`](crate::GaslightMq::broker) configures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InFrontOfBroker {
@@ -54,40 +50,13 @@ pub struct InFrontOfBroker {
     pub(crate) world: Option<WorldToStartFrom>,
 }
 
-impl InstanceShape for InFrontOfCluster {}
-
-impl InstanceShape for InFrontOfBroker {}
-
-impl shape::Declared for InFrontOfCluster {
-    fn into_world(self) -> Option<WorldToStartFrom> {
-        None
-    }
-}
-
-impl shape::Declared for InFrontOfBroker {
-    fn into_world(self) -> Option<WorldToStartFrom> {
-        self.world
-    }
-}
-
-/// What a shape declares, for this crate alone: no other crate adds a shape.
-pub(crate) mod shape {
-    use gaslightmq_control_client::WorldToStartFrom;
-
-    /// What the test declared with the words of a shape.
-    pub trait Declared {
-        /// The world that the test declared, which a proxy in front of a real cluster never has.
-        fn into_world(self) -> Option<WorldToStartFrom>;
-    }
-}
-
 /// What GaslightMQ in the process of a test is configured with: what the proxy runs with, what stands behind it, the
 /// workspace it holds, and the control plane in front of it.
 ///
 /// [`GaslightMq::proxy_in_front_of`](crate::GaslightMq::proxy_in_front_of) makes one in front of a real cluster, and
 /// [`GaslightMq::broker`](crate::GaslightMq::broker) one in front of a broker, each with every default, and
-/// [`start`](Self::start) starts it. Its second type says which of the two it is, so a world is a word of a broker
-/// alone, and the compiler says so.
+/// [`start`](Self::start) starts it. Its second type says what stands behind the proxy, so a world is a word of a
+/// broker alone, and the compiler says so.
 ///
 /// ```
 /// use gaslightmq_control_api::RunId;
@@ -137,7 +106,7 @@ pub(crate) mod shape {
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct GaslightMqConfiguration<C: WorkspaceContext = MemoryContext, S = InFrontOfCluster> {
+pub struct GaslightMqConfiguration<C: WorkspaceContext = MemoryContext, B = InFrontOfCluster> {
     /// Ours. Default: the defaults of a proxy in front of the cluster, in the environment `proxy`, or of a proxy in
     /// front of a broker, in the environment `broker`, on free ports of `127.0.0.1`.
     ///
@@ -148,7 +117,8 @@ pub struct GaslightMqConfiguration<C: WorkspaceContext = MemoryContext, S = InFr
     /// however many the cluster has.
     /// The workspace gets the environment that this configuration describes, so it holds no other one of the name.
     /// The world of a broker is the one that [`with_world`](Self::with_world) names: a start writes it here.
-    /// A test changes the properties of the backend, and keeps the backend of its shape.
+    /// A test changes the properties of the backend, and keeps the backend that it has: the one in front of the
+    /// real cluster, or the broker.
     pub proxy: EnvironmentConfiguration,
     /// Ours. Default: none.
     ///
@@ -170,8 +140,8 @@ pub struct GaslightMqConfiguration<C: WorkspaceContext = MemoryContext, S = InFr
     pub context: C,
     /// The directory of a workspace whose definitions the workspace of the test gets when it starts.
     pub(crate) workspace: Option<PathBuf>,
-    /// The shape of the instance, with what the test declared in the words of that shape.
-    pub(crate) shape: S,
+    /// What stands behind the proxy, a real cluster or a broker, with what the test declared for it.
+    pub(crate) behind: B,
     /// What the test declared that the instance starts with.
     pub(crate) preparation: Preparation,
 }
@@ -205,9 +175,9 @@ impl GaslightMqConfiguration<MemoryContext, InFrontOfBroker> {
     }
 }
 
-impl<S> GaslightMqConfiguration<MemoryContext, S> {
+impl<B> GaslightMqConfiguration<MemoryContext, B> {
     /// The environment of a test, with every default, and a control plane on a free port of the machine of the test.
-    fn of(environment: &Environment, shape: S) -> Self {
+    fn of(environment: &Environment, behind: B) -> Self {
         let mut control_plane = ControlServerConfiguration::default();
         control_plane.listen = SocketAddr::new(LOCALHOST, ANY_PORT);
         Self {
@@ -217,7 +187,7 @@ impl<S> GaslightMqConfiguration<MemoryContext, S> {
             control_plane,
             context: MemoryContext::new(),
             workspace: None,
-            shape,
+            behind,
             preparation: Preparation::default(),
         }
     }
@@ -242,12 +212,12 @@ impl<C: WorkspaceContext> GaslightMqConfiguration<C, InFrontOfBroker> {
     /// ```
     #[must_use]
     pub fn with_world(mut self, world: impl Into<WorldToStartFrom>) -> Self {
-        self.shape.world = Some(world.into());
+        self.behind.world = Some(world.into());
         self
     }
 }
 
-impl<C: WorkspaceContext, S> GaslightMqConfiguration<C, S> {
+impl<C: WorkspaceContext, B> GaslightMqConfiguration<C, B> {
     /// The same configuration, with the environment named `environment`. Everything the proxy runs with stays.
     #[must_use]
     pub fn named(mut self, environment: EnvironmentName) -> Self {
@@ -280,7 +250,7 @@ impl<C: WorkspaceContext, S> GaslightMqConfiguration<C, S> {
     }
 
     /// The same configuration, over the stores of `context`.
-    pub fn with_context<D: WorkspaceContext>(self, context: D) -> GaslightMqConfiguration<D, S> {
+    pub fn with_context<D: WorkspaceContext>(self, context: D) -> GaslightMqConfiguration<D, B> {
         let Self {
             proxy,
             run,
@@ -288,7 +258,7 @@ impl<C: WorkspaceContext, S> GaslightMqConfiguration<C, S> {
             control_plane,
             context: _,
             workspace,
-            shape,
+            behind,
             preparation,
         } = self;
         GaslightMqConfiguration {
@@ -298,7 +268,7 @@ impl<C: WorkspaceContext, S> GaslightMqConfiguration<C, S> {
             control_plane,
             context,
             workspace,
-            shape,
+            behind,
             preparation,
         }
     }
@@ -448,7 +418,7 @@ mod tests {
         assert_eq!(broker.clock_speed, Speed::REAL_TIME);
         // The data of a broker is made up, so its recordings keep the whole of every call.
         assert_eq!(configuration.proxy.recording, RecordingMode::Full);
-        assert_eq!(configuration.shape, InFrontOfBroker { world: None });
+        assert_eq!(configuration.behind, InFrontOfBroker { world: None });
         assert_eq!(configuration.control_plane.listen, SocketAddr::new(LOCALHOST, ANY_PORT));
         let environment = described(&configuration.proxy, configuration.proxy.name().clone());
         assert_eq!(
@@ -478,7 +448,7 @@ mod tests {
             panic!("the proxy stands in front of a broker");
         };
         assert_eq!(broker.clock_speed, Speed::PAUSED);
-        assert_eq!(configuration.shape.world, Some(WorldToStartFrom::Named(orders_world)));
+        assert_eq!(configuration.behind.world, Some(WorldToStartFrom::Named(orders_world)));
     }
 
     #[test]

@@ -12,8 +12,8 @@ use gaslightmq_control_api::rule::RuleName;
 use gaslightmq_control_api::{CheckHealth, RequestSurface, RunId, ScenarioStatus};
 use gaslightmq_control_client::{
     ActiveScenario, ControlClient, ControlClientConfiguration, ControlPlaneAddress, ControlledEnvironment,
-    EnvironmentRule, EnvironmentStateError, FollowError, FollowedCalls, JournalError, Prepared, Recordings, Rules,
-    Scenarios, SelectorToMatch,
+    EnvironmentClock, EnvironmentRule, EnvironmentStateError, EnvironmentWorld, FollowError, FollowedCalls,
+    JournalError, Prepared, Recordings, Rules, Scenarios, SelectorToMatch,
 };
 use testcontainers::bollard::Docker;
 use testcontainers::bollard::query_parameters::{AttachContainerOptions, InspectContainerOptions};
@@ -24,8 +24,15 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt, TestcontainersError
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::announcement::Announcement;
-use crate::configuration::{BOOTSTRAP_PORT, CONTROL_PLANE_PORT, WORKSPACE_IN_THE_CONTAINER, advertised_listeners};
-use crate::{GaslightMqContainerConfiguration, GaslightMqContainerStartError, GaslightMqImage, Reached};
+use crate::configuration::{
+    BOOTSTRAP_PORT, CONTROL_PLANE_PORT, ContainerToStart, SCHEMA_REGISTRY_PORT, WORKSPACE_IN_THE_CONTAINER,
+    advertised_listeners,
+};
+use crate::world::{WorldFile, WorldInTheContainer};
+use crate::{
+    GaslightMqBrokerContainerConfiguration, GaslightMqContainerConfiguration, GaslightMqContainerStartError,
+    GaslightMqImage, Reached,
+};
 
 /// The label of every container this crate starts, so the containers of the tests of a machine are found by it.
 const LABEL: &str = "gaslightmq.testcontainers";
@@ -37,7 +44,8 @@ const ANY_HOST_PORT: u16 = 0;
 /// process writes its definitions and its recordings there. The image itself runs as nobody.
 const OWNER_OF_THE_WORKSPACE: &str = "0:0";
 
-/// GaslightMQ in a container next to a test: `gmq start --upstream` in front of a real cluster, with its control plane.
+/// GaslightMQ in a container next to a test: `gmq start --upstream` in front of a real cluster, or
+/// `gmq start --simulated` in front of a broker, with its control plane.
 ///
 /// It runs from [`start`](GaslightMqContainerConfiguration::start) until the test [stops](Self::stop) it.
 /// It runs the [image](GaslightMqContainerConfiguration::image) of GaslightMQ, and the test holds it once the process
@@ -55,6 +63,7 @@ pub struct GaslightMqContainer {
     environment: ControlledEnvironment,
     bootstrap: SocketAddr,
     bootstrap_servers: String,
+    schema_registry: Option<Endpoint>,
     control_plane: SocketAddr,
     run: RunId,
     stop_timeout: TimeSpan,
@@ -70,6 +79,17 @@ impl GaslightMqContainer {
         GaslightMqContainerConfiguration::proxy_in_front_of(cluster)
     }
 
+    /// A fake cluster: a proxy in front of a broker, with every default. It needs no cluster and no network.
+    ///
+    /// The broker starts from the empty World, with one broker node and no topic, so the test creates its topics as
+    /// against a real cluster. A test that wants a cluster names its world
+    /// [first](GaslightMqBrokerContainerConfiguration::with_world): one broker simulates all the broker nodes of
+    /// that world, and the proxy gives each of them a listener, which the container publishes.
+    /// A test that arms nothing has a truthful fake Kafka.
+    pub fn broker() -> GaslightMqBrokerContainerConfiguration {
+        GaslightMqBrokerContainerConfiguration::broker()
+    }
+
     /// The address that a client bootstraps from: the bootstrap listener of the proxy, where the container publishes
     /// it, or its address on the network when the proxy is [reached there](Reached::OnTheNetwork).
     ///
@@ -83,6 +103,24 @@ impl GaslightMqContainer {
     /// `gaslight:9092` under the hostname of the proxy on the network.
     pub fn bootstrap_servers(&self) -> String {
         self.bootstrap_servers.clone()
+    }
+
+    /// The address of the built-in schema registry of a broker, where the container publishes it, or its address on
+    /// the network when the proxy is [reached there](Reached::OnTheNetwork).
+    ///
+    /// `None` for a broker whose configuration asks for
+    /// [no registry](GaslightMqBrokerContainerConfiguration::schema_registry), and for a proxy in front of a real
+    /// cluster, which has none of ours.
+    pub fn schema_registry(&self) -> Option<SocketAddr> {
+        self.schema_registry.as_ref().map(|registry| registry.address)
+    }
+
+    /// The address of the schema registry as a client takes it in `schema.registry.url`: `http://127.0.0.1:54321` on
+    /// the machine, or `http://gaslight:8081` under the hostname of the proxy on the network.
+    pub fn schema_registry_url(&self) -> Option<String> {
+        self.schema_registry
+            .as_ref()
+            .map(|registry| format!("http://{}", registry.as_clients_name_it))
     }
 
     /// The name of the environment that the proxy runs in, which every request about it names.
@@ -126,6 +164,23 @@ impl GaslightMqContainer {
     /// The [`FollowError`] of [`ControlledEnvironment::follow`].
     pub async fn follow(&self, selector: impl Into<SelectorToMatch>) -> Result<FollowedCalls, FollowError> {
         self.environment.follow(selector).await
+    }
+
+    /// The clock of a broker, which is the clock of its whole environment: to [pause](EnvironmentClock::pause) it, to
+    /// set its speed, to [step](EnvironmentClock::step) it over a timeout, and to read its time.
+    ///
+    /// A proxy in front of a real cluster runs on the wall clock, which nobody changes: every word of its clock fails.
+    pub fn clock(&self) -> EnvironmentClock {
+        self.environment.clock()
+    }
+
+    /// The World of a broker: to read its [state](EnvironmentWorld::state) and the
+    /// [records](EnvironmentWorld::records) of a partition, and to [apply](EnvironmentWorld::apply) an
+    /// [`incident!`](gaslightmq_control_client::incident) by hand.
+    ///
+    /// A proxy in front of a real cluster has no World, and no incident: every word of it fails.
+    pub fn world(&self) -> EnvironmentWorld {
+        self.environment.world()
     }
 
     /// Every entry of the journal of the proxy.
@@ -198,10 +253,21 @@ impl fmt::Debug for GaslightMqContainer {
         f.debug_struct("GaslightMqContainer")
             .field("environment", self.environment.name())
             .field("bootstrap", &self.bootstrap_servers)
+            .field("schema_registry", &self.schema_registry_url())
             .field("control_plane", &self.control_plane)
             .field("run", &self.run)
             .finish_non_exhaustive()
     }
+}
+
+/// Where a listener of the container is reached: its address, and how the clients of the proxy name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Endpoint {
+    /// Its address: where the container publishes it, or its address on the network of containers.
+    address: SocketAddr,
+    /// The address as a client takes it: `127.0.0.1:54321` on the machine, or `gaslight:9092` under the hostname of
+    /// the proxy on the network.
+    as_clients_name_it: String,
 }
 
 /// Where a container publishes its ports, as the test reaches them.
@@ -260,12 +326,58 @@ impl GaslightMqContainerConfiguration {
     ///   start timeout.
     /// - [`GaslightMqContainerStartError::NotPrepared`] when the process did not do what the configuration declared.
     pub async fn start(self) -> Result<GaslightMqContainer, GaslightMqContainerStartError> {
+        ContainerToStart::from(self).start().await
+    }
+}
+
+impl GaslightMqBrokerContainerConfiguration {
+    /// Starts a fake cluster in a container next to the test, and returns once it is ready.
+    ///
+    /// The container publishes the bootstrap listener, a listener for each of the [brokers](Self::brokers), the
+    /// [schema registry](Self::schema_registry) when the broker has one, and the control plane on free ports of the
+    /// machine. A proxy [reached on the network](Reached::OnTheNetwork) publishes its control plane alone, and its
+    /// container takes its hostname as its name.
+    /// The files of the workspace are copied into the container before the process starts, and so is the world that
+    /// the test [wrote](Self::with_world), as a file of that workspace.
+    /// Once the container runs, the process learns where its brokers are published, and names them to its clients
+    /// there. It is ready once it said so, and its control plane says that its environment runs.
+    /// The image is pulled first when the machine does not hold it.
+    ///
+    /// # Errors
+    ///
+    /// - [`GaslightMqContainerStartError::InvalidImage`] when the environment names no image.
+    /// - [`GaslightMqContainerStartError::WorldUnreadable`] when the world that the test wrote is no map of YAML, or
+    ///   its name is no world name.
+    /// - [`GaslightMqContainerStartError::WorkspaceUnreadable`] when the workspace of the test cannot be read.
+    /// - [`GaslightMqContainerStartError::WorldFileTaken`] when the workspace of the test holds the file of the name
+    ///   of the world that the test wrote.
+    /// - [`GaslightMqContainerStartError::ImageMissing`] when the machine does not hold the image, and cannot pull it.
+    /// - [`GaslightMqContainerStartError::ContainerNotStarted`] when no container starts, or when the proxy is
+    ///   [reached on the network](Reached::OnTheNetwork) and the configuration names no network.
+    /// - [`GaslightMqContainerStartError::NotReady`] when the process in the container does not get ready within the
+    ///   start timeout, or ends: the world of its broker is not in the workspace, or is no start of a World.
+    /// - [`GaslightMqContainerStartError::NotPrepared`] when the process did not do what the configuration declared.
+    pub async fn start(self) -> Result<GaslightMqContainer, GaslightMqContainerStartError> {
+        ContainerToStart::from(self).start().await
+    }
+}
+
+impl ContainerToStart {
+    /// Starts the container, and returns once the process in it is ready and did what the test declared.
+    async fn start(self) -> Result<GaslightMqContainer, GaslightMqContainerStartError> {
         let image = match &self.image {
             Some(image) => image.clone(),
             None => image_of_the_environment()?,
         };
+        let world = match self.world() {
+            Some(world) => Some(
+                WorldInTheContainer::declared(world)
+                    .map_err(|error| GaslightMqContainerStartError::WorldUnreadable { error })?,
+            ),
+            None => None,
+        };
         let mut request = GenericImage::new(image.repository(), image.tag())
-            .with_cmd(self.arguments())
+            .with_cmd(self.arguments(world.as_ref()))
             .with_open_stdin(true)
             .with_user(OWNER_OF_THE_WORKSPACE)
             .with_label(LABEL, "");
@@ -289,6 +401,14 @@ impl GaslightMqContainerConfiguration {
         if let Some(directory) = &self.workspace {
             require_directory(directory).await?;
             request = request.with_copy_to(WORKSPACE_IN_THE_CONTAINER, directory.clone());
+        }
+        // The world that the test wrote is a file of the copy of the workspace, and the only one without a workspace.
+        if let Some(file) = world.as_ref().and_then(WorldInTheContainer::file) {
+            if let Some(directory) = &self.workspace {
+                require_no_file(directory, file).await?;
+            }
+            let in_the_container = format!("{WORKSPACE_IN_THE_CONTAINER}/{}", file.path());
+            request = request.with_copy_to(in_the_container, file.text().as_bytes().to_vec());
         }
         let container = request.start().await.map_err(|error| self.not_started(&image, error))?;
 
@@ -314,8 +434,9 @@ impl GaslightMqContainerConfiguration {
             container,
             control: ready.control,
             environment: controlled,
-            bootstrap: ready.bootstrap,
-            bootstrap_servers: ready.bootstrap_servers,
+            bootstrap: ready.bootstrap.address,
+            bootstrap_servers: ready.bootstrap.as_clients_name_it,
+            schema_registry: ready.schema_registry,
             control_plane: ready.control_plane,
             run: ready.run,
             stop_timeout: self.stop_timeout,
@@ -382,19 +503,21 @@ impl GaslightMqContainerConfiguration {
                 return Err(not_ready(reason, printed).await);
             }
         };
-        let bootstrap = match &self.reached {
-            Reached::OnTheMachine => published
-                .address_of(BOOTSTRAP_PORT)
-                .map(|address| (address, address.to_string())),
-            Reached::OnTheNetwork { hostname } => address_on_the_network(container.id(), self.network.as_deref())
+        let bootstrap = self.endpoint(container, &published, BOOTSTRAP_PORT).await;
+        let schema_registry = if self.has_schema_registry() {
+            self.endpoint(container, &published, SCHEMA_REGISTRY_PORT)
                 .await
-                .map(|address| (address, format!("{hostname}:{BOOTSTRAP_PORT}"))),
+                .map(Some)
+        } else {
+            Ok(None)
         };
-        let addresses = match (bootstrap, published.address_of(CONTROL_PLANE_PORT)) {
-            (Ok(bootstrap), Ok(control_plane)) => (bootstrap, control_plane),
-            (Err(reason), _) | (_, Err(reason)) => return Err(not_ready(reason, printed).await),
+        let addresses = match (bootstrap, schema_registry, published.address_of(CONTROL_PLANE_PORT)) {
+            (Ok(bootstrap), Ok(schema_registry), Ok(control_plane)) => (bootstrap, schema_registry, control_plane),
+            (Err(reason), _, _) | (_, Err(reason), _) | (_, _, Err(reason)) => {
+                return Err(not_ready(reason, printed).await);
+            }
         };
-        let ((bootstrap, bootstrap_servers), control_plane) = addresses;
+        let (bootstrap, schema_registry, control_plane) = addresses;
 
         let mut configuration = ControlClientConfiguration::new(control_plane.into());
         configuration.surface = RequestSurface::Test;
@@ -404,7 +527,7 @@ impl GaslightMqContainerConfiguration {
                 return Ok(Ready {
                     control,
                     bootstrap,
-                    bootstrap_servers,
+                    schema_registry,
                     control_plane,
                     run,
                 });
@@ -415,6 +538,28 @@ impl GaslightMqContainerConfiguration {
         Err(not_ready(reason, printed).await)
     }
 
+    /// Where the clients of the proxy reach the listener on `port` of the container: where the container publishes
+    /// it, or under the hostname of the proxy on the network.
+    async fn endpoint(
+        &self,
+        container: &ContainerAsync<GenericImage>,
+        published: &Published,
+        port: u16,
+    ) -> Result<Endpoint, String> {
+        match &self.reached {
+            Reached::OnTheMachine => published.address_of(port).map(|address| Endpoint {
+                address,
+                as_clients_name_it: address.to_string(),
+            }),
+            Reached::OnTheNetwork { hostname } => address_on_the_network(container.id(), self.network.as_deref(), port)
+                .await
+                .map(|address| Endpoint {
+                    address,
+                    as_clients_name_it: format!("{hostname}:{port}"),
+                }),
+        }
+    }
+
     /// The error of a container of `image` that did not start, for what the machine said.
     fn not_started(&self, image: &GaslightMqImage, error: TestcontainersError) -> GaslightMqContainerStartError {
         match error {
@@ -422,12 +567,17 @@ impl GaslightMqContainerConfiguration {
                 image: image.clone(),
                 reason: error.to_string(),
             },
-            TestcontainersError::Client(ClientError::CopyToContainerError(_)) => {
-                GaslightMqContainerStartError::WorkspaceUnreadable {
-                    directory: self.workspace.clone().unwrap_or_default(),
+            // Without a workspace of the test, the one file that goes in is the world that the test wrote, which
+            // the crate holds: the machine did not take it.
+            TestcontainersError::Client(ClientError::CopyToContainerError(_)) => match &self.workspace {
+                Some(directory) => GaslightMqContainerStartError::WorkspaceUnreadable {
+                    directory: directory.clone(),
                     reason: error.to_string(),
-                }
-            }
+                },
+                None => GaslightMqContainerStartError::ContainerNotStarted {
+                    reason: error.to_string(),
+                },
+            },
             other => GaslightMqContainerStartError::ContainerNotStarted {
                 reason: other.to_string(),
             },
@@ -438,8 +588,8 @@ impl GaslightMqContainerConfiguration {
 /// What a process that is ready hands the test.
 struct Ready {
     control: ControlClient,
-    bootstrap: SocketAddr,
-    bootstrap_servers: String,
+    bootstrap: Endpoint,
+    schema_registry: Option<Endpoint>,
     control_plane: SocketAddr,
     run: RunId,
 }
@@ -468,9 +618,9 @@ async fn published(container: &ContainerAsync<GenericImage>, ports: &[u16]) -> R
     Ok(Published { host, ports: published })
 }
 
-/// The bootstrap listener of the container `id` at its address on `network`, as the other containers of the network
+/// The listener on `port` of the container `id` at its address on `network`, as the other containers of the network
 /// reach it.
-async fn address_on_the_network(id: &str, network: Option<&str>) -> Result<SocketAddr, String> {
+async fn address_on_the_network(id: &str, network: Option<&str>, port: u16) -> Result<SocketAddr, String> {
     let unknown = |reason: String| format!("the container runtime did not say the address of the container: {reason}");
     let network = network.ok_or_else(|| unknown("the container joined no network".to_owned()))?;
     let docker = Docker::connect_with_defaults().map_err(|error| unknown(error.to_string()))?;
@@ -488,7 +638,7 @@ async fn address_on_the_network(id: &str, network: Option<&str>) -> Result<Socke
     let ip = address
         .parse()
         .map_err(|_| unknown(format!("{address} on the network {network} is no IP address")))?;
-    Ok(SocketAddr::new(ip, BOOTSTRAP_PORT))
+    Ok(SocketAddr::new(ip, port))
 }
 
 /// Write `advertised` as a line to the input of the container `id`, which the process reads before it starts.
@@ -562,6 +712,21 @@ async fn require_directory(directory: &Path) -> Result<(), GaslightMqContainerSt
         Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => Err(unreadable("it is no directory".to_owned())),
         Err(error) => Err(unreadable(error.to_string())),
+    }
+}
+
+/// Check that the workspace in `directory` holds no file where `world`, which the test wrote, goes in its copy.
+async fn require_no_file(directory: &Path, world: &WorldFile) -> Result<(), GaslightMqContainerStartError> {
+    match tokio::fs::try_exists(directory.join(world.path())).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(GaslightMqContainerStartError::WorldFileTaken {
+            directory: directory.to_owned(),
+            file: world.path(),
+        }),
+        Err(error) => Err(GaslightMqContainerStartError::WorkspaceUnreadable {
+            directory: directory.to_owned(),
+            reason: error.to_string(),
+        }),
     }
 }
 

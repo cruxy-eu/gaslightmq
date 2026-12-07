@@ -103,12 +103,12 @@ impl BrokerDefinition {
 
 /// The instances that run together in one environment: a proxy, and what stands behind it.
 ///
-/// | Shape | Truth comes from |
+/// | Instances | Truth comes from |
 /// |---|---|
 /// | [`ProxyInFrontOfCluster`](Self::ProxyInFrontOfCluster) | A real cluster. |
 /// | [`ProxyInFrontOfBroker`](Self::ProxyInFrontOfBroker) | The broker, which the proxy reaches without a socket. |
 ///
-/// Clients connect to the proxy, whatever the shape, so the [`Listeners`] of the proxy are the only ones.
+/// Clients connect to the proxy, whatever stands behind it, so the [`Listeners`] of the proxy are the only ones.
 /// No broker runs alone: a fake cluster that nobody lies about is a proxy in front of a broker, with no rule armed.
 ///
 /// ```
@@ -195,7 +195,7 @@ impl Instances {
     }
 }
 
-/// Writes the shape, for a person: `a proxy in front of a real cluster`.
+/// Writes what stands in front of what, for a person: `a proxy in front of a real cluster`.
 impl fmt::Display for Instances {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -212,7 +212,7 @@ impl fmt::Display for Instances {
 ///
 /// An environment holds together:
 ///
-/// - its instances are one of the two shapes of [`Instances`],
+/// - its instances are a proxy in front of a real cluster, or a proxy in front of a broker, as [`Instances`] says,
 /// - a built-in schema registry stands next to a broker, and a real one next to a real cluster,
 /// - a built-in schema registry takes no port of a Kafka listener.
 ///
@@ -335,7 +335,7 @@ impl Environment {
         self.title.as_ref()
     }
 
-    /// The instances that run together, and the shape they have.
+    /// The instances that run together: a proxy, and what stands behind it.
     pub fn instances(&self) -> &Instances {
         &self.instances
     }

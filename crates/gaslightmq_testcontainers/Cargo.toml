@@ -9,12 +9,15 @@ workspace = true
 
 # The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.gaslightmq]
-sans_io_modules = ["announcement", "configuration", "error", "image"]
+sans_io_modules = ["announcement", "configuration", "error", "image", "world"]
 
 [dependencies]
 # The vocabulary that a test names: an environment, a server address, a run and a time span.
 gaslightmq_control_api.workspace = true
 gaslightmq_control_client.workspace = true
+# The map of a world that a test wrote, whatever its keys: the workspace in the container gets it as a file, with its
+# name in it.
+serde_json.workspace = true
 testcontainers.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "time"] }
@@ -27,6 +30,8 @@ gaslightmq_kafka_client_native.workspace = true
 # The real cluster behind the proxy.
 gaslightmq_test_kafka.workspace = true
 gaslightmq_wire.workspace = true
+# A client of the built-in schema registry of a broker, over HTTP.
+reqwest.workspace = true
 # The workspace of a test that writes its own files.
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }

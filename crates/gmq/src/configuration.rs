@@ -253,7 +253,7 @@ impl StartConfiguration {
         let listeners = Listeners::new(listen, brokers, default::<HostName>(ADVERTISE))
             .map_err(|error| StartError::ListenersMeet { error })?;
         let proxy = ProxyDefinition::new(listeners);
-        let name = |of_the_shape: &str| flags.name.clone().unwrap_or_else(|| default(of_the_shape));
+        let name = |by_default: &str| flags.name.clone().unwrap_or_else(|| default(by_default));
         match behind {
             Behind::Cluster { bootstrap } => Ok(Environment::new(
                 name(PROXY),

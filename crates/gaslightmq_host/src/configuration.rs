@@ -337,9 +337,10 @@ pub struct EnvironmentConfiguration {
     pub recording: RecordingMode,
 }
 
-/// The backend of the proxy of an environment, and its configuration: one per shape of an environment.
+/// The backend of the proxy of an environment, and its configuration: one in front of a real cluster, and one for a
+/// broker.
 ///
-/// Which shapes a host runs, its features say: `upstream` and `simulated`.
+/// Which of the two a host runs, its features say: `upstream` and `simulated`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendConfiguration {
     /// The backend in front of a real cluster: the cluster, the host clients see, and its waits and limits.

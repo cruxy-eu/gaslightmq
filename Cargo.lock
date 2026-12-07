@@ -2747,6 +2747,8 @@ dependencies = [
  "gaslightmq_kafka_client_native",
  "gaslightmq_test_kafka",
  "gaslightmq_wire",
+ "reqwest 0.13.5",
+ "serde_json",
  "tempfile",
  "testcontainers",
  "thiserror 2.0.21",

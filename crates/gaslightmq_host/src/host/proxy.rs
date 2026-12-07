@@ -1,9 +1,9 @@
-//! The proxy of an environment that runs, over the backend and the clock of the shape of its environment.
+//! The proxy of an environment that runs, over the backend and the clock of what stands behind it.
 //!
-//! An engine is generic over its backend and its clock, and each shape of an environment runs one pair:
+//! An engine is generic over its backend and its clock, and what stands behind a proxy says which pair it runs:
 //! a proxy in front of a real cluster runs on the wall clock, and a proxy in front of a broker on the clock that the
-//! task of its broker moves. The host holds every environment alike, so it holds the engine as one of these shapes,
-//! and asks it what it asks of every engine. Which shapes a host runs, its features say.
+//! task of its broker moves. The host holds every environment alike, so it holds the engine as one of the two,
+//! and asks it what it asks of every engine. Which of the two a host runs, its features say.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use gaslightmq_session::ClientContexts;
 #[cfg(feature = "simulated")]
 use super::simulated::{BrokerTask, PacedClock, SimulatedBackend};
 
-/// The proxy of an environment that runs: its engine, over the backend and the clock of its shape.
+/// The proxy of an environment that runs: its engine, over the backend and the clock of what stands behind it.
 pub(super) enum Proxy {
     /// A proxy in front of a real cluster, on the wall clock.
     #[cfg(feature = "upstream")]
@@ -40,8 +40,8 @@ pub(super) enum Proxy {
     },
 }
 
-/// Runs `$body` with `$engine` bound to the engine of the shape that `$proxy` has.
-macro_rules! each_shape {
+/// Runs `$body` with `$engine` bound to the engine of `$proxy`, whatever stands behind it.
+macro_rules! engine_of {
     ($proxy:expr, $engine:ident => $body:expr) => {
         match $proxy {
             #[cfg(feature = "upstream")]
@@ -55,57 +55,57 @@ macro_rules! each_shape {
 impl Proxy {
     /// The rules that the proxy has armed.
     pub(super) fn rules(&self) -> &ArmedRules {
-        each_shape!(self, engine => engine.rules())
+        engine_of!(self, engine => engine.rules())
     }
 
     /// The journal of the environment.
     pub(super) fn journal(&self) -> &Journal {
-        each_shape!(self, engine => engine.journal())
+        engine_of!(self, engine => engine.journal())
     }
 
     /// The recorder of the environment.
     pub(super) fn recorder(&self) -> &Recorder {
-        each_shape!(self, engine => engine.recorder())
+        engine_of!(self, engine => engine.recorder())
     }
 
     /// The instant on the clock of the proxy.
     pub(super) fn now(&self) -> Instant {
-        each_shape!(self, engine => engine.clock().now())
+        engine_of!(self, engine => engine.clock().now())
     }
 
     /// The address that `endpoint` accepts connections on, while it is open.
     pub(super) fn address_of(&self, endpoint: Endpoint) -> Option<SocketAddr> {
-        each_shape!(self, engine => engine.address_of(endpoint))
+        engine_of!(self, engine => engine.address_of(endpoint))
     }
 
     /// The endpoints that have a listener.
     pub(super) fn endpoints(&self) -> Vec<Endpoint> {
-        each_shape!(self, engine => engine.endpoints())
+        engine_of!(self, engine => engine.endpoints())
     }
 
     /// The events of the proxy from now on, for a follower that may fall behind.
     pub(super) fn live_events(&self) -> LiveEvents {
-        each_shape!(self, engine => engine.live_events())
+        engine_of!(self, engine => engine.live_events())
     }
 
     /// Every event of the proxy from now on.
     pub(super) fn every_event(&self) -> EveryEvent {
-        each_shape!(self, engine => engine.every_event())
+        engine_of!(self, engine => engine.every_event())
     }
 
     /// The sessions that are open.
     pub(super) fn sessions(&self) -> Vec<OpenSession> {
-        each_shape!(self, engine => engine.sessions())
+        engine_of!(self, engine => engine.sessions())
     }
 
     /// The client contexts that the sessions of the proxy share.
     pub(super) fn client_contexts(&self) -> &ClientContexts {
-        each_shape!(self, engine => engine.shared_by_sessions().contexts())
+        engine_of!(self, engine => engine.shared_by_sessions().contexts())
     }
 
     /// Closes the session of `connection`.
     pub(super) fn close_session(&self, connection: ConnectionNumber) -> Result<(), NotOpenError> {
-        each_shape!(self, engine => engine.close_session(connection))
+        engine_of!(self, engine => engine.close_session(connection))
     }
 
     /// The backend behind the proxy, which whoever holds it reaches without holding the proxy.

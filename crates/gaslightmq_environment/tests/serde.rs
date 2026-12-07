@@ -286,7 +286,7 @@ fn an_environment_writes_its_schema_registry() {
     );
 }
 
-// The two shapes
+// A proxy in front of a real cluster, and a proxy in front of a broker
 
 const LISTEN: &str = r#"{"bootstrap":"0.0.0.0:9092","brokers":"0.0.0.0:19092-19191","advertise":"localhost"}"#;
 

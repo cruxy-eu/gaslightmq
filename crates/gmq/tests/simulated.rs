@@ -48,7 +48,7 @@ const ORDER_SUBJECTS: &str = r#"["orders-value"]"#;
 /// The saved environment of the tests: a proxy in front of a broker, on free ports.
 const ORDERS_SIM: &str = "orders-sim";
 
-/// A second saved environment of that shape, for a start of two.
+/// A second saved environment with a broker, for a start of two.
 const PAYMENTS_SIM: &str = "payments-sim";
 
 /// A topic that no World of a test has until a client names it.
