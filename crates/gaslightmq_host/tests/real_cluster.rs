@@ -453,6 +453,216 @@ async fn an_armed_live_rule_does_not_turn_into_one_that_fires_an_incident() -> a
 }
 
 #[tokio::test]
+async fn an_armed_rule_of_the_workspace_does_not_turn_into_one_that_fires_an_incident() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        MemoryContext::new(),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    // A rule of the workspace that holds every Produce, with the preset that it names.
+    let hold = Preset::new("hold-20ms".parse()?, TimingLie::new().with_delay(SLOW_PRODUCE));
+    let slow = Rule::new(
+        "slow-order-producers".parse()?,
+        Conditions::from(Condition::is(ApiKey::PRODUCE)),
+        hold.name().clone(),
+    );
+    let created = host.create(hold.clone(), ChangeSurface::Test).await?;
+    host.create(slow.clone(), ChangeSurface::Test).await?;
+    host.start(EnvironmentConfiguration::new(&staging)?).await?;
+    let armed = host.arm(staging.name(), &slow, None, ChangeSurface::Test).await?;
+    let election = IncidentDefinition::LeaderMoves {
+        partition: Some("orders/0".parse()?),
+        to: None,
+    };
+
+    // Someone edits the rule in the UI to move a leader, and then the preset that the rule names.
+    let rewritten = host
+        .update(slow.clone().with_action(election.clone()), None, ChangeSurface::Ui)
+        .await;
+    let preset_rewritten = host
+        .update(hold.clone().with_action(election.clone()), None, ChangeSurface::Ui)
+        .await;
+
+    // Incidents need a broker: each edit is refused as arming such a rule is, and names the rule that is armed.
+    let Err(UpdateDefinitionError::Unsupported {
+        name,
+        environment,
+        rule,
+        error,
+    }) = rewritten
+    else {
+        anyhow::bail!("an armed rule turned into one that fires an incident: {rewritten:?}");
+    };
+    assert_eq!(name, slow.name().clone().into());
+    assert_eq!((&environment, &rule), (staging.name(), slow.name()));
+    assert_eq!(error.to_string(), "the backend cannot apply: leader-moves");
+    assert_eq!(
+        preset_rewritten,
+        Err(UpdateDefinitionError::Unsupported {
+            name: hold.name().clone().into(),
+            environment,
+            rule,
+            error,
+        })
+    );
+    // Nothing changed: the workspace holds the rule and the preset that it held, the rule is armed as it was, and
+    // the journal holds its arming alone.
+    {
+        let workspace = host.workspace().await;
+        assert_eq!(workspace.stores().rules().get(slow.name()).await?, Some(slow.clone()));
+        assert_eq!(workspace.stores().presets().get(hold.name()).await?, Some(hold.clone()));
+        assert_eq!(workspace.revision(hold.name().clone()), created);
+    }
+    assert_eq!(
+        host.rule_of(staging.name(), slow.name()).await?,
+        Some(EnvironmentRule {
+            rule: slow.clone(),
+            live: false,
+            state: RuleState::Armed,
+            revision: armed,
+        })
+    );
+    let journal = host.journal(staging.name(), None)?;
+    let changes: Vec<&Change> = journal.iter().map(|entry| &entry.change).collect();
+    assert_eq!(
+        changes,
+        [&Change::RuleArmed {
+            rule: slow.name().as_str().parse()?
+        }]
+    );
+    // A rule that is not armed takes the change, and does not arm afterwards.
+    host.disarm(staging.name(), slow.name(), None, ChangeSurface::Test)
+        .await?;
+    let moving = slow.clone().with_action(election);
+    host.update(moving.clone(), None, ChangeSurface::Ui).await?;
+    let armed_again = host.arm(staging.name(), &moving, None, ChangeSurface::Test).await;
+    assert!(
+        matches!(armed_again, Err(ArmRuleError::Unsupported { .. })),
+        "{armed_again:?}"
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reload_that_would_make_an_armed_rule_fire_an_incident_changes_nothing() -> anyhow::Result<()> {
+    let cluster = KafkaCluster::plaintext().start().await?;
+    let directory = tempfile::tempdir()?;
+    fs::write(
+        directory.path().join("selectors.yaml"),
+        "- name: order-producers\n  match:\n    api: Produce\n",
+    )?;
+    let presets = directory.path().join("presets.yaml");
+    fs::write(&presets, "- name: hold-20ms\n  lie: timing\n  delay: 20ms\n")?;
+    let rules = directory.path().join("rules");
+    fs::create_dir(&rules)?;
+    let producers_file = rules.join("producers.yaml");
+    let holding = "- name: hold-order-producers\n  selector: order-producers\n  action: hold-20ms\n";
+    fs::write(&producers_file, holding)?;
+    let stores = FileStores::open(directory.path(), Access::ReadWrite).await?;
+    let host = Host::new(
+        HostConfiguration::default(),
+        FileContext::new(stores),
+        Lies::of_every_build(),
+        RUN,
+    );
+    let any = ListenAddress::new(LOCALHOST, 0);
+    let brokers = BrokerListeners::any_port(LOCALHOST);
+    let staging = Environment::new(
+        "staging-proxy".parse()?,
+        Instances::ProxyInFrontOfCluster {
+            proxy: ProxyDefinition::new(Listeners::new(any, brokers, LOCALHOST.into())?),
+            upstream: Upstream::new(cluster.brokers()[0].address().to_string().parse()?),
+        },
+    );
+    host.start(EnvironmentConfiguration::new(&staging)?).await?;
+    let producers: RuleName = "hold-order-producers".parse()?;
+    let rule = host.workspace().await.stores().rules().get(&producers).await?;
+    let rule = rule.context("the workspace read the rule of the producers")?;
+    let armed = host.arm(staging.name(), &rule, None, ChangeSurface::Test).await?;
+
+    // A colleague's branch makes the rule move a leader, and brings a selector that nothing stands in the way of.
+    fs::write(
+        &producers_file,
+        "- name: hold-order-producers\n  selector: order-producers\n  \
+         action: { incident: leader-moves, partition: orders/0 }\n",
+    )?;
+    fs::write(
+        directory.path().join("selectors.yaml"),
+        "- name: order-fetches\n  match:\n    api: Fetch\n\n- name: order-producers\n  match:\n    api: Produce\n",
+    )?;
+    let rule_rewritten = host.reload(Unsaved::Refuse).await;
+    // Another branch leaves the rule alone, and makes its preset an incident.
+    fs::write(&producers_file, holding)?;
+    fs::write(
+        &presets,
+        "- name: hold-20ms\n  incident: leader-moves\n  partition: orders/0\n",
+    )?;
+    let preset_rewritten = host.reload(Unsaved::Refuse).await;
+
+    // Incidents need a broker: the whole reload is refused, as arming such a rule is.
+    let Err(ReloadWorkspaceError::Unsupported {
+        environment,
+        rule: unsupported,
+        error,
+    }) = rule_rewritten
+    else {
+        anyhow::bail!("a reload made an armed rule fire an incident: {rule_rewritten:?}");
+    };
+    assert_eq!((&environment, &unsupported), (staging.name(), &producers));
+    assert_eq!(error.to_string(), "the backend cannot apply: leader-moves");
+    assert_eq!(
+        preset_rewritten,
+        Err(ReloadWorkspaceError::Unsupported {
+            environment,
+            rule: unsupported,
+            error,
+        })
+    );
+    // A reload that does not fit changes nothing: the workspace holds what it held, also the selector that the
+    // files brought, and the rule is armed as it was.
+    {
+        let workspace = host.workspace().await;
+        assert_eq!(workspace.stores().rules().get(&producers).await?, Some(rule.clone()));
+        let fetches: SelectorName = "order-fetches".parse()?;
+        assert_eq!(workspace.stores().selectors().get(&fetches).await?, None);
+    }
+    assert_eq!(
+        host.rule_of(staging.name(), &producers).await?,
+        Some(EnvironmentRule {
+            rule,
+            live: false,
+            state: RuleState::Armed,
+            revision: armed,
+        })
+    );
+    // Once the rule is disarmed there, nothing stands in the way of the files.
+    host.disarm(staging.name(), &producers, None, ChangeSurface::Test)
+        .await?;
+    let reloaded = host.reload(Unsaved::Refuse).await?;
+    assert_eq!(
+        reloaded.changes,
+        [
+            DefinitionChange::Created("order-fetches".parse::<SelectorName>()?.into()),
+            DefinitionChange::Updated("hold-20ms".parse::<PresetName>()?.into()),
+        ]
+    );
+    host.stop_all().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_real_cluster_takes_no_incident_by_hand_and_has_no_clock_to_change() -> anyhow::Result<()> {
     let cluster = KafkaCluster::plaintext().start().await?;
     let orders = cluster.topics().create("orders").await?;

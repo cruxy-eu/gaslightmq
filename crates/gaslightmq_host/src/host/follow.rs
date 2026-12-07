@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gaslightmq_environment::EnvironmentName;
+use gaslightmq_incident::UnsupportedIncidents;
 use gaslightmq_rule::{Preset, PresetSet, ResolvedRule, Rule, RuleName};
 use gaslightmq_selector::{Selector, SelectorSet};
 use gaslightmq_workspace::WorkspaceContext;
 
-use super::{Host, Running, caught_up};
+use super::{Host, Running, caught_up, supported};
 use crate::HostChange;
 use crate::revisions::RuleRevisions;
 
@@ -26,6 +27,14 @@ pub(super) struct Unfollowed {
     pub(super) environment: EnvironmentName,
     pub(super) rule: RuleName,
     pub(super) reason: String,
+}
+
+/// A rule that is armed in an environment, and would fire an incident after the change that the backend of that
+/// environment cannot apply. `error` lists every such incident.
+pub(super) struct Unsupported {
+    pub(super) environment: EnvironmentName,
+    pub(super) rule: RuleName,
+    pub(super) error: UnsupportedIncidents,
 }
 
 impl<C: WorkspaceContext> Host<C> {
@@ -88,6 +97,38 @@ impl<C: WorkspaceContext> Host<C> {
             followings.insert(environment.clone(), here);
         }
         Ok(followings)
+    }
+
+    /// Checks that the backend of every environment applies the incident of each rule that `followings` replace
+    /// there, when the rule fires one after the change.
+    ///
+    /// A rule that fires an incident arms where a broker applies it, and nowhere else, so no change of the workspace
+    /// turns a rule that is armed in front of a real cluster into one: not a change of the rule, and not a change of
+    /// the preset that it names. Whoever wants the change disarms the rule there first.
+    ///
+    /// # Errors
+    ///
+    /// The first armed rule that would fire an incident which the backend of its environment cannot apply.
+    pub(super) fn check_incidents(
+        &self,
+        followings: &BTreeMap<EnvironmentName, Vec<Following>>,
+    ) -> Result<(), Unsupported> {
+        let environments = self.environments();
+        for (environment, here) in followings {
+            let Some(running) = environments.get(environment) else {
+                continue;
+            };
+            for following in here {
+                if let Following::Retune(resolved) = following {
+                    supported(running, resolved).map_err(|error| Unsupported {
+                        environment: environment.clone(),
+                        rule: resolved.name().clone(),
+                        error,
+                    })?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Replaces and disarms the armed rules of every environment that runs as `followings` say, once the workspace
