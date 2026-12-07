@@ -31,9 +31,9 @@ pub(crate) fn default_listeners() -> Listeners {
     Listeners::new(bootstrap, brokers, advertise).expect("the default bootstrap port is none of the brokers")
 }
 
-/// The name of an environment that names none: `of_the_shape`.
-pub(crate) fn default_name(of_the_shape: &str) -> EnvironmentName {
-    of_the_shape.parse().expect("the default name of an environment reads")
+/// The name of an environment that names none: `by_default`, which says what stands behind its proxy.
+pub(crate) fn default_name(by_default: &str) -> EnvironmentName {
+    by_default.parse().expect("the default name of an environment reads")
 }
 
 /// What the host starts the environment `name` with, which runs `instances`: what they say, and the default of

@@ -184,7 +184,7 @@ flowchart LR
 - **A process can run without a control plane.**
   Its environments are then set up by flags and files alone.
 
-A library user creates the same two shapes in a program of their own, with the [facade](crates.md#the-facade):
+A library user starts a proxy in front of a real cluster, or a proxy in front of a broker, in a program of their own, with the [facade](crates.md#the-facade):
 
 ```rust
 let staging = gaslightmq::Proxy::in_front_of(cluster).start().await?;
