@@ -1,6 +1,7 @@
 //! The definitions of the workspace, as the control plane reads and changes them.
 
 use gaslightmq_control_api::environment::Environment;
+use gaslightmq_control_api::incident::{IncidentKind, Requirement, UnsupportedIncidents};
 use gaslightmq_control_api::journal::ChangeSource;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Preset, Rule};
@@ -15,6 +16,7 @@ use gaslightmq_workspace::{
 };
 
 use crate::revisions::{expected, revised, revision, run};
+use crate::world::world_name;
 
 /// A kind of definition that the server reads from the stores of a workspace, and hands out as its store holds it.
 pub(crate) trait Stored: Definition {
@@ -189,7 +191,7 @@ pub(crate) async fn worlds<C: WorkspaceContext>(workspace: &Workspace<C>) -> Res
     Ok(worlds
         .iter()
         .map(|world| {
-            let WorldHeading { name, title } = heading(world.name().as_str(), world.title().map(ToString::to_string));
+            let WorldHeading { name, title } = heading(world.name(), world.title().map(ToString::to_string));
             WorldSummary {
                 world: name,
                 title,
@@ -202,11 +204,8 @@ pub(crate) async fn worlds<C: WorkspaceContext>(workspace: &Workspace<C>) -> Res
 /// A world as the control plane writes it: the name and the title that a world has, as the control plane holds them.
 ///
 /// Both follow the rules of every name and every title, so the text of the one is always the other.
-fn heading(name: &str, title: Option<String>) -> WorldHeading {
-    let name = match name.parse() {
-        Ok(name) => name,
-        Err(error) => unreachable!("the name of a world is a name that the control plane carries: {error}"),
-    };
+fn heading(name: &gaslightmq_world::WorldName, title: Option<String>) -> WorldHeading {
+    let name = world_name(name);
     let title = title.map(|title| match title.parse() {
         Ok(title) => title,
         Err(error) => unreachable!("the title of a world is a title that the control plane carries: {error}"),
@@ -322,6 +321,19 @@ impl DefinitionOperations {
                     reason,
                 });
             }
+            Err(Host::Unsupported {
+                name,
+                environment,
+                rule,
+                error,
+            }) => {
+                return Err(UpdateDefinitionError::Unsupported {
+                    name: reference(name),
+                    environment,
+                    rule,
+                    incidents: unsupported(&error),
+                });
+            }
             Err(Host::NotUpdated { error }) => error,
         };
         Err(match error {
@@ -419,7 +431,7 @@ pub(crate) async fn named<C: WorkspaceContext>(
             .get(name)
             .await
             .map_err(|StoreReadError::Failed { reason }| format!("the world store could not be read: {reason}"))?
-            .map(|world| AnyDefinition::World(heading(world.name().as_str(), world.title().map(ToString::to_string)))),
+            .map(|world| AnyDefinition::World(heading(world.name(), world.title().map(ToString::to_string)))),
     })
 }
 
@@ -431,6 +443,11 @@ pub(crate) fn rule_holder(holder: gaslightmq_host::RuleHolder) -> RuleHolder {
     }
 }
 
+/// The incidents that a backend cannot apply, as the control plane lists them: by their kinds.
+pub(crate) fn unsupported(error: &UnsupportedIncidents) -> Vec<IncidentKind> {
+    error.incidents().iter().map(Requirement::kind).collect()
+}
+
 /// The name of a definition with its kind, as the control plane writes it.
 pub(crate) fn reference(name: DefinitionName) -> DefinitionRef {
     match name {
@@ -440,7 +457,7 @@ pub(crate) fn reference(name: DefinitionName) -> DefinitionRef {
         DefinitionName::Scenario(name) => name.into(),
         DefinitionName::Layout(name) => name.into(),
         DefinitionName::Environment(name) => name.into(),
-        DefinitionName::World(name) => heading(name.as_str(), None).name.into(),
+        DefinitionName::World(name) => world_name(&name).into(),
     }
 }
 

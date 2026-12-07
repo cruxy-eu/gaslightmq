@@ -353,4 +353,8 @@ pub enum WorldError {
     /// The environment stands in front of a real cluster, which has no World.
     #[error("environment {:?} has no broker: a real cluster holds its own truth", .environment.as_str())]
     NoBroker { environment: EnvironmentName },
+    /// The broker of the environment failed, and its World went with it: the environment answers no call any more.
+    /// Whoever wants a World there stops the environment and starts it again.
+    #[error("the broker of environment {:?} stopped", .environment.as_str())]
+    BrokerStopped { environment: EnvironmentName },
 }

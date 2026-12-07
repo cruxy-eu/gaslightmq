@@ -781,7 +781,7 @@ impl From<Scenario> for ScenarioText {
 
 /// What `operation` answered, or the error of the call that `refused` makes of its error, and that `unanswered` makes
 /// of a [`SendError`].
-async fn answered<O: Operation, E>(
+pub(crate) async fn answered<O: Operation, E>(
     client: &ControlClient,
     operation: O,
     refused: impl FnOnce(O::Error) -> E,

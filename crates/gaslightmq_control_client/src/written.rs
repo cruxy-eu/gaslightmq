@@ -1,5 +1,6 @@
 //! What a caller hands over as a definition: its text, as a file or a macro writes it, its value, or its name.
 
+use gaslightmq_control_api::incident::{Incident, IncidentDefinition};
 use gaslightmq_control_api::rule::{Rule, RuleName};
 use gaslightmq_control_api::scenario::{Scenario, ScenarioName};
 use gaslightmq_control_api::selector::{Conditions, SelectorName, SelectorRef};
@@ -38,6 +39,16 @@ pub struct ScenarioToActivate(Given<Scenario, ScenarioName>);
 /// | [`SelectorRef`], [`SelectorName`], [`Conditions`] | That selector. |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectorToMatch(Written<SelectorRef>);
+
+/// An incident to apply to the broker of an environment by hand, with everything that it is about.
+///
+/// | From | Is |
+/// |---|---|
+/// | [`incident!`](crate::incident) | The incident that its map writes: `incident! { incident: broker-goes-down, broker: 2 }`. |
+/// | `&str` | The YAML of an incident, as the action of a rule writes it. |
+/// | [`IncidentDefinition`], [`Incident`] | That incident. |
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncidentToApply(Written<IncidentDefinition>);
 
 /// A definition as someone wrote it, or as a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +90,37 @@ impl SelectorToMatch {
     /// The selector, read from its text.
     pub(crate) fn read(&self) -> Result<SelectorRef, ReadDefinitionError> {
         self.0.read()
+    }
+}
+
+impl IncidentToApply {
+    /// The incident, read from its text.
+    pub(crate) fn read(&self) -> Result<IncidentDefinition, ReadDefinitionError> {
+        self.0.read()
+    }
+}
+
+impl From<DefinitionText<IncidentDefinition>> for IncidentToApply {
+    fn from(text: DefinitionText<IncidentDefinition>) -> Self {
+        Self(Written::Text(text))
+    }
+}
+
+impl From<&str> for IncidentToApply {
+    fn from(text: &str) -> Self {
+        Self(Written::Text(DefinitionText::new(text)))
+    }
+}
+
+impl From<IncidentDefinition> for IncidentToApply {
+    fn from(incident: IncidentDefinition) -> Self {
+        Self(Written::Value(incident))
+    }
+}
+
+impl From<Incident> for IncidentToApply {
+    fn from(incident: Incident) -> Self {
+        Self::from(IncidentDefinition::from(incident))
     }
 }
 
@@ -263,6 +305,32 @@ macro_rules! scenario {
 macro_rules! selector {
     ($($entries:tt)*) => {{
         let text: $crate::DefinitionText<$crate::__kinds::SelectorRef> = $crate::definition_text!($($entries)*);
+        text
+    }};
+}
+
+/// The text of an [incident](gaslightmq_control_api::incident::IncidentDefinition), written as the entries of its
+/// map, as the action of a rule writes it: `incident! { incident: broker-goes-down, broker: 2, failover: true }`.
+///
+/// An incident [by hand](crate::EnvironmentWorld::apply) names everything that it is about: no call fills in what
+/// it leaves out. The words are those of [`rule!`](crate::rule).
+///
+/// ```
+/// use gaslightmq_control_api::incident::IncidentDefinition;
+/// use gaslightmq_control_api::kernel::BrokerId;
+/// use gaslightmq_control_client::incident;
+///
+/// /// The broker node that the test takes down.
+/// const SECOND_BROKER: u16 = 2;
+///
+/// let down: IncidentDefinition = incident! { incident: broker-goes-down, broker: (SECOND_BROKER), failover: true }.read()?;
+/// assert_eq!(down, IncidentDefinition::BrokerGoesDown { broker: Some(BrokerId::from(SECOND_BROKER)), failover: true });
+/// # Ok::<(), gaslightmq_control_client::ReadDefinitionError>(())
+/// ```
+#[macro_export]
+macro_rules! incident {
+    ($($entries:tt)*) => {{
+        let text: $crate::DefinitionText<$crate::__kinds::IncidentDefinition> = $crate::definition_text!($($entries)*);
         text
     }};
 }

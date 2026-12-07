@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use gaslightmq_backend::IncidentRejection;
 use gaslightmq_control_api::environment::{Environment, EnvironmentName, ListenAddress, RecordingMode};
-use gaslightmq_control_api::field::ConnectionNumber;
-use gaslightmq_control_api::incident::Requirement;
+use gaslightmq_control_api::field::{ConnectionNumber, Endpoint};
+use gaslightmq_control_api::incident::{ExpandedIncident, Incident, Requirement};
 use gaslightmq_control_api::journal::{ChangeSource, JournalEntry, JournalEntryId, RecordingId};
+use gaslightmq_control_api::kernel::TopicPartition;
 use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::rule::{Preset, Rule, RuleName};
 use gaslightmq_control_api::scenario::Scenario;
@@ -24,8 +26,9 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::StreamBacklog;
-use crate::definitions::{self, DefinitionOperations, Editable, each, reference, rule_holder};
+use crate::definitions::{self, DefinitionOperations, Editable, each, reference, rule_holder, unsupported};
 use crate::revisions::{expected, revised, revision, run};
+use crate::world;
 
 /// What the server answers a request with, before it travels.
 #[derive(Debug)]
@@ -196,7 +199,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 Reply::of::<CloseSession>(self.close_session(&close.environment, close.connection))
             }
             AnyOperation::ListClients(list) => Reply::of::<ListClients>(self.clients(list.environment)),
-            AnyOperation::GetBackend(get) => Reply::of::<GetBackend>(self.backend(&get.environment)),
+            AnyOperation::GetBackend(get) => Reply::of::<GetBackend>(self.backend(&get.environment).await),
             AnyOperation::ParseSentence(parse) => {
                 Reply::of::<ParseSentence>(self.parse(parse.environment, &parse.text).await)
             }
@@ -224,16 +227,17 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             }
             AnyOperation::StopCapture(stop) => Reply::of::<StopCapture>(self.stop_capture(&stop.environment, from)),
             AnyOperation::SaveCapture(save) => Reply::of::<SaveCapture>(self.save_capture(save, from).await),
-            // The World arrives with the broker, and the host does not offer it yet.
-            world @ (AnyOperation::GetWorld(_)
-            | AnyOperation::ApplyIncident(_)
-            | AnyOperation::SetClock(_)
-            | AnyOperation::PreviewRecords(_)
-            | AnyOperation::ListWorlds(_)
-            | AnyOperation::SaveWorld(_)
-            | AnyOperation::SeedWorld(_)) => Reply::Refused(RequestError::NotServed {
-                operation: world.name().to_owned(),
-            }),
+            AnyOperation::GetWorld(get) => Reply::of::<GetWorld>(self.world(&get.environment).await),
+            AnyOperation::ApplyIncident(apply) => Reply::of::<ApplyIncident>(self.apply_incident(apply, from).await),
+            AnyOperation::SetClock(set) => Reply::of::<SetClock>(self.set_clock(set, from).await),
+            AnyOperation::PreviewRecords(preview) => Reply::of::<PreviewRecords>(self.preview_records(preview).await),
+            AnyOperation::ListWorlds(_) => Reply::of::<ListWorlds>(self.list_worlds().await),
+            // The host neither saves a World as a world definition nor seeds one from a recording yet.
+            unserved @ (AnyOperation::SaveWorld(_) | AnyOperation::SeedWorld(_)) => {
+                Reply::Refused(RequestError::NotServed {
+                    operation: unserved.name().to_owned(),
+                })
+            }
         }
     }
 
@@ -297,6 +301,15 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 environment,
                 rule,
                 reason,
+            }),
+            Err(Host::Unsupported {
+                environment,
+                rule,
+                error,
+            }) => Err(ReloadWorkspaceError::Unsupported {
+                environment,
+                rule,
+                incidents: unsupported(&error),
             }),
             Err(Host::Unsaved { definitions }) => Err(ReloadWorkspaceError::Unsaved {
                 definitions: definitions.into_iter().map(reference).collect(),
@@ -515,9 +528,14 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 rule: name,
                 reason: error.to_string(),
             }),
-            Err(Host::Unsupported { rule, error, .. }) => Err(CreateLiveRuleError::DoesNotFit {
+            Err(Host::Unsupported {
+                environment,
                 rule,
-                reason: error.to_string(),
+                error,
+            }) => Err(CreateLiveRuleError::Unsupported {
+                environment,
+                rule,
+                incidents: unsupported(&error),
             }),
         }
     }
@@ -558,9 +576,14 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 rule: name,
                 reason: error.to_string(),
             }),
-            Err(Host::Unsupported { rule, error, .. }) => Err(UpdateLiveRuleError::DoesNotFit {
+            Err(Host::Unsupported {
+                environment,
                 rule,
-                reason: error.to_string(),
+                error,
+            }) => Err(UpdateLiveRuleError::Unsupported {
+                environment,
+                rule,
+                incidents: unsupported(&error),
             }),
         }
     }
@@ -690,7 +713,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             } => ActivateScenarioError::Unsupported {
                 environment,
                 scenario,
-                incidents: error.incidents().iter().map(Requirement::kind).collect(),
+                incidents: unsupported(&error),
             },
         })
     }
@@ -789,7 +812,15 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
                 Err(refused(format!("the workspace is not valid: {reason}")))
             }
             Err(ArmRuleError::Unresolved { error }) => Err(refused(error.to_string())),
-            Err(ArmRuleError::Unsupported { error, .. }) => Err(refused(error.to_string())),
+            Err(ArmRuleError::Unsupported {
+                environment,
+                rule,
+                error,
+            }) => Err(RuleCommandError::Unsupported {
+                environment,
+                rule,
+                incidents: unsupported(&error),
+            }),
             Err(ArmRuleError::AlreadyArmed { .. }) => Err(refused("it is armed already".to_owned())),
         }
     }
@@ -1112,7 +1143,12 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
 
     // What runs in an environment
 
-    fn backend(&self, environment: &EnvironmentName) -> Result<BackendStatus, EnvironmentNotRunning> {
+    /// The backend of an environment: its kind, its endpoints, its brokers and the incidents it can do.
+    ///
+    /// The brokers of an environment with a broker are the nodes of its World, each with the listener of its endpoint.
+    /// The host does not tell the brokers of a real cluster yet, so a backend in front of one lists none.
+    async fn backend(&self, environment: &EnvironmentName) -> Result<BackendStatus, EnvironmentNotRunning> {
+        use gaslightmq_host::WorldError as Host;
         let not_running = |_| EnvironmentNotRunning {
             environment: environment.clone(),
         };
@@ -1123,12 +1159,124 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             let address = self.host.address_of(environment, endpoint).map_err(not_running)?;
             addresses.insert(endpoint, address.map(ListenAddress::from));
         }
+        let (kind, brokers) = match self.host.world(environment).await {
+            Ok(state) => {
+                let listener = |broker| addresses.get(&Endpoint::Broker(broker)).copied().flatten();
+                (BackendKind::Simulated, world::brokers(&state.world, listener))
+            }
+            Err(Host::NoBroker { .. }) => (BackendKind::Upstream, Vec::new()),
+            // The World went with the broker that stopped, and its nodes with it.
+            Err(Host::BrokerStopped { .. }) => (BackendKind::Simulated, Vec::new()),
+            Err(Host::NotRunning { environment }) => return Err(EnvironmentNotRunning { environment }),
+        };
         Ok(BackendStatus {
-            brokers: Vec::new(),
-            kind: BackendKind::Upstream,
+            kind,
             endpoints: addresses,
+            brokers,
             incidents,
         })
+    }
+
+    // The World of an environment with a broker
+
+    /// The state of the World of an environment, as the control plane shows it.
+    async fn world(&self, environment: &EnvironmentName) -> Result<WorldState, WorldError> {
+        match self.host.world(environment).await {
+            Ok(state) => Ok(world::world_state(&state)),
+            Err(error) => Err(world_error(error)),
+        }
+    }
+
+    /// Sets the speed of the clock of an environment, or steps it, through the host, which records the change in
+    /// the journal of the environment and tells whoever follows it that the World changed.
+    async fn set_clock(&self, set: SetClock, from: ChangeSource) -> Result<ClockState, WorldError> {
+        let SetClock { environment, change } = set;
+        let changed = match change {
+            ClockChange::Speed(speed) => self.host.set_clock_speed(&environment, speed, from).await,
+            ClockChange::Step(by) => self.host.step_clock(&environment, by, from).await,
+        };
+        changed.map(world::clock_state).map_err(world_error)
+    }
+
+    /// The records of a partition of the World of an environment from an offset on, as the control plane shows them.
+    /// The host gives as many as the request asks for, and no more than its configuration says.
+    async fn preview_records(&self, preview: PreviewRecords) -> Result<PreviewedRecords, PreviewRecordsError> {
+        use gaslightmq_host::PreviewRecordsError as Host;
+        let PreviewRecords {
+            environment,
+            topic,
+            partition,
+            offset,
+            count,
+        } = preview;
+        let partition = TopicPartition::new(topic, partition);
+        let previewed = self.host.preview_records(&environment, &partition, offset, count);
+        match previewed.await {
+            Ok(previewed) => Ok(world::previewed_records(previewed)),
+            Err(Host::NotRunning { environment }) => Err(PreviewRecordsError::NotRunning { environment }),
+            Err(Host::NoBroker { environment }) => Err(PreviewRecordsError::NoBroker { environment }),
+            Err(Host::BrokerStopped { environment }) => Err(PreviewRecordsError::BrokerStopped { environment }),
+            Err(Host::UnknownPartition { environment, partition }) => {
+                Err(PreviewRecordsError::UnknownPartition { environment, partition })
+            }
+        }
+    }
+
+    /// Hands one incident to the backend of an environment, through the host, which records what the backend applied
+    /// in the journal of the environment.
+    ///
+    /// An incident by hand has no call that could name what it is about, so one that leaves something out is
+    /// incomplete. An environment that does not run says so first, as for every command on something live.
+    async fn apply_incident(
+        &self,
+        apply: ApplyIncident,
+        from: ChangeSource,
+    ) -> Result<ExpandedIncident, ApplyIncidentError> {
+        use gaslightmq_host::ApplyIncidentError as Host;
+        let ApplyIncident { environment, incident } = apply;
+        if !self.host.running().contains(&environment) {
+            return Err(ApplyIncidentError::NotRunning { environment });
+        }
+        let asked = incident.kind();
+        let incident = match Incident::try_from(incident) {
+            Ok(incident) => incident,
+            Err(error) => {
+                return Err(ApplyIncidentError::Incomplete {
+                    environment,
+                    reason: error.to_string(),
+                });
+            }
+        };
+        match self.host.apply_incident(&environment, incident, from).await {
+            Ok(applied) => Ok(applied),
+            Err(Host::NotRunning { environment }) => Err(ApplyIncidentError::NotRunning { environment }),
+            Err(Host::Rejected {
+                environment,
+                error: IncidentRejection::Impossible { incident, reason },
+            }) => Err(ApplyIncidentError::Impossible {
+                environment,
+                // The incident that cannot happen is the one that the request asked for, or one that follows from it.
+                reason: if incident == asked {
+                    reason
+                } else {
+                    format!("{incident} cannot happen: {reason}")
+                },
+            }),
+            Err(Host::Rejected {
+                environment,
+                error: IncidentRejection::Unsupported { incidents },
+            }) => Err(ApplyIncidentError::Unsupported {
+                environment,
+                incidents: incidents.iter().map(Requirement::kind).collect(),
+            }),
+        }
+    }
+
+    /// The worlds of the workspace, each by its name, with its title and its revision.
+    async fn list_worlds(&self) -> Result<Vec<WorldSummary>, ListDefinitionsError> {
+        definitions::worlds(&*self.host.workspace().await)
+            .await
+            .map_err(|reason| ListDefinitionsError::StoreFailed { reason })
     }
 
     async fn parse(&self, environment: EnvironmentName, text: &str) -> Result<ParsedSentence, EnvironmentReadError> {
@@ -1154,7 +1302,7 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             Err(EnvironmentRulesError::StoreFailed { reason, .. }) => return Err(reason),
         };
         let (Ok(backend), Ok(sessions), Ok(recording), Some(scenario), Ok(capturing)) = (
-            self.backend(name),
+            self.backend(name).await,
             self.host.sessions(name),
             self.host.recording(name),
             self.scenario_status(name),
@@ -1213,6 +1361,16 @@ impl<C: WorkspaceContext + 'static> ControlPlane<C> {
             Ok(calls) => Ok(Some((environment, calls))),
             Err(error) => Err(error.to_string()),
         }
+    }
+}
+
+/// Why the World of an environment was not read, or its clock not changed, in the words of the control plane.
+fn world_error(error: gaslightmq_host::WorldError) -> WorldError {
+    use gaslightmq_host::WorldError as Host;
+    match error {
+        Host::NotRunning { environment } => WorldError::NotRunning { environment },
+        Host::NoBroker { environment } => WorldError::NoBroker { environment },
+        Host::BrokerStopped { environment } => WorldError::BrokerStopped { environment },
     }
 }
 

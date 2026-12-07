@@ -150,25 +150,25 @@
 //! | [`ListDefinitions`], [`ListEnvironments`], [`ListWorlds`] | [`ListDefinitionsError`] | A store could not read. |
 //! | [`GetDefinition`], [`GetEnvironment`] | [`GetDefinitionError`] | No definition has the name, or a store could not read. |
 //! | [`CreateDefinition`] | [`CreateDefinitionError`] | The name is taken, the definition does not fit the workspace, someone changed its file since the process read it, or a store failed. |
-//! | [`UpdateDefinition`] | [`UpdateDefinitionError`] | No definition has the name, it changed since, the definition does not fit the workspace, an armed live rule would not fit it, someone changed its file since the process read it, or a store failed. |
+//! | [`UpdateDefinition`] | [`UpdateDefinitionError`] | No definition has the name, it changed since, the definition does not fit the workspace, an armed live rule would not fit it, an armed rule would fire an incident that its backend cannot apply, someone changed its file since the process read it, or a store failed. |
 //! | [`DeleteDefinition`] | [`DeleteDefinitionError`] | No definition has the name, it changed since, other definitions or an armed live rule use it, someone changed its file since the process read it, or a store failed. |
 //! | [`StartEnvironment`] | [`StartEnvironmentError`] | No environment has the name, it runs already, or it did not come up. |
 //! | [`StopEnvironment`], [`ListSessions`], [`ListClients`], [`GetBackend`], [`QueryJournal`] | [`EnvironmentNotRunning`] | The environment does not run. |
-//! | [`GetWorld`], [`SetClock`] | [`WorldError`] | The environment does not run, or it has no broker. |
+//! | [`GetWorld`], [`SetClock`] | [`WorldError`] | The environment does not run, it has no broker, or its broker stopped. |
 //! | [`ApplyIncident`] | [`ApplyIncidentError`] | The environment does not run, the incident leaves out what it is about, the broker rejected it, or the backend cannot apply it. |
-//! | [`PreviewRecords`] | [`PreviewRecordsError`] | The environment does not run, it has no broker, or its World has no such partition. |
+//! | [`PreviewRecords`] | [`PreviewRecordsError`] | The environment does not run, it has no broker, its broker stopped, or its World has no such partition. |
 //! | [`SaveWorld`] | [`SaveWorldError`] | The environment does not run, it has no broker, a world has the name, the workspace is read-only, a file is where the world would go, or the store failed. |
 //! | [`SeedWorld`] | [`SeedWorldError`] | No recording has the ID, a world has the name, the workspace is read-only, a file is where the world would go, or the recording or the store failed. |
 //! | [`ListEnvironmentRules`], [`ParseSentence`] | [`EnvironmentReadError`] | The environment does not run, or a store could not read. |
-//! | [`CreateLiveRule`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not fit the workspace, or a store could not read. |
-//! | [`UpdateLiveRule`] | [`UpdateLiveRuleError`] | The environment does not run, no live rule has the name, it changed since, the rule does not fit the workspace, or a store could not read. |
+//! | [`CreateLiveRule`] | [`CreateLiveRuleError`] | The environment does not run, a rule has the name, the rule does not fit the workspace, it was to arm and fires an incident that the backend cannot apply, or a store could not read. |
+//! | [`UpdateLiveRule`] | [`UpdateLiveRuleError`] | The environment does not run, no live rule has the name, it changed since, the rule does not fit the workspace, it is armed and would fire an incident that the backend cannot apply, or a store could not read. |
 //! | [`DeleteLiveRule`] | [`DeleteLiveRuleError`] | The environment does not run, no live rule has the name, or it changed since. |
 //! | [`KeepRule`] | [`KeepRuleError`] | The environment does not run, no live rule has the name, it changed since, another rule has the name, the rule does not fit the workspace, someone changed the file where it would go, or a store failed. |
-//! | [`ArmRule`], [`DisarmRule`] | [`RuleCommandError`] | The environment does not run, no rule has the name, it changed since, the rule cannot do this from where it stands, or a store could not read. |
+//! | [`ArmRule`], [`DisarmRule`] | [`RuleCommandError`] | The environment does not run, no rule has the name, it changed since, the rule cannot do this from where it stands, it fires an incident that the backend cannot apply, or a store could not read. |
 //! | [`FireRule`] | [`FireRuleError`] | The environment does not run, no rule has the name, the rule cannot fire from where it stands, or a store could not read. |
 //! | [`SendIntent`] | [`IntentError`] | The environment does not run, the layout does not exist, the environment cannot act on the intent, or a store could not read. |
 //! | [`CloseSession`] | [`CloseSessionError`] | The environment does not run, or no session is open on the connection. |
-//! | [`ReloadWorkspace`] | [`ReloadWorkspaceError`] | A rule of the files has the name of a live rule, an armed live rule would not fit the files, the workspace holds changes that nobody saved, the files do not fit each other, or a file does not read. |
+//! | [`ReloadWorkspace`] | [`ReloadWorkspaceError`] | A rule of the files has the name of a live rule, an armed live rule would not fit the files, an armed rule would fire an incident that its backend cannot apply, the workspace holds changes that nobody saved, the files do not fit each other, or a file does not read. |
 //! | [`SaveWorkspace`] | [`SaveWorkspaceError`] | Someone edited a file that the save would write, or a file could not be written. |
 //! | [`CheckHealth`] | [`Unhealthy`] | An environment that the process was started with does not run. |
 //! | [`StartCapture`] | [`StartCaptureError`] | The environment does not run, or it captures already. |
@@ -234,9 +234,10 @@
 //!
 //! # What the control plane does not hold yet
 //!
-//! The operations of the World have their types, and no process serves them yet: the host offers the World with the
-//! broker. Until then a server answers each of them as [not served](RequestError::NotServed), and no backend has
-//! [brokers](BackendStatus::brokers). The entries of the journal for a change of the clock arrive with the host.
+//! [Saving the World](SaveWorld) of an environment and [seeding a world](SeedWorld) from a recording have their
+//! types, and no process serves them yet: a server answers each of them as [not served](RequestError::NotServed).
+//! A backend in front of a real cluster has no [brokers](BackendStatus::brokers) yet: the brokers of an
+//! environment with a broker are the nodes of its World.
 //!
 //! # No IO
 //!

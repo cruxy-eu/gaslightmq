@@ -74,6 +74,13 @@
 //!   Pads, live rules, keeping one and the sessions of an environment are the host's.
 //! - **The journal of an environment** is the host's too: a query answers with the entries that the environment
 //!   keeps in memory, or with those after the entry that the client read last.
+//! - **The World of an environment with a broker** is read through the host, which hands it out as the crate of the
+//!   World has it. The server makes the view of the control plane from it: the state of the World, the brokers of
+//!   its backend, which are the nodes of the World, and the records of a preview, each decoded where it can be.
+//!   A change of the clock and an incident by hand go to the host, which records them in the journal.
+//!   The worlds of the workspace are listed by their names. Saving a World and seeding a world are not served yet.
+//! - **A rule that fires an incident needs a broker.** Where the host refuses to arm one, or to turn an armed rule
+//!   into one, the server answers with the incidents that the backend of the environment cannot apply.
 //!
 //! # The live stream follows the host
 //!
@@ -125,7 +132,7 @@
 //! This crate is part of the IO edge: it is async, it runs on Tokio, it opens a socket,
 //! and it reads the randomness of the system for the ID of each presence.
 //! Its configuration and its errors are plain values that never wait, and so is what it decides about a presence:
-//! which one a client is, and when one has ended.
+//! which one a client is, and when one has ended. The view of a World is made by code that never waits either.
 
 mod attendance;
 mod configuration;
@@ -138,6 +145,7 @@ mod revisions;
 mod server;
 mod stream;
 mod ui;
+mod world;
 
 pub use configuration::{ControlServerConfiguration, PingInterval, RequestSizeLimit, StatsInterval, StreamBacklog};
 pub use error::{ControlServerError, PingIntervalError, RequestSizeLimitError, StatsIntervalError, StreamBacklogError};

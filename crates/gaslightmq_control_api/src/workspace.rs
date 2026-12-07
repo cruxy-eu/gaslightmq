@@ -3,9 +3,11 @@
 use std::fmt;
 
 use gaslightmq_environment::EnvironmentName;
+use gaslightmq_incident::IncidentKind;
 use gaslightmq_rule::RuleName;
 use serde::{Deserialize, Serialize};
 
+use crate::scenarios::listed;
 use crate::{DefinitionRef, Operation, Revision, RuleHolder};
 
 /// Read the files of the workspace again, and take in what someone changed there as one change.
@@ -125,6 +127,7 @@ impl fmt::Display for DefinitionChange {
 /// | [`NameTaken`](Self::NameTaken) | Delete the live rule first, or give the rule of the files another name. |
 /// | [`Unsaved`](Self::Unsaved) | [Save](SaveWorkspace) first, or reload again with `discard-unsaved`. |
 /// | [`LiveRuleDoesNotFit`](Self::LiveRuleDoesNotFit) | Disarm or delete the live rule first, or bring back in the files what it uses. |
+/// | [`Unsupported`](Self::Unsupported) | Disarm the rule in that environment first, or take the incident out of the files. |
 /// | [`DoesNotFit`](Self::DoesNotFit), [`StoreFailed`](Self::StoreFailed) | Fix the files, and reload again: `reason` says what is wrong. |
 ///
 /// ```
@@ -158,6 +161,21 @@ pub enum ReloadWorkspaceError {
         environment: EnvironmentName,
         rule: RuleName,
         reason: String,
+    },
+    /// A rule that is armed in the environment would fire an incident with what the files hold, and the backend of
+    /// that environment cannot apply it. `incidents` lists every incident that the backend cannot apply, in the
+    /// order of their kinds. Incidents need a broker, so no such rule is armed in front of a real cluster.
+    #[error(
+        "the workspace was not reloaded: rule {:?}, which is armed in environment {:?}, would fire what its backend \
+         cannot apply: {}",
+        .rule.as_str(),
+        .environment.as_str(),
+        listed(.incidents)
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        incidents: Vec<IncidentKind>,
     },
     /// The workspace writes on save, and holds changes of these definitions that nobody saved.
     /// The reload would let go of them, and does not without `discard-unsaved`. There is at least one.

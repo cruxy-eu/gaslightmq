@@ -1,10 +1,12 @@
 //! The rules of an environment: their state, live rules, and arming, disarming, firing and keeping one.
 
 use gaslightmq_environment::EnvironmentName;
+use gaslightmq_incident::IncidentKind;
 use gaslightmq_rule::{Rule, RuleName, RuleState};
 use gaslightmq_scenario::ScenarioName;
 use serde::{Deserialize, Serialize};
 
+use crate::scenarios::listed;
 use crate::{EnvironmentReadError, Expects, Operation, Revised, Revision, RunId};
 
 /// A rule of an environment, with its state and its revision there.
@@ -262,6 +264,20 @@ pub enum CreateLiveRuleError {
     /// work. `reason` says what is wrong.
     #[error("rule {:?} does not fit the workspace: {reason}", .rule.as_str())]
     DoesNotFit { rule: RuleName, reason: String },
+    /// The rule was to arm, and it fires an incident that the backend of the environment cannot apply: `incidents`
+    /// lists every such incident, in the order of their kinds. Incidents need a broker, so no such rule arms in
+    /// front of a real cluster. The rule is no live rule either.
+    #[error(
+        "rule {:?} does not arm in environment {:?}: its backend cannot apply {}",
+        .rule.as_str(),
+        .environment.as_str(),
+        listed(.incidents)
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        incidents: Vec<IncidentKind>,
+    },
     /// A store of the workspace could not read what the rule is checked against. `reason` says which store, and what
     /// it said.
     #[error("rule {:?} was not checked: {reason}", .rule.as_str())]
@@ -285,6 +301,20 @@ pub enum UpdateLiveRuleError {
     /// work. `reason` says what is wrong.
     #[error("rule {:?} does not fit the workspace: {reason}", .rule.as_str())]
     DoesNotFit { rule: RuleName, reason: String },
+    /// The live rule is armed, and the change would make it fire an incident that the backend of the environment
+    /// cannot apply: `incidents` lists every such incident, in the order of their kinds. Whoever wants the change
+    /// disarms the rule first.
+    #[error(
+        "rule {:?} is armed in environment {:?}, and was not replaced: its backend cannot apply {}",
+        .rule.as_str(),
+        .environment.as_str(),
+        listed(.incidents)
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        incidents: Vec<IncidentKind>,
+    },
     /// A store of the workspace could not read what the rule is checked against. `reason` says which store, and what
     /// it said.
     #[error("rule {:?} was not checked: {reason}", .rule.as_str())]
@@ -444,6 +474,20 @@ pub enum RuleCommandError {
         environment: EnvironmentName,
         rule: RuleName,
         reason: String,
+    },
+    /// The rule fires an incident that the backend of the environment cannot apply: `incidents` lists every such
+    /// incident, in the order of their kinds. Incidents need a broker, so no such rule arms in front of a real
+    /// cluster. A disarm never fails this way.
+    #[error(
+        "rule {:?} does not arm in environment {:?}: its backend cannot apply {}",
+        .rule.as_str(),
+        .environment.as_str(),
+        listed(.incidents)
+    )]
+    Unsupported {
+        environment: EnvironmentName,
+        rule: RuleName,
+        incidents: Vec<IncidentKind>,
     },
     /// A store of the workspace could not read the rule, or what it names. `reason` says which store, and what it said.
     #[error("rule {:?} was not read: {reason}", .rule.as_str())]
