@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/gaslightmq",
     "crates/gaslightmq_backend",
     "crates/gaslightmq_backend_upstream",
     "crates/gaslightmq_broker",

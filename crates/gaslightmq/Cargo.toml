@@ -1,0 +1,86 @@
+[package]
+name = "gaslightmq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.gaslightmq]
+sans_io_modules = ["error", "files", "settings"]
+
+# One feature per backend and one per crate of a lie kind, so a build can leave one out.
+[features]
+default = ["upstream", "simulated", "refusal"]
+# `Proxy`: a proxy in front of a real cluster.
+upstream = ["gaslightmq_host/upstream", "dep:gaslightmq_backend_upstream"]
+# `Broker`: a proxy in front of a broker in the same process, with the built-in schema registry next to it.
+simulated = [
+    "gaslightmq_host/simulated",
+    "dep:gaslightmq_broker",
+    "dep:gaslightmq_schema",
+    "dep:gaslightmq_schema_registry",
+]
+# The refusal: a rule answers a call with an error code.
+refusal = ["dep:gaslightmq_lie_refusal"]
+
+[dependencies]
+# What a backend says of itself, which the host hands out: the incidents it applies, and why it did not start.
+gaslightmq_backend.workspace = true
+# The configuration of the backend in front of a real cluster.
+gaslightmq_backend_upstream = { workspace = true, optional = true }
+# The properties of a broker that its World does not hold.
+gaslightmq_broker = { workspace = true, optional = true }
+# The definition types, one module per domain, and the operations that the control client sends.
+gaslightmq_control_api.workspace = true
+gaslightmq_control_client.workspace = true
+gaslightmq_control_server.workspace = true
+# The store contract, which the stores of a process keep, whichever they are.
+gaslightmq_definition_api.workspace = true
+# The storage of the recordings that the host is handed, and the configuration of the proxy of an environment.
+gaslightmq_engine.workspace = true
+gaslightmq_host.workspace = true
+gaslightmq_lie_api.workspace = true
+gaslightmq_lie_refusal = { workspace = true, optional = true }
+# How the host reads a ⌘K sentence, which its configuration holds.
+gaslightmq_quick_inject.workspace = true
+# What a recording holds, which the host hands out.
+gaslightmq_recording.workspace = true
+# The codec of a new recording, as `recordings.compression` of `gaslight.yaml` names it.
+gaslightmq_recording_compression.workspace = true
+gaslightmq_recording_segments.workspace = true
+gaslightmq_recording_segments_fs.workspace = true
+# What a preview of a World decodes a record into, and the schemas of a world.
+gaslightmq_schema = { workspace = true, optional = true }
+# The configuration of the built-in schema registry.
+gaslightmq_schema_registry = { workspace = true, optional = true }
+# The sessions of an environment, which the host hands out.
+gaslightmq_session.workspace = true
+# What the traffic of an environment keeps, and its statistics.
+gaslightmq_traffic.workspace = true
+# The path of a file that a world names, which the store of the worlds hands out, and the records of a world.
+gaslightmq_virtual_log.workspace = true
+# The records of a partition of a World, as a consumer reads them.
+gaslightmq_wire.workspace = true
+# The workspace of a process without files: stores in memory.
+gaslightmq_workspace = { workspace = true, features = ["memory"] }
+gaslightmq_workspace_fs.workspace = true
+# The world that a broker starts from, and the store of the worlds.
+gaslightmq_world.workspace = true
+# The bytes of a file that a world names.
+bytes.workspace = true
+# The ID of the run.
+getrandom.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+# The client of a program, which knows the bootstrap address of the proxy and nothing else.
+gaslightmq_kafka_client_native.workspace = true
+# The real cluster behind a proxy.
+gaslightmq_test_kafka.workspace = true
+# The workspace that a test writes for itself.
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
