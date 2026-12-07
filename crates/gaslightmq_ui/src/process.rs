@@ -399,6 +399,14 @@ impl Process {
         }
     }
 
+    /// The control plane answered with the backend of `environment` as it is now: its brokers changed their state,
+    /// which no message of the live stream carries. An answer about an environment that does not run changes nothing.
+    pub fn backend_read(&mut self, environment: &EnvironmentName, backend: BackendStatus) {
+        if let Some(running) = self.running(environment) {
+            running.backend = backend;
+        }
+    }
+
     fn running(&mut self, name: &EnvironmentName) -> Option<&mut RunningEnvironment> {
         self.environments
             .iter_mut()

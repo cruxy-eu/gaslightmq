@@ -79,6 +79,9 @@ pub struct Ui {
     pub selector_from_recording: Signal<Option<SelectorFromCall>>,
     /// The preview of the records of the partition that someone clicked in the World view, which stays between views.
     pub record_preview: Signal<Option<RecordPreview>>,
+    /// Whether a broker that someone switches to down moves its leaders and its coordinators: the checkbox next to
+    /// the brokers, which the Clients board and the World view share.
+    pub failover: Signal<bool>,
     /// Tells the live stream that the UI shows something else.
     changes: Coroutine<Changed>,
     configuration: UiConfiguration,
@@ -319,6 +322,7 @@ pub fn App() -> Element {
     let selector_from_traffic = use_signal(|| None);
     let selector_from_recording = use_signal(|| None);
     let record_preview = use_signal(|| None);
+    let failover = use_signal(|| false);
     let changes = use_coroutine({
         let client = client.clone();
         let configuration = configuration.clone();
@@ -337,6 +341,7 @@ pub fn App() -> Element {
         selector_from_traffic,
         selector_from_recording,
         record_preview,
+        failover,
         changes,
         configuration,
     });

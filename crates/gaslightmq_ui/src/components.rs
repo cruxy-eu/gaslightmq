@@ -38,6 +38,7 @@ pub enum Shape {
     Document,
     Hash,
     Command,
+    Server,
 }
 
 impl Shape {
@@ -80,6 +81,9 @@ impl Shape {
             Shape::Clock => r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>"#,
             Shape::Document => r#"<path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3M6 8h4M6 10.5h4"/>"#,
             Shape::Hash => r#"<path d="M3 6h10.5M2.5 10H13M6.5 2.5 5.5 13.5M10.5 2.5l-1 11"/>"#,
+            Shape::Server => {
+                r#"<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 4.75h.01M5 11.25h.01"/>"#
+            }
             Shape::Command => {
                 r#"<path d="M6 6V4.5a1.5 1.5 0 1 0-1.5 1.5H11.5a1.5 1.5 0 1 0-1.5-1.5V11.5a1.5 1.5 0 1 0 1.5-1.5H4.5A1.5 1.5 0 1 0 6 11.5z"/>"#
             }

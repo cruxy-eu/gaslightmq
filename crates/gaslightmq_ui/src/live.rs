@@ -7,6 +7,7 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::Conditions;
 use gaslightmq_control_api::surface::PresenceId;
 
+use crate::brokers::Backends;
 use crate::clients::ClientList;
 use crate::configuration::UiConfiguration;
 use crate::filter::TrafficFilter;
@@ -83,6 +84,7 @@ pub struct Live {
     recordings: Recordings,
     clients: ClientList,
     world: ShownWorld,
+    backends: Backends,
 }
 
 impl Live {
@@ -105,6 +107,7 @@ impl Live {
             recordings: Recordings::default(),
             clients: ClientList::default(),
             world: ShownWorld::default(),
+            backends: Backends::default(),
         }
     }
 
@@ -273,6 +276,25 @@ impl Live {
         &mut self.world
     }
 
+    /// Which backends the tab reads again, for the state of their brokers.
+    pub fn backends(&self) -> &Backends {
+        &self.backends
+    }
+
+    /// Which backends the tab reads again, to ask for one and to say that the query failed.
+    pub fn backends_mut(&mut self) -> &mut Backends {
+        &mut self.backends
+    }
+
+    /// The control plane answered with the backend of `environment`: the process holds it from here on, with the
+    /// brokers as they are now.
+    pub fn backend_read(&mut self, environment: &EnvironmentName, backend: BackendStatus) {
+        self.backends.read(environment);
+        if let Some(process) = &mut self.process {
+            process.backend_read(environment, backend);
+        }
+    }
+
     /// What a change of `subject` expects: the run of the snapshot, and the revision that the tab shows.
     /// `None` before the first snapshot, and while the process holds no such subject.
     ///
@@ -286,8 +308,8 @@ impl Live {
     }
 
     /// Applies one message of the live stream. The [history](Self::history), the [captures](Self::captures), the
-    /// [journals](Self::journals), the [recordings](Self::recordings), the [clients](Self::clients) and the
-    /// [World](Self::world) follow it too.
+    /// [journals](Self::journals), the [recordings](Self::recordings), the [clients](Self::clients), the
+    /// [World](Self::world) and the [backends](Self::backends) follow it too.
     pub fn apply(&mut self, message: StreamMessage) {
         self.history.apply(&message);
         self.captures.apply(&message);
@@ -295,6 +317,7 @@ impl Live {
         self.recordings.apply(&message);
         self.clients.apply(&message);
         self.world.apply(&message);
+        self.backends.apply(&message);
         match message {
             StreamMessage::Snapshot(state) => {
                 let process = Process::new(state, self.configuration.stats_kept);

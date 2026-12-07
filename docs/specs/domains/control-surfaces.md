@@ -68,14 +68,22 @@ The World view shows the same brokers.
 - **A broker shows its ID, the address of its listener, and its state**: live, unresponsive or down.
   In front of a real cluster it also shows the address of the real broker.
   It shows how many client connections go to it.
+  A broker that is down has no listener, and says so.
+- **The brokers are those of the [backend](../architecture/control-plane.md#the-state-of-a-world) of the environment.**
+  The snapshot brings them, and no message of the stream carries the state of a broker.
+  The UI asks for the backend again whenever the control plane says that the World changed.
 - **In front of a broker, the state is a switch, and a switch is an incident.**
   *Down* applies "broker goes down", *Unresponsive* "broker goes unresponsive", and *Live* "broker comes back",
   each [by hand](../architecture/control-plane.md#an-incident-by-hand).
   A checkbox next to the brokers says whether going down moves leaders and coordinators: the `failover` of the incident.
+  It is off until someone ticks it, and the board and the World view share it.
+  The broker decides whether a switch can happen: one that it rejects, such as *Unresponsive* for a broker that is down, changes nothing, and the UI says why.
 - **In front of a real cluster, there is no switch.**
   Incidents need a broker, so the column shows the brokers of the real cluster as they are, and offers nothing that would change them.
 - **The rules that fire an incident stand in this column**, because an incident is about the cluster and about no client.
-  The column has none in front of a real cluster.
+  A rule fires an incident when its action is one, or names a preset that is one.
+  Such a rule stands here whatever its scope, so nobody drags its card, and no column of a scope has it.
+  The column has none in front of a real cluster: the board says how many there are, and the Rules view has them.
 - **Nothing undoes a switch.**
   What an incident did has happened, and the opposite switch is the way back.
 
@@ -105,6 +113,7 @@ It reads the [state of the World](../architecture/control-plane.md#the-world), a
   The preview opens at the newest records of the partition, and shows a page of them: as many as the UI's configuration says.
   Someone can jump to any offset between the log start and the end.
 - **The left lists the brokers**, as the [Clients view](#brokers) does, each with the number of partitions that it leads.
+  A group whose coordinator is on a broker that is down shows that it has none, in the colour of a failure.
 - **The right lists the consumer groups.**
   A group shows its protocol, its generation or its group epoch, its members and its coordinator, and offers "rebalance", "coordinator moves" and "committed offset reset".
   A coordinator that moves goes to the broker that the World picks, and a committed offset reset asks for the partition and the offset.
