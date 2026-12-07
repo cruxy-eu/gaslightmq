@@ -5,7 +5,7 @@
 //! |---|---|
 //! | [`GaslightMq`] | GaslightMQ in the process of a test: a proxy in front of a real cluster or in front of a broker, and its control plane. It runs for as long as the value lives. |
 //! | [`GaslightMqConfiguration`] | What it runs, where it listens, the workspace it holds, and the world that its broker starts from. |
-//! | [`InFrontOfCluster`], [`InFrontOfBroker`], [`InstanceShape`] | Which of the two a configuration is: it has the words of its shape, so a world is a word of a broker alone. |
+//! | [`InFrontOfCluster`], [`InFrontOfBroker`] | What stands behind the proxy of a configuration: a real cluster, or a broker. A configuration has the words of that, so a world is a word of a broker alone. |
 //! | [`GaslightMqStartError`] | Why it did not start. |
 //! | [`rule!`], [`scenario!`], [`selector!`], [`incident!`], [`world!`] | A definition as a file of a workspace writes it, inside the code of the test. |
 //! | [`RecordingMode`] | How much of each call a recording keeps. |
@@ -160,7 +160,7 @@ mod error;
 mod instance;
 mod world_files;
 
-pub use configuration::{GaslightMqConfiguration, InFrontOfBroker, InFrontOfCluster, InstanceShape};
+pub use configuration::{GaslightMqConfiguration, InFrontOfBroker, InFrontOfCluster};
 pub use error::GaslightMqStartError;
 pub use gaslightmq_control_api::environment::RecordingMode;
 pub use gaslightmq_control_client::{incident, rule, scenario, selector, world};

@@ -25,7 +25,7 @@ use gaslightmq_world::{WorldDefinition, WorldFiles, WorldStore};
 
 use crate::configuration::described;
 use crate::world_files::WithWorldFiles;
-use crate::{GaslightMqConfiguration, GaslightMqStartError, InFrontOfBroker, InstanceShape};
+use crate::{GaslightMqConfiguration, GaslightMqStartError, InFrontOfBroker};
 
 /// The name of a world that a test wrote without one.
 const UNNAMED_WORLD: &str = "world";
@@ -201,13 +201,36 @@ impl<C: WorkspaceContext + 'static> GaslightMq<C> {
     }
 }
 
-impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C, S> {
+impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C> {
+    /// Starts GaslightMQ in the process of the test, on the runtime that the test runs on.
+    ///
+    /// The workspace gets the definitions of the [files](Self::with_workspace) that the test named, and the
+    /// environment of the proxy. The proxy starts with the [configuration](Self::proxy) of its environment, and the
+    /// control plane starts in front of it. The proxy tells every lie that GaslightMQ has.
+    ///
+    /// # Errors
+    ///
+    /// - [`GaslightMqStartError::NoRandomness`] when the test names no run, and the system gives no randomness.
+    /// - [`GaslightMqStartError::WorkspaceUnreadable`] and [`GaslightMqStartError::WorkspaceNotTaken`] when the files
+    ///   of the workspace do not read, or do not fit.
+    /// - [`GaslightMqStartError::EnvironmentNotCreated`] when the workspace does not take the environment: it holds
+    ///   one of its name.
+    /// - [`GaslightMqStartError::ProxyNotStarted`] when the proxy does not reach the cluster, or a broker of the
+    ///   cluster gets no listener.
+    /// - [`GaslightMqStartError::ControlPlaneNotStarted`] when the control plane cannot listen.
+    /// - [`GaslightMqStartError::NotPrepared`] when the instance ran, and did not do what the test declared.
+    pub async fn start(self) -> Result<GaslightMq<C>, GaslightMqStartError> {
+        self.start_from(None).await
+    }
+}
+
+impl<C: WorkspaceContext + 'static> GaslightMqConfiguration<C, InFrontOfBroker> {
     /// Starts GaslightMQ in the process of the test, on the runtime that the test runs on.
     ///
     /// The workspace gets the definitions of the [files](Self::with_workspace) that the test named, the
     /// [world](Self::with_world) that it wrote, and the environment of the proxy. The proxy starts with the
-    /// [configuration](Self::proxy) of its environment, with the broker behind it when it has one, and the control
-    /// plane starts in front of it. The proxy tells every lie that GaslightMQ has.
+    /// [configuration](Self::proxy) of its environment, with the broker behind it, and the control plane starts in
+    /// front of it. The proxy tells every lie that GaslightMQ has.
     ///
     /// # Errors
     ///
@@ -218,11 +241,19 @@ impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C,
     ///   test wrote does not read, or is no start of a World.
     /// - [`GaslightMqStartError::EnvironmentNotCreated`] when the workspace does not take the environment: it holds
     ///   one of its name, or no world of the name that the test named.
-    /// - [`GaslightMqStartError::ProxyNotStarted`] when the proxy does not reach the cluster, or a broker of the
-    ///   cluster gets no listener.
+    /// - [`GaslightMqStartError::ProxyNotStarted`] when the broker does not start from its world, or a broker node of
+    ///   the World gets no listener.
     /// - [`GaslightMqStartError::ControlPlaneNotStarted`] when the control plane cannot listen.
     /// - [`GaslightMqStartError::NotPrepared`] when the instance ran, and did not do what the test declared.
-    pub async fn start(self) -> Result<GaslightMq<C>, GaslightMqStartError> {
+    pub async fn start(mut self) -> Result<GaslightMq<C>, GaslightMqStartError> {
+        let world = self.behind.world.take();
+        self.start_from(world).await
+    }
+}
+
+impl<C: WorkspaceContext + 'static, B> GaslightMqConfiguration<C, B> {
+    /// Starts the instance, whose broker starts from `world` when the test declared one for it.
+    async fn start_from(self, world: Option<WorldToStartFrom>) -> Result<GaslightMq<C>, GaslightMqStartError> {
         let Self {
             proxy: mut configuration,
             run,
@@ -230,7 +261,7 @@ impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C,
             control_plane,
             context,
             workspace,
-            shape,
+            behind: _,
             preparation,
         } = self;
         let run = match run {
@@ -258,7 +289,7 @@ impl<C: WorkspaceContext + 'static, S: InstanceShape> GaslightMqConfiguration<C,
             handed_over.give(&host).await?;
         }
         // The environment names its world, so the workspace holds the world first.
-        if let Some(world) = shape.into_world() {
+        if let Some(world) = world {
             let world = match world {
                 WorldToStartFrom::Named(name) => name,
                 WorldToStartFrom::Written(text) => take_the_world(&host, &text).await?,
