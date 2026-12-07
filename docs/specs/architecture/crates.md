@@ -425,7 +425,7 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 | `kafka_client_api` | What a Kafka client offers to a test, whichever client it is: the producer, consumer and admin traits, one trait per protocol API, and a raw client that sends one request at a fixed version. Every call of a client returns one error, `ClientError`. A broker that refuses a call is the variant that holds the broker's error code, and a failure of the client holds no error code, so a test never takes one for the other. This crate does IO. | `wire`, `kernel` |
 | `kafka_client_native` | Our own Kafka client behind those traits, as three types: a producer, a consumer and an admin. Every instance has its own connections, its own view of the cluster, its own configuration and its own `client.id`, so a fault or a lie reaches one role alone. The consumer is one member of each group it joins, and everything it says about a group travels on connections of its own, so a Fetch that waits never delays a Heartbeat. Each role follows partition leaders, negotiates API versions on every connection, and reports every failure as the `ClientError` of `kafka_client_api`. What a role decides is sans-IO code inside the crate, and the async part only owns sockets and timers. This crate does IO. | `kafka_client_api`, `wire`, `kernel`, `clock` |
 | `test_kafka` | A real Kafka cluster for the tests of this workspace: brokers of the version the workspace tests against, each with an address for the clients of a test, and with a listener of its own for the containers of a network that the test names. Its own handles create topics, write records, read them back and open transactions, with one request at a fixed version each. They share the codec with the client a test is about, and no decision of a client. It starts no GaslightMQ. This crate is [test support](#test-support-crates). This crate does IO. See [a real cluster in a test](#a-real-cluster-in-a-test). | `wire`, `kernel`, `clock` |
-| `gaslightmq` | The facade crate, for a program that runs GaslightMQ as a part of itself: `Proxy`, a proxy in front of a real cluster, `Broker`, a proxy in front of a broker that starts from a world or empty, and `Host`, which starts and stops the environments that its workspace names. Each is a start with named properties and their defaults, those of the flags of `gmq`, and each hands out the host of `host`, through which it does everything. It puts the process together as `gmq` does: it writes the one context of the workspace, files or memory behind the store contract, so the host is one type whichever the program picked, reads `gaslight.yaml` of a workspace once, where the program wins over the file, picks the storage of the recordings and the scratch of the live rules, makes the [ID of the run](identity.md#run), names the lies of its build, and starts the control server in front of the host when the program asks for one, with a client of it. Each start has its error. It re-exports every crate that its user names, as a module, so a user depends on no other crate of the workspace. One feature per backend, `upstream` and `simulated`, and one per crate of a lie kind, `refusal`. This crate does IO. See [the facade](#the-facade). | `host`, `engine`, `backend`, `backend_upstream`, `broker`, `world`, `virtual_log`, `schema`, `schema_registry`, `wire`, `control_api`, `control_client`, `control_server`, `workspace`, `workspace_fs`, `definition_api`, `recording`, `recording_compression`, `recording_segments`, `recording_segments_fs`, `session`, `traffic`, `quick_inject`, `lie_api`, `lie_refusal` |
+| `gaslightmq` | The facade crate, for a program that runs GaslightMQ as a part of itself: `Proxy`, a proxy in front of a real cluster, `Broker`, a proxy in front of a broker that starts from a world or empty, the world being a name of the workspace, the text of `world!` or a definition, and `Host`, which starts and stops the environments that its workspace names. Each is a start with named properties and their defaults, those of the flags of `gmq`, and each hands out the host of `host`, through which it does everything. It puts the process together as `gmq` does: it writes the one context of the workspace, files or memory behind the store contract, so the host is one type whichever the program picked, reads `gaslight.yaml` of a workspace once, when the program names the workspace, so what the program sets afterwards wins, picks the storage of the recordings and the scratch of the live rules, makes the [ID of the run](identity.md#run), names the lies of its build, and starts the control server in front of the host when the program asks for one, with a client of it. Each start has its error. It re-exports every crate that its user names, as a module, so a user depends on no other crate of the workspace. One feature per backend, `upstream` and `simulated`, each of which turns the feature of that name of `host` on, and one per crate of a lie kind, `refusal`. This crate does IO. See [the facade](#the-facade). | `host`, `engine`, `backend`, `backend_upstream`, `broker`, `world`, `virtual_log`, `schema`, `schema_registry`, `wire`, `control_api`, `control_client`, `control_server`, `workspace`, `workspace_fs`, `definition_api`, `recording`, `recording_compression`, `recording_segments`, `recording_segments_fs`, `session`, `traffic`, `quick_inject`, `lie_api`, `lie_refusal` |
 | `gmq` | The binary: `gmq start`, `gmq run`, `gmq init`, `gmq health` and `gmq reload`. It reads the flags, the variables and the files once, `gaslight.yaml` among them, in the [order](storage.md#process-configuration) in which they set a value, and hands the host and the control server their configuration. It writes the context of the workspace, and picks its stores there: files, or memory when there are none. It picks the storage of the recordings the same way: the segment layout on files under `recordings.directory` of the workspace, or the host's in memory without one. It makes the [ID of the run](identity.md#run) from the randomness of the system, and hands it to the host. It names the lies of its build, one feature for each crate of a lie kind. It starts the environments of its start with the host, which keeps them for the [health](control-plane.md#health) of the process. It hands the host the scratch files of a workspace that it may write, and none without a workspace or with a read-only one. It describes the environment of a start that names none from its flags: a proxy in front of a real cluster with `--upstream`, or in front of a broker with `--simulated`, which starts from the world of `--world` or from the empty World, with the built-in schema registry where `--schema-registry-listen` says, and it sets the speed of the clock of a broker from `--clock`. `gmq start` of saved environments, of `--upstream` and of `--simulated`, `gmq run`, `gmq init`, `gmq reload` and `gmq health` are there, with the [flags](storage.md#the-flags-of-gmq) that they take, and so is reading `gaslight.yaml`; `--storage` comes with the storage of a broker. This crate does IO. | `host`, `engine`, `control_server`, `control_client`, `control_api`, `workspace_fs`, `workspace`, `definition_api`, `environment`, `rule`, `recording_compression`, `recording_segments`, `recording_segments_fs`, `lie_api`, `lie_refusal` |
 
 ## The pipeline is sans-IO
@@ -1418,15 +1418,17 @@ A test of an application uses [`test`](#instances-in-a-test), which has the word
 let staging = gaslightmq::Proxy::in_front_of(cluster)
     .listening_on(listeners)
     .with_workspace("gaslight")
+    .await?
     .start()
     .await?;
 
-let fake = gaslightmq::Broker::of(world)
+let fake = gaslightmq::Broker::of(world! { brokers: 3, topics: [{ name: orders, partitions: 3 }] })
     .with_control_plane(address)
     .start()
     .await?;
 
 let host = gaslightmq::Host::in_workspace("gaslight")
+    .await?
     .with_control_plane(address)
     .start()
     .await?;
@@ -1463,13 +1465,19 @@ host.start_environment(&"orders-sim".parse()?).await?;
   With the files of a workspace, the recordings are files below `recordings.directory`, and the live rules are in the [scratch](storage.md#scratch), unless the workspace is read-only.
   Without them, every definition, every recording and every live rule lives in memory.
 - **A workspace brings its settings.**
-  A process reads the [`gaslight.yaml`](storage.md#process-configuration) of its workspace once, when it starts, as `gmq` does.
-  The first one that sets a property wins: the program, the file, and the built-in default.
-  A program sets a property by changing it, so a property that still holds its default takes what the file says.
+  A start reads the [`gaslight.yaml`](storage.md#process-configuration) of a workspace once, when the program names the workspace: `with_workspace` and `Host::in_workspace` wait for the file.
+  They set every property that the file names, as any word of a start sets its property, so the start holds what the file says.
+  Whatever the program changes afterwards wins, and no start compares a property with its default to guess who set it.
+  A program therefore names its workspace first.
+  A file that does not read, or a setting whose value its configuration does not take, is a `WorkspaceSettingsError` there, and no start.
   `environments` and `control.listen` say what `gmq start` starts and where its control plane listens, and the facade reads neither: it starts what the program names, and listens where it is told.
 - **A broker starts from a world of the workspace, from a world of the program, or empty.**
-  `Broker::of` takes the name of a world of the workspace, or a world definition, which the workspace gets when the broker starts, as it gets every definition.
+  `Broker::of` takes a `StartingWorld`: the name of a world of the workspace, the text of a world as `world!` or a file writes it, or a world definition.
+  The workspace gets a world that the program hands over when the broker starts, as it gets every definition, and a text that names no world is `world`.
+  A test declares its world with `WorldToStartFrom` of `control_client`, a name or text, and the facade takes that too: its own type has the definition as well, which no test hands over.
   `Broker::empty` starts from the [empty World](../domains/world.md).
+- **A definition is its YAML in a program too.**
+  The facade re-exports `rule!`, `scenario!`, `selector!`, `incident!` and `world!`, so a program writes a definition as a test does.
 - **A host starts the environments of its workspace by their names.**
   `start_environment` reads the environment from the workspace, and starts it as its file describes it, with the seed and the settings of the recorder that `gaslight.yaml` names.
   The host starts none by itself.
@@ -1478,7 +1486,9 @@ host.start_environment(&"orders-sim".parse()?).await?;
   With it, the facade starts the control server in front of the host, and hands out a client.
 - **It tells the lies of its build.**
   The facade has one feature for each crate of a lie kind and one for each backend, as `gmq` has.
-  `upstream` adds `Proxy` and `simulated` adds `Broker`, and each is the feature of that name of `host`.
+  `upstream` adds `Proxy` and `simulated` adds `Broker`, and each turns the feature of that name of `host` on.
+  The workspace names `host` without its default features, so each crate that builds with it names the backends it runs.
+  `control_server`, `test` and `gmq` name both, until each has the two features of its own.
   `test` tells every lie instead, because a test should not have to pick features.
 - **It re-exports what its user names.**
   The definition types through `control_api`, one module per domain, the control client, the configuration of each part, and the error of every call that it offers.
@@ -1487,7 +1497,7 @@ host.start_environment(&"orders-sim".parse()?).await?;
 - **Each start has its error, named after it.**
   `ProxyStartError`, `BrokerStartError` and `HostStartError` say what did not start, in the words of the facade.
   A proxy and a broker are a host with one environment, so their errors keep the `HostStartError` of the host that did not start.
-  A saved environment that does not start has a `SavedEnvironmentStartError`.
+  A saved environment that does not start has a `SavedEnvironmentStartError`, and a workspace that is not taken a `WorkspaceSettingsError`.
 - **The names follow the words of a test.**
   `in_front_of` and `start` mean what they mean in `test`, so someone who wrote a test reads a program.
 

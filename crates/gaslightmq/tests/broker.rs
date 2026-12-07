@@ -15,7 +15,7 @@ use gaslightmq::journal::ChangeSurface;
 use gaslightmq::kernel::{BrokerId, Offset, PartitionNumber, TopicPartition};
 use gaslightmq::wire::{Offset as WireOffset, Partition, Record};
 use gaslightmq::world::{TopicDefinition, WorldDefinition};
-use gaslightmq::{Broker, WorkspaceFiles};
+use gaslightmq::{Broker, BrokerStartError, WorkspaceFiles, world};
 use gaslightmq_kafka_client_native::{KafkaConsumer, KafkaProducer};
 
 /// The workspace of example 11: its world `orders-world` has three broker nodes, two topics of virtual orders, a
@@ -44,8 +44,21 @@ const AUDIT_LOG: &str = "audit.log";
 /// The world that a program writes itself, and its one topic.
 const AUDIT_WORLD: &str = "audit-world";
 
+/// The world that a program writes inline has no name, so it is called `world`. It has three broker nodes, and its
+/// topic of orders has a replica on each of them.
+const UNNAMED_WORLD: &str = "world";
+const ORDERS: &str = "orders";
+const THREE_NODES: u16 = 3;
+
 /// A topic that no World of a test has until a client names it.
 const PAYMENTS: &str = "payments";
+
+/// The name of the environment of a broker that the program does not name: the default of `Broker`, which is the
+/// one of `gmq start --simulated`.
+const DEFAULT_NAME_OF_A_BROKER: &str = "broker";
+
+/// The partition that the clients of these tests write to and read from, and that the tests read in the World.
+const FIRST_PARTITION: u16 = 0;
 
 /// The address that the listeners of a test listen on, and that its clients connect to.
 const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -73,12 +86,13 @@ async fn a_client_fetches_the_made_up_records_of_a_broker_of_a_world_of_the_work
     let fake = Broker::of(orders_world)
         .listening_on(on_free_ports)
         .with_workspace(example)
+        .await?
         .start()
         .await?;
-    let orders_eu_0 = TopicPartition::new(ORDERS_EU.parse()?, PartitionNumber::from(0));
+    let orders_eu_0 = TopicPartition::new(ORDERS_EU.parse()?, PartitionNumber::from(FIRST_PARTITION));
 
     let made_up = KafkaConsumer::from(fake.bootstrap())
-        .fetch(ORDERS_EU, Partition::new(0), WireOffset::new(0))
+        .fetch(ORDERS_EU, Partition::new(FIRST_PARTITION.into()), WireOffset::new(0))
         .await?;
     // The World of the broker, read through the host that the broker hands out.
     let state = fake.host().world(fake.environment()).await?;
@@ -91,7 +105,7 @@ async fn a_client_fetches_the_made_up_records_of_a_broker_of_a_world_of_the_work
     assert_eq!(first.key.as_deref(), Some(FIRST_ORDER_KEY));
     // The environment is called `broker`, whatever its world is called, and every node of the World is an endpoint
     // of its proxy.
-    assert_eq!(fake.environment().as_str(), "broker");
+    assert_eq!(fake.environment().as_str(), DEFAULT_NAME_OF_A_BROKER);
     let node = |id: u16| Endpoint::Broker(BrokerId::from(id));
     assert_eq!(
         fake.host().endpoints(fake.environment())?,
@@ -133,10 +147,14 @@ async fn a_broker_starts_from_the_world_that_a_program_writes_and_has_a_control_
         .with_timestamp(WRITTEN_AT);
 
     let written = KafkaProducer::from(fake.bootstrap())
-        .send(AUDIT_LOG, Partition::new(0), std::slice::from_ref(&audited))
+        .send(
+            AUDIT_LOG,
+            Partition::new(FIRST_PARTITION.into()),
+            std::slice::from_ref(&audited),
+        )
         .await;
     let read = KafkaConsumer::from(fake.bootstrap())
-        .fetch(AUDIT_LOG, Partition::new(0), WireOffset::new(0))
+        .fetch(AUDIT_LOG, Partition::new(FIRST_PARTITION.into()), WireOffset::new(0))
         .await?;
     // The program drives the clock of the broker through the host.
     let paused = fake
@@ -160,7 +178,7 @@ async fn a_broker_starts_from_the_world_that_a_program_writes_and_has_a_control_
     assert_eq!(told.at, stepped.at);
     // The workspace took the world of the program, and the broker started from it.
     assert_eq!(state.definition.as_deref(), Some(&audit_world));
-    let audit_log_0 = TopicPartition::new(AUDIT_LOG.parse()?, PartitionNumber::from(0));
+    let audit_log_0 = TopicPartition::new(AUDIT_LOG.parse()?, PartitionNumber::from(FIRST_PARTITION));
     let end = state
         .world
         .partition(&audit_log_0)
@@ -184,10 +202,14 @@ async fn a_client_creates_its_topic_in_the_empty_world_of_a_broker() -> anyhow::
 
     // The producer names a topic that is not there, and the broker creates it as a broker of Kafka does.
     let written = KafkaProducer::from(fake.bootstrap())
-        .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&settled))
+        .send(
+            PAYMENTS,
+            Partition::new(FIRST_PARTITION.into()),
+            std::slice::from_ref(&settled),
+        )
         .await;
     let read = KafkaConsumer::from(fake.bootstrap())
-        .fetch(PAYMENTS, Partition::new(0), WireOffset::new(0))
+        .fetch(PAYMENTS, Partition::new(FIRST_PARTITION.into()), WireOffset::new(0))
         .await?;
     let state = fake.host().world(fake.environment()).await?;
 
@@ -203,5 +225,60 @@ async fn a_client_creates_its_topic_in_the_empty_world_of_a_broker() -> anyhow::
     assert_eq!(fake.schema_registry(), None);
 
     fake.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_broker_starts_from_the_world_that_a_program_writes_inline_as_a_test_does() -> anyhow::Result<()> {
+    let on_free_ports = Listeners::new(
+        ListenAddress::new(LOCALHOST, ANY_PORT),
+        BrokerListeners::any_port(LOCALHOST),
+        LOCALHOST.into(),
+    )?;
+    // The world is written as the file of a world writes it, and it names no file and has no name.
+    let fake = Broker::of(world! {
+        brokers: (THREE_NODES),
+        topics: [{ name: orders, partitions: 3, replication: 3 }],
+    })
+    .listening_on(on_free_ports)
+    .start()
+    .await?;
+    let placed = Record::new("placed").with_key("o-1").with_timestamp(WRITTEN_AT);
+
+    let written = KafkaProducer::from(fake.bootstrap())
+        .send(
+            ORDERS,
+            Partition::new(FIRST_PARTITION.into()),
+            std::slice::from_ref(&placed),
+        )
+        .await;
+    let read = KafkaConsumer::from(fake.bootstrap())
+        .fetch(ORDERS, Partition::new(FIRST_PARTITION.into()), WireOffset::new(0))
+        .await?;
+    let state = fake.host().world(fake.environment()).await?;
+
+    assert_eq!(written, Ok(WireOffset::new(0)));
+    assert_eq!(read, [placed.with_offset(WireOffset::new(0))]);
+    // The workspace took the world under the name `world`, and every node of it is an endpoint of the proxy.
+    let named = state.definition.as_deref().map(|world| world.name().as_str());
+    assert_eq!(named, Some(UNNAMED_WORLD));
+    let nodes: Vec<Endpoint> = (1..=THREE_NODES)
+        .map(|id| Endpoint::Broker(BrokerId::from(id)))
+        .collect();
+    assert_eq!(fake.host().endpoints(fake.environment())?[1..], nodes);
+
+    fake.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_world_that_does_not_read_starts_no_broker() -> anyhow::Result<()> {
+    // A world has at least one broker node.
+    let unread = Broker::of(world! { brokers: 0 }).start().await;
+
+    let Err(BrokerStartError::WorldUnreadable { error }) = unread else {
+        anyhow::bail!("a broker started from a world that does not read: {unread:?}");
+    };
+    assert_eq!(error.path.as_deref(), Some("brokers"));
     Ok(())
 }

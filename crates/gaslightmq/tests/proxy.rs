@@ -25,6 +25,13 @@ const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 /// Port 0: the system picks a free port.
 const ANY_PORT: u16 = 0;
 
+/// The name of the environment of a proxy that the program does not name: the default of `Proxy`, which is the one
+/// of `gmq start --upstream`.
+const DEFAULT_NAME_OF_A_PROXY: &str = "proxy";
+
+/// The partition that the client of these tests writes to, and that the tests read in the cluster.
+const FIRST_PARTITION: u32 = 0;
+
 /// When the orders of these tests were placed, in milliseconds since 1970.
 /// A record with a timestamp of its own reads back as it was written.
 const PLACED_AT: i64 = 1_700_000_000_000;
@@ -48,7 +55,11 @@ async fn a_client_produces_through_a_proxy_until_a_rule_of_the_host_refuses_it()
 
     // Nobody armed a rule, so the proxy passes the produce on to the cluster.
     let written = producer
-        .send(orders.name().as_str(), Partition::new(0), std::slice::from_ref(&placed))
+        .send(
+            orders.name().as_str(),
+            Partition::new(FIRST_PARTITION),
+            std::slice::from_ref(&placed),
+        )
         .await;
     // The program arms a rule through the host that the proxy hands out: the client may not write to the topic.
     let refuse = Rule::new(
@@ -63,7 +74,7 @@ async fn a_client_produces_through_a_proxy_until_a_rule_of_the_host_refuses_it()
     let refused = producer
         .send(
             orders.name().as_str(),
-            Partition::new(0),
+            Partition::new(FIRST_PARTITION),
             std::slice::from_ref(&placed_again),
         )
         .await;
@@ -79,7 +90,7 @@ async fn a_client_produces_through_a_proxy_until_a_rule_of_the_host_refuses_it()
     );
     // The cluster holds the first record alone: the refused produce never reached it.
     assert_eq!(
-        orders.partition(0).records().await?,
+        orders.partition(FIRST_PARTITION).records().await?,
         [placed.with_offset(Offset::new(0))]
     );
     assert_eq!(
@@ -89,7 +100,7 @@ async fn a_client_produces_through_a_proxy_until_a_rule_of_the_host_refuses_it()
         })
     );
     // The environment is called `proxy` until the program names it, and it is the one that the host runs.
-    assert_eq!(staging.environment().as_str(), "proxy");
+    assert_eq!(staging.environment().as_str(), DEFAULT_NAME_OF_A_PROXY);
     assert_eq!(staging.host().running(), [staging.environment().clone()]);
     // Nobody asked for a control plane, so none listens.
     assert!(staging.control().is_none());

@@ -3,7 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
-use gaslightmq_control_api::environment::{EnvironmentName, WorkspaceSettings};
+use gaslightmq_control_api::environment::EnvironmentName;
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, ControlPlaneAddress};
 use gaslightmq_control_server::{ControlServer, ControlServerConfiguration};
 use gaslightmq_definition_api::Store;
@@ -15,10 +15,10 @@ use gaslightmq_recording_segments_fs::FileBacking;
 use gaslightmq_workspace::Stores;
 use gaslightmq_workspace_fs::{Access, FileStores, ScratchFiles, SettingsFile};
 
-use crate::error::{HostStartError, SavedEnvironmentStartError};
+use crate::error::{HostStartError, SavedEnvironmentStartError, WorkspaceSettingsError};
 use crate::files::WorkspaceFiles;
 use crate::scratch::WorkspaceScratch;
-use crate::settings::{self, RecordingsConfiguration};
+use crate::settings::{EngineSettings, NamedWorkspace};
 use crate::stores::WorkspaceStores;
 
 /// A process with several environments: it starts and stops the environments that its workspace names.
@@ -35,10 +35,12 @@ use crate::stores::WorkspaceStores;
 /// # async fn main() -> Result<(), SavedEnvironmentStartError> {
 /// let control_plane = "127.0.0.1:7092".parse().expect("a socket address");
 /// let host = gaslightmq::Host::in_workspace("gaslight")
+///     .await
+///     .expect("the settings of the workspace read")
 ///     .with_control_plane(control_plane)
 ///     .start()
 ///     .await
-///     .expect("the workspace reads, and the control plane listens");
+///     .expect("the files of the workspace read, and the control plane listens");
 ///
 /// // The fake cluster of `environments/orders-sim.yaml`, and the proxy in front of staging next to it.
 /// host.start_environment(&"orders-sim".parse().expect("an environment name")).await?;
@@ -54,8 +56,8 @@ pub struct Host {
     /// The host of `gaslightmq_host` that runs the environments.
     running: Arc<gaslightmq_host::Host<WorkspaceStores>>,
     control: Option<ControlPlane>,
-    /// What `gaslight.yaml` of the workspace says, for the environments that start later.
-    settings: WorkspaceSettings,
+    /// What `gaslight.yaml` of the workspace sets in the proxy of an environment that starts later.
+    engines: EngineSettings,
     run: RunId,
 }
 
@@ -67,16 +69,26 @@ struct ControlPlane {
 }
 
 impl Host {
-    /// A host over the files of the workspace in `files`, with every default.
+    /// A host over the files of the workspace in `files`, a directory or [`WorkspaceFiles`], with every default and
+    /// what `gaslight.yaml` of the workspace sets.
     ///
-    /// [`start`](HostStart::start) starts it, and the program changes what it wants to first.
-    pub fn in_workspace(files: impl Into<WorkspaceFiles>) -> HostStart {
-        HostStart {
-            workspace: files.into(),
-            host: HostConfiguration::default(),
+    /// It reads `gaslight.yaml` now, so the start holds what the file says, and what the program changes afterwards
+    /// wins. [`start`](HostStart::start) starts the host.
+    ///
+    /// # Errors
+    ///
+    /// - [`WorkspaceSettingsError::Unreadable`] when `gaslight.yaml` does not read.
+    /// - [`WorkspaceSettingsError::Invalid`] when a setting holds a value that what it configures does not take.
+    pub async fn in_workspace(files: impl Into<WorkspaceFiles>) -> Result<HostStart, WorkspaceSettingsError> {
+        let workspace = named(files.into()).await?;
+        let mut host = HostConfiguration::default();
+        workspace.set_host(&mut host);
+        Ok(HostStart {
+            workspace,
+            host,
             control_plane: None,
             run: None,
-        }
+        })
     }
 
     /// Starts the environment of the workspace with that name, as its file describes it: where its proxy listens,
@@ -104,7 +116,8 @@ impl Host {
             .ok_or_else(|| SavedEnvironmentStartError::NotFound { name: name.clone() })?;
         let mut configuration = EnvironmentConfiguration::new(&environment)
             .map_err(|error| SavedEnvironmentStartError::BuiltWithout { error })?;
-        settings::engine(&mut configuration.engine, &self.settings);
+        // The configuration holds the defaults alone, so what the file names is all that sets a property here.
+        self.engines.set(&mut configuration.engine);
         self.running
             .start(configuration)
             .await
@@ -158,31 +171,32 @@ impl Host {
 
 /// What a [`Host`] starts with: the files of its workspace, what holds for every environment, and its control plane.
 ///
-/// [`Host::in_workspace`] makes one with every default, and [`start`](Self::start) starts it.
-/// With a workspace, the process reads its `gaslight.yaml` once: a property that the program left at its default
-/// takes what the file says, and a property that the program changed stays as it is.
+/// [`Host::in_workspace`] makes one, with every default and what `gaslight.yaml` of the workspace sets, and
+/// [`start`](Self::start) starts it. The file was read when the program named the workspace, so each property
+/// holds what the file says, and what the program changes afterwards wins.
 ///
-/// ```
+/// ```no_run
+/// use gaslightmq::WorkspaceSettingsError;
 /// use gaslightmq::clock::TimeSpan;
-/// use gaslightmq::workspace_fs::Access;
 ///
-/// let mut start = gaslightmq::Host::in_workspace("gaslight");
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), WorkspaceSettingsError> {
+/// let start = gaslightmq::Host::in_workspace("gaslight").await?;
 ///
 /// // No control plane, until the program asks for one.
 /// assert_eq!(start.control_plane, None);
 /// let mut start = start.with_control_plane("127.0.0.1:7092".parse().expect("a socket address"));
 ///
-/// // A ⌘K sentence that names no delay means 750 ms, and an edit waits in memory until someone saves.
+/// // A ⌘K sentence that names no delay means 750 ms, whatever the workspace says of anything else.
 /// start.host.quick_inject.default_delay = TimeSpan::from_millis(750);
-/// start.workspace.access = Some(Access::WriteOnSave);
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HostStart {
-    /// Ours. Required.
-    ///
-    /// The files of the workspace, and whether the process writes them.
-    pub workspace: WorkspaceFiles,
+    /// The workspace that the program named: its files, and what its `gaslight.yaml` says.
+    workspace: NamedWorkspace,
     /// Ours. Default: the defaults of a host, with `traffic.client_topics` and `world.preview_records` of
     /// `gaslight.yaml`.
     ///
@@ -200,25 +214,23 @@ pub struct HostStart {
 }
 
 impl HostStart {
-    /// The same start, with a control plane and the UI on `listen`.
+    /// The same start, with a control plane and the UI on `listen`, with every default and what `gaslight.yaml` of
+    /// the workspace says of its pings and of the grace of a presence.
     ///
     /// Without it, the process serves no control plane, and the program drives the host with calls.
     #[must_use]
     pub fn with_control_plane(mut self, listen: SocketAddr) -> Self {
-        self.control_plane = Some(control_plane_on(listen));
+        self.control_plane = Some(control_plane_on(listen, Some(&self.workspace)));
         self
     }
 
     /// Starts the host, on the runtime that the program runs on, with no environment.
     ///
-    /// It reads `gaslight.yaml` and the files of the workspace, keeps the recordings below `recordings.directory`
-    /// of the workspace, and starts the control plane when the program asked for one.
-    /// It tells the lies of its build.
+    /// It reads the files of the workspace, keeps the recordings below `recordings.directory` of the workspace, and
+    /// starts the control plane when the program asked for one. It tells the lies of its build.
     ///
     /// # Errors
     ///
-    /// - [`HostStartError::SettingsUnreadable`] when `gaslight.yaml` does not read.
-    /// - [`HostStartError::InvalidSetting`] when a setting holds a value that what it configures does not take.
     /// - [`HostStartError::WorkspaceUnreadable`] when a file of the workspace does not read.
     /// - [`HostStartError::NoRandomness`] when the program names no run, and the system gives no randomness.
     /// - [`HostStartError::ControlPlaneNotStarted`] when the control plane cannot listen.
@@ -239,34 +251,50 @@ impl HostStart {
     }
 }
 
-/// The control server of a process that listens on `listen`, with every default.
-pub(crate) fn control_plane_on(listen: SocketAddr) -> ControlServerConfiguration {
+/// The workspace in `files`, with what its `gaslight.yaml` says: the file is read once, here.
+pub(crate) async fn named(files: WorkspaceFiles) -> Result<NamedWorkspace, WorkspaceSettingsError> {
+    let settings = SettingsFile::in_workspace(&files.directory)
+        .read()
+        .await
+        .map_err(|error| WorkspaceSettingsError::Unreadable {
+            directory: files.directory.clone(),
+            error,
+        })?;
+    NamedWorkspace::new(files, &settings)
+}
+
+/// The control server of a process that listens on `listen`, with every default, and with what `gaslight.yaml` of
+/// the workspace says, when the program named one.
+pub(crate) fn control_plane_on(listen: SocketAddr, workspace: Option<&NamedWorkspace>) -> ControlServerConfiguration {
     let mut control_plane = ControlServerConfiguration::default();
     control_plane.listen = listen;
+    if let Some(workspace) = workspace {
+        workspace.set_control_plane(&mut control_plane);
+    }
     control_plane
 }
 
 /// What the facade puts a process together from, whichever of its three types starts it.
 pub(crate) struct Process {
-    /// The files of the workspace, or `None` for a workspace in memory.
-    pub(crate) workspace: Option<WorkspaceFiles>,
+    /// The workspace that the program named, or `None` for a workspace in memory.
+    pub(crate) workspace: Option<NamedWorkspace>,
     pub(crate) host: HostConfiguration,
     pub(crate) control_plane: Option<ControlServerConfiguration>,
     pub(crate) run: Option<RunId>,
 }
 
 impl Process {
-    /// Puts the host of the process together, as `gmq` does: it reads `gaslight.yaml`, opens the stores of the
-    /// workspace, files or memory, picks the storage of the recordings and the scratch of the live rules, and makes
-    /// the ID of the run. Nothing listens yet.
+    /// Puts the host of the process together, as `gmq` does: it opens the stores of the workspace, files or memory,
+    /// picks the storage of the recordings and the scratch of the live rules, and makes the ID of the run.
+    /// Nothing listens yet.
     pub(crate) async fn assemble(self) -> Result<Assembled, HostStartError> {
         let Self {
             workspace,
-            mut host,
-            mut control_plane,
+            host,
+            control_plane,
             run,
         } = self;
-        let Some(files) = workspace else {
+        let Some(workspace) = workspace else {
             // Without a workspace, every definition, every recording and every live rule lives in memory.
             let run = run.map_or_else(random_run, Ok)?;
             return Ok(Assembled {
@@ -277,24 +305,18 @@ impl Process {
                     run,
                 )),
                 control_plane,
-                settings: WorkspaceSettings::default(),
+                engines: EngineSettings::default(),
                 run,
             });
         };
 
-        let directory = files.directory.clone();
-        let settings = SettingsFile::in_workspace(&directory).read().await.map_err(|error| {
-            HostStartError::SettingsUnreadable {
-                directory: directory.clone(),
-                error,
-            }
-        })?;
-        settings::host(&mut host, &settings)?;
-        if let Some(control_plane) = &mut control_plane {
-            settings::control_plane(control_plane, &settings)?;
-        }
-        let recordings = RecordingsConfiguration::new(&directory, &settings.recordings)?;
-        let access = settings::access(&files, &settings);
+        let NamedWorkspace {
+            directory,
+            access,
+            recordings,
+            engines,
+            ..
+        } = workspace;
         let stores =
             FileStores::open(directory.clone(), access)
                 .await
@@ -318,7 +340,7 @@ impl Process {
         Ok(Assembled {
             host: Arc::new(assembled),
             control_plane,
-            settings,
+            engines,
             run,
         })
     }
@@ -328,8 +350,8 @@ impl Process {
 pub(crate) struct Assembled {
     pub(crate) host: Arc<gaslightmq_host::Host<WorkspaceStores>>,
     control_plane: Option<ControlServerConfiguration>,
-    /// What `gaslight.yaml` of the workspace says, or every default without a workspace.
-    pub(crate) settings: WorkspaceSettings,
+    /// What `gaslight.yaml` of the workspace sets in the proxy of an environment, or nothing without a workspace.
+    engines: EngineSettings,
     run: RunId,
 }
 
@@ -340,7 +362,7 @@ impl Assembled {
         let Self {
             host,
             control_plane,
-            settings,
+            engines,
             run,
         } = self;
         let control = match control_plane {
@@ -359,7 +381,7 @@ impl Assembled {
         Ok(Host {
             running: host,
             control,
-            settings,
+            engines,
             run,
         })
     }

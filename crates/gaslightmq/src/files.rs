@@ -28,6 +28,7 @@ pub struct WorkspaceFiles {
     /// The directory of the workspace: `--workspace` of `gmq`.
     pub directory: PathBuf,
     /// Ours. Default: none, which is what `write_back` of `gaslight.yaml` says, or a write with each change.
+    /// What the program says here wins over the file.
     ///
     /// Whether the stores of the workspace write back to its files, and when: `--read-only` and `--write-back` of
     /// `gmq`. A read-only workspace is read and never written, and its live rules live in memory alone.

@@ -14,9 +14,10 @@ use gaslightmq_host::{BackendConfiguration, HostConfiguration, RunId};
 
 use crate::described::{self, bootstrap_of, configured, held_by_the_workspace};
 use crate::error::ProxyStartError;
+use crate::error::WorkspaceSettingsError;
 use crate::files::WorkspaceFiles;
-use crate::process::{Host, Process, control_plane_on};
-use crate::settings;
+use crate::process::{Host, Process, control_plane_on, named};
+use crate::settings::NamedWorkspace;
 use crate::stores::WorkspaceStores;
 
 /// The name of the environment of a proxy, until the program says another: the one of `gmq start --upstream`.
@@ -47,6 +48,8 @@ const PROXY: &str = "proxy";
 /// let staging = gaslightmq::Proxy::in_front_of(cluster)
 ///     .listening_on(listeners)
 ///     .with_workspace("gaslight")
+///     .await
+///     .expect("the settings of the workspace read")
 ///     .start()
 ///     .await?;
 ///
@@ -131,8 +134,8 @@ impl Proxy {
 ///
 /// [`Proxy::in_front_of`] makes one with every default, and [`start`](Self::start) starts it.
 /// The defaults are those of the flags of `gmq`, and not the free ports of a test.
-/// With a workspace, the process reads its `gaslight.yaml` once: a property that the program left at its default
-/// takes what the file says, and a property that the program changed stays as it is.
+/// A start reads the `gaslight.yaml` of a workspace when the program [names](Self::with_workspace) it, and holds what
+/// the file says from then on, so what the program changes afterwards wins.
 ///
 /// ```
 /// use gaslightmq::clock::TimeSpan;
@@ -171,11 +174,8 @@ pub struct ProxyStart {
     /// How much of a call a recording of the environment keeps. A real cluster can carry production-like data, so a
     /// recording drops the keys, the values and the headers of records until the program says otherwise.
     pub recording: RecordingMode,
-    /// Ours. Default: none, a workspace in memory.
-    ///
-    /// The files of the workspace, and whether the process writes them. Without them, every definition, every
-    /// recording and every live rule lives in memory, and goes with the process.
-    pub workspace: Option<WorkspaceFiles>,
+    /// The workspace that the program named, with what its `gaslight.yaml` says, or none for a workspace in memory.
+    workspace: Option<NamedWorkspace>,
     /// Ours. Default: the defaults of a host, with `traffic.client_topics` and `world.preview_records` of
     /// `gaslight.yaml`.
     ///
@@ -211,19 +211,39 @@ impl ProxyStart {
         self
     }
 
-    /// The same start, over the files of the workspace in `files`: a directory, or [`WorkspaceFiles`].
-    #[must_use]
-    pub fn with_workspace(mut self, files: impl Into<WorkspaceFiles>) -> Self {
-        self.workspace = Some(files.into());
-        self
+    /// The same start, over the files of the workspace in `files`, a directory or [`WorkspaceFiles`], with what
+    /// `gaslight.yaml` of the workspace sets.
+    ///
+    /// It reads `gaslight.yaml` now, and sets every property that the file names: the seed and the settings of the
+    /// recorder of the [engine](Self::engine), what the traffic of the [host](Self::host) keeps and how many records
+    /// a preview holds, and the pings and the grace of the [control plane](Self::control_plane).
+    /// A word of a start sets its property, and the last one wins: what the program changes afterwards stays, and
+    /// what it set before, where the file names it, does not. So a program names its workspace first.
+    /// Without a workspace, every definition, every recording and every live rule lives in memory, and goes with
+    /// the process.
+    ///
+    /// # Errors
+    ///
+    /// - [`WorkspaceSettingsError::Unreadable`] when `gaslight.yaml` does not read.
+    /// - [`WorkspaceSettingsError::Invalid`] when a setting holds a value that what it configures does not take.
+    pub async fn with_workspace(mut self, files: impl Into<WorkspaceFiles>) -> Result<Self, WorkspaceSettingsError> {
+        let workspace = named(files.into()).await?;
+        workspace.engines.set(&mut self.engine);
+        workspace.set_host(&mut self.host);
+        if let Some(control_plane) = &mut self.control_plane {
+            workspace.set_control_plane(control_plane);
+        }
+        self.workspace = Some(workspace);
+        Ok(self)
     }
 
-    /// The same start, with a control plane and the UI on `listen`.
+    /// The same start, with a control plane and the UI on `listen`, with every default and what `gaslight.yaml` of
+    /// the workspace says of its pings and of the grace of a presence.
     ///
     /// Without it, the process serves no control plane, and the program drives the host with calls.
     #[must_use]
     pub fn with_control_plane(mut self, listen: SocketAddr) -> Self {
-        self.control_plane = Some(control_plane_on(listen));
+        self.control_plane = Some(control_plane_on(listen, self.workspace.as_ref()));
         self
     }
 
@@ -232,8 +252,8 @@ impl ProxyStart {
     ///
     /// # Errors
     ///
-    /// - [`ProxyStartError::HostNotStarted`] when the workspace or its `gaslight.yaml` does not read, the system
-    ///   gives no randomness for the run, or the control plane cannot listen.
+    /// - [`ProxyStartError::HostNotStarted`] when a file of the workspace does not read, the system gives no
+    ///   randomness for the run, or the control plane cannot listen.
     /// - [`ProxyStartError::WorkspaceNotRead`] when the environments of the workspace could not be read.
     /// - [`ProxyStartError::NameTaken`] when the workspace holds an environment of the name of the proxy.
     /// - [`ProxyStartError::ProxyNotStarted`] when the proxy does not reach the cluster, a listener is taken, or a
@@ -241,7 +261,7 @@ impl ProxyStart {
     pub async fn start(self) -> Result<Proxy, ProxyStartError> {
         let Self {
             name,
-            mut engine,
+            engine,
             backend,
             recording,
             workspace,
@@ -266,7 +286,6 @@ impl ProxyStart {
             return Err(ProxyStartError::NameTaken { name });
         }
 
-        settings::engine(&mut engine, &assembled.settings);
         let mut configuration = configured(name.clone(), in_front_of(&backend, engine.listeners.clone()));
         configuration.engine = engine;
         configuration.backend = BackendConfiguration::Upstream(backend);

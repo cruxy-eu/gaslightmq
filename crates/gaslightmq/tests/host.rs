@@ -23,7 +23,7 @@ use gaslightmq::rule::Rule;
 use gaslightmq::selector::{Condition, Conditions};
 use gaslightmq::wire::{Offset as WireOffset, Partition, Record};
 use gaslightmq::workspace_fs::ScratchFiles;
-use gaslightmq::{Broker, BrokerStartError, Host, HostStartError, SavedEnvironmentStartError};
+use gaslightmq::{Broker, BrokerStartError, Host, HostStartError, SavedEnvironmentStartError, WorkspaceSettingsError};
 use gaslightmq_kafka_client_native::{KafkaConsumer, KafkaProducer};
 
 /// Example 02: a world whose topic `orders` holds a hundred million orders that the broker makes up.
@@ -66,7 +66,9 @@ proxy:
     advertise: 127.0.0.1
 ";
 
-/// A saved environment with the name that a broker of the facade takes, until the program names another.
+/// The name of the environment of a broker that the program does not name: the default of `Broker`, which is the
+/// one of `gmq start --simulated`. And a saved environment of that name.
+const DEFAULT_NAME_OF_A_BROKER: &str = "broker";
 const BROKER_FILE: &str = "\
 name: broker
 broker: {}
@@ -83,21 +85,37 @@ const STAGING_PROXY: &str = "staging-proxy";
 /// A topic that no World of a test has until a client names it.
 const PAYMENTS: &str = "payments";
 
-/// The settings of a workspace: its recordings are below `captures`, and a preview of a partition holds two records.
+/// The settings of a workspace: its recordings are below `captures`, a preview of a partition holds two records,
+/// and the traffic keeps twenty topics for each client.
 const SETTINGS: &str = "\
 recordings:
   directory: captures
 world:
   preview_records: 2
+traffic:
+  client_topics: 20
 ";
 const CAPTURES: &str = "captures";
 const RECORDS_OF_A_PREVIEW: usize = 2;
+const CLIENT_TOPICS_OF_THE_FILE: usize = 20;
+
+/// The topics that the traffic keeps for each client when no file says so: the default of the traffic.
+const CLIENT_TOPICS_BY_DEFAULT: usize = 100;
+
+/// The partition that the clients of these tests write to and read from, and that the tests read in the World.
+const FIRST_PARTITION: u16 = 0;
 
 /// How many records a program asks a preview for, which is more than the settings give.
 const TEN_RECORDS: u32 = 10;
 
 /// Settings with a key that `gaslight.yaml` does not know.
 const SETTINGS_WITH_AN_UNKNOWN_KEY: &str = "sead: 1337\n";
+
+/// The file of an environment that does not read: a broker never stands alone.
+const ENVIRONMENT_WITHOUT_A_PROXY: &str = "\
+name: orders-sim
+broker: {}
+";
 
 /// The address that the listeners of a test listen on, and that its clients connect to.
 const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -126,6 +144,7 @@ async fn a_host_starts_and_stops_the_environments_that_its_workspace_names() -> 
     let on_a_free_port = SocketAddr::new(LOCALHOST, ANY_PORT);
 
     let host = Host::in_workspace(directory)
+        .await?
         .with_control_plane(on_a_free_port)
         .start()
         .await?;
@@ -142,7 +161,7 @@ async fn a_host_starts_and_stops_the_environments_that_its_workspace_names() -> 
         .address_of(&orders_sim, Endpoint::Bootstrap)?
         .expect("the bootstrap endpoint of the proxy is open");
     let made_up = KafkaConsumer::from(bootstrap)
-        .fetch(ORDERS, Partition::new(0), WireOffset::new(0))
+        .fetch(ORDERS, Partition::new(FIRST_PARTITION.into()), WireOffset::new(0))
         .await?;
     // The World of each environment, read through the host that the facade hands out.
     let orders_world = host.host().world(&orders_sim).await?;
@@ -206,9 +225,9 @@ async fn a_workspace_brings_its_settings_and_keeps_its_recordings_and_its_live_r
     std::fs::write(directory.join("environments/orders-sim.yaml"), ORDERS_SIM_FILE)?;
     std::fs::write(directory.join("gaslight.yaml"), SETTINGS)?;
     let orders_sim: EnvironmentName = ORDERS_SIM.parse()?;
-    let orders_0 = TopicPartition::new(ORDERS.parse()?, PartitionNumber::from(0));
+    let orders_0 = TopicPartition::new(ORDERS.parse()?, PartitionNumber::from(FIRST_PARTITION));
 
-    let host = Host::in_workspace(directory).start().await?;
+    let host = Host::in_workspace(directory).await?.start().await?;
     host.start_environment(&orders_sim).await?;
     let bootstrap = host
         .host()
@@ -227,7 +246,11 @@ async fn a_workspace_brings_its_settings_and_keeps_its_recordings_and_its_live_r
         .await?;
     let settled = Record::new("settled").with_key("p-1").with_timestamp(WRITTEN_AT);
     KafkaProducer::from(bootstrap)
-        .send(PAYMENTS, Partition::new(0), std::slice::from_ref(&settled))
+        .send(
+            PAYMENTS,
+            Partition::new(FIRST_PARTITION.into()),
+            std::slice::from_ref(&settled),
+        )
         .await?;
     host.host().stop_recording(&orders_sim).await?;
     let recorded = host.host().recordings().await?;
@@ -257,24 +280,69 @@ async fn a_workspace_brings_its_settings_and_keeps_its_recordings_and_its_live_r
 }
 
 #[tokio::test]
-async fn a_workspace_that_does_not_read_starts_no_host() -> anyhow::Result<()> {
+async fn a_start_holds_what_the_settings_say_and_what_the_program_sets_afterwards_wins() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let directory = workspace.path();
+    std::fs::write(directory.join("gaslight.yaml"), SETTINGS)?;
+
+    // The file is read when the program names the workspace, so the start holds what it says.
+    let as_the_file_says = Broker::empty().with_workspace(directory).await?;
+    // The program sets the default again, which is no property that it left alone: it wins over the file.
+    let mut as_the_program_says = as_the_file_says.clone();
+    as_the_program_says.host.traffic.client_topics = CLIENT_TOPICS_BY_DEFAULT;
+    // A program without a workspace has the default of every property.
+    let without_a_workspace = Broker::empty();
+
+    assert_eq!(as_the_file_says.host.traffic.client_topics, CLIENT_TOPICS_OF_THE_FILE);
+    assert_eq!(as_the_program_says.host.traffic.client_topics, CLIENT_TOPICS_BY_DEFAULT);
+    assert_eq!(without_a_workspace.host.traffic.client_topics, CLIENT_TOPICS_BY_DEFAULT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_whose_settings_do_not_read_is_not_taken() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let directory = workspace.path();
     std::fs::write(directory.join("gaslight.yaml"), SETTINGS_WITH_AN_UNKNOWN_KEY)?;
 
-    let unread = Host::in_workspace(directory).start().await;
+    let unread = Host::in_workspace(directory).await;
 
-    let Err(HostStartError::SettingsUnreadable {
+    let Err(WorkspaceSettingsError::Unreadable {
         directory: named,
         error,
     }) = unread
     else {
-        anyhow::bail!("a host started with settings that do not read: {unread:?}");
+        anyhow::bail!("a start took a workspace whose settings do not read: {unread:?}");
     };
     assert_eq!(named, directory);
     // The error names the file below the workspace, and the key that does not read.
     assert_eq!(error.file, Path::new("gaslight.yaml"));
     assert!(error.reason.contains("sead"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_whose_files_do_not_read_starts_no_host() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let directory = workspace.path();
+    std::fs::create_dir(directory.join("environments"))?;
+    std::fs::write(
+        directory.join("environments/orders-sim.yaml"),
+        ENVIRONMENT_WITHOUT_A_PROXY,
+    )?;
+
+    let unread = Host::in_workspace(directory).await?.start().await;
+
+    let Err(HostStartError::WorkspaceUnreadable {
+        directory: named,
+        error,
+    }) = unread
+    else {
+        anyhow::bail!("a host started over files that do not read: {unread:?}");
+    };
+    assert_eq!(named, directory);
+    let files: Vec<&Path> = error.errors.iter().map(|error| error.file.as_path()).collect();
+    assert_eq!(files, [Path::new("environments/orders-sim.yaml")]);
     Ok(())
 }
 
@@ -285,12 +353,12 @@ async fn a_broker_takes_no_name_of_an_environment_of_its_workspace() -> anyhow::
     std::fs::create_dir(directory.join("environments"))?;
     std::fs::write(directory.join("environments/broker.yaml"), BROKER_FILE)?;
 
-    let taken = Broker::empty().with_workspace(directory).start().await;
+    let taken = Broker::empty().with_workspace(directory).await?.start().await;
 
     assert_eq!(
         taken.map(|broker| broker.environment().clone()),
         Err(BrokerStartError::NameTaken {
-            name: "broker".parse()?
+            name: DEFAULT_NAME_OF_A_BROKER.parse()?
         })
     );
     Ok(())

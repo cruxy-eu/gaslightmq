@@ -41,6 +41,7 @@ gaslightmq_control_server.workspace = true
 gaslightmq_definition_api.workspace = true
 # The storage of the recordings that the host is handed, and the configuration of the proxy of an environment.
 gaslightmq_engine.workspace = true
+# Its backends are the features `upstream` and `simulated` of this crate.
 gaslightmq_host.workspace = true
 gaslightmq_lie_api.workspace = true
 gaslightmq_lie_refusal = { workspace = true, optional = true }
@@ -67,8 +68,9 @@ gaslightmq_wire.workspace = true
 # The workspace of a process without files: stores in memory.
 gaslightmq_workspace = { workspace = true, features = ["memory"] }
 gaslightmq_workspace_fs.workspace = true
-# The world that a broker starts from, and the store of the worlds.
-gaslightmq_world.workspace = true
+# The world that a broker starts from, read as the file of a world is read when the program writes it as text, and
+# the store of the worlds.
+gaslightmq_world = { workspace = true, features = ["serde"] }
 # The bytes of a file that a world names.
 bytes.workspace = true
 # The ID of the run.

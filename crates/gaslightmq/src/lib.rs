@@ -6,23 +6,28 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`Proxy`], [`ProxyStart`] | One environment: a proxy in front of a real cluster, and what it starts with. |
-//! | [`Broker`], [`BrokerStart`], [`WorldToStartFrom`] | One environment: a proxy with a broker behind it, started from a world or empty, what it starts with, and the world that it starts from. |
+//! | [`Broker`], [`BrokerStart`], [`StartingWorld`] | One environment: a proxy with a broker behind it, started from a world or empty, what it starts with, and the world that it starts from: a name, the text of [`world!`], or a definition. |
 //! | [`Host`], [`HostStart`] | A process with several environments: it starts and stops the environments that its workspace names. And what it starts with. |
 //! | [`WorkspaceFiles`] | The files of the workspace that a process holds, and whether it writes them. |
 //! | [`WorkspaceStores`], [`DefinitionStore`] | The stores of the workspace of a process, files or memory, and the store of one kind of definition. |
 //! | [`ProxyStartError`], [`BrokerStartError`], [`HostStartError`], [`SavedEnvironmentStartError`] | Why a proxy, a broker, a host or a saved environment did not start. |
+//! | [`WorkspaceSettingsError`] | Why a start did not take the workspace that the program named. |
+//! | [`rule!`], [`scenario!`], [`selector!`], [`incident!`], [`world!`] | A definition as a file of a workspace writes it, inside the code of the program. |
 //!
 //! ```no_run
 //! use gaslightmq::BrokerStartError;
+//! use gaslightmq::clock::Speed;
 //! use gaslightmq::journal::ChangeSurface;
-//! use gaslightmq::world::{TopicDefinition, WorldDefinition};
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> Result<(), BrokerStartError> {
-//! // A fake cluster with one topic, which holds what the clients of the program produce.
-//! let audit_world = WorldDefinition::new("audit-world".parse().expect("a world name"))
-//!     .with_topic(TopicDefinition::new("audit.log".parse().expect("a topic name")));
-//! let fake = gaslightmq::Broker::of(audit_world).start().await?;
+//! // A fake cluster of three broker nodes, written as the file of a world writes it.
+//! let fake = gaslightmq::Broker::of(gaslightmq::world! {
+//!     brokers: 3,
+//!     topics: [{ name: orders, partitions: 3, replication: 3 }],
+//! })
+//! .start()
+//! .await?;
 //!
 //! // The clients of the program connect here.
 //! let bootstrap = fake.bootstrap();
@@ -31,10 +36,10 @@
 //! // Everything else goes through the host: the clock of the broker stands still from now on.
 //! let paused = fake
 //!     .host()
-//!     .set_clock_speed(fake.environment(), gaslightmq::clock::Speed::PAUSED, ChangeSurface::Api)
+//!     .set_clock_speed(fake.environment(), Speed::PAUSED, ChangeSurface::Api)
 //!     .await
 //!     .expect("the environment has a broker");
-//! assert_eq!(paused.speed, gaslightmq::clock::Speed::PAUSED);
+//! assert_eq!(paused.speed, Speed::PAUSED);
 //!
 //! fake.stop().await;
 //! # Ok(())
@@ -54,11 +59,11 @@
 //!   read-only. A start that names none keeps all of them in memory, and they go with the process.
 //!   Either way the host holds its workspace over [`WorkspaceStores`], so it is one type.
 //! - **A workspace brings its settings.**
-//!   A process reads the `gaslight.yaml` of its workspace once, when it starts. The first one that sets a property
-//!   wins: the program, the file, and the built-in default. A program sets a property by changing it, so a property
-//!   that still holds its default takes what the file says. `environments` and `control.listen` say what `gmq start`
-//!   starts and where its control plane listens: the facade starts what the program names, and listens where it is
-//!   told.
+//!   A start reads the `gaslight.yaml` of a workspace when the program names it, with `with_workspace` or
+//!   [`Host::in_workspace`], and sets every property that the file names then. So the start holds what the file
+//!   says, and whatever the program changes afterwards wins: a program names its workspace first.
+//!   `environments` and `control.listen` say what `gmq start` starts and where its control plane listens: the facade
+//!   starts what the program names, and listens where it is told.
 //! - **It listens where it is told.**
 //!   Its defaults are those of the flags of `gmq`, and not the free ports of a test.
 //! - **It has a control plane when it is asked for one.**
@@ -77,8 +82,8 @@
 //!
 //! | Module | Holds |
 //! |---|---|
-//! | [`call`], [`clock`], [`environment`], [`field`], [`incident`], [`journal`], [`kernel`], [`lie`], [`rule`], [`scenario`], [`selector`], [`surface`], [`trigger`] | The definition types and the vocabulary, one module per domain, as the control plane names them. |
-//! | [`world`], [`virtual_log`], [`schema`] | The world definition, the World, the records and the templates of a world, and its schemas. |
+//! | [`call`], [`clock`], [`environment`], [`field`], [`incident`](mod@incident), [`journal`], [`kernel`], [`lie`], [`rule`](mod@rule), [`scenario`](mod@scenario), [`selector`](mod@selector), [`surface`], [`trigger`] | The definition types and the vocabulary, one module per domain, as the control plane names them. |
+//! | [`world`](mod@world), [`virtual_log`], [`schema`] | The world definition, the World, the records and the templates of a world, and its schemas. |
 //! | [`control_api`], [`control_client`], [`control_server`] | The operations of the control plane, the client that sends them, and the configuration of the server. |
 //! | [`host`], [`engine`], [`backend`], [`backend_upstream`], [`broker`], [`schema_registry`], [`traffic`], [`quick_inject`] | The host and the configuration of each part, with the error of every call. |
 //! | [`workspace`], [`workspace_fs`], [`definition_api`] | The workspace and its revisions, the access to its files, and the store contract. |
@@ -90,9 +95,10 @@
 //!
 //! | What fails | Error | What is wrong |
 //! |---|---|---|
-//! | [`HostStart::start`] | [`HostStartError`] | `gaslight.yaml` or a file of the workspace does not read, a setting holds a value that what it configures does not take, the system gives no randomness for the run, or the control plane cannot listen. |
+//! | [`Host::in_workspace`], [`ProxyStart::with_workspace`], [`BrokerStart::with_workspace`] | [`WorkspaceSettingsError`] | `gaslight.yaml` does not read, or a setting holds a value that what it configures does not take. |
+//! | [`HostStart::start`] | [`HostStartError`] | A file of the workspace does not read, the system gives no randomness for the run, or the control plane cannot listen. |
 //! | [`ProxyStart::start`] | [`ProxyStartError`] | Its host did not start, the workspace holds an environment of its name or could not be asked, or the proxy did not start. |
-//! | [`BrokerStart::start`] | [`BrokerStartError`] | Its host did not start, the workspace holds an environment of its name or could not be asked, the workspace did not take the world of the program, or the broker or its proxy did not start. |
+//! | [`BrokerStart::start`] | [`BrokerStartError`] | Its host did not start, the workspace holds an environment of its name or could not be asked, the world that the program wrote does not read, the workspace did not take the world of the program, or the broker or its proxy did not start. |
 //! | [`Host::start_environment`] | [`SavedEnvironmentStartError`] | The workspace could not be read or has no environment of the name, the build does not run what stands behind its proxy, or the environment did not start. |
 //! | [`Host::stop_environment`] | [`NotRunningError`](host::NotRunningError) | No environment of that name runs. |
 //!
@@ -115,8 +121,8 @@
 //!
 //! | Feature | Default | Adds |
 //! |---|---|---|
-//! | `upstream` | On | [`Proxy`]: a proxy in front of a real cluster. It is the feature `upstream` of the host. |
-//! | `simulated` | On | [`Broker`]: a proxy in front of a broker in the same process. It is the feature `simulated` of the host. |
+//! | `upstream` | On | [`Proxy`]: a proxy in front of a real cluster. It turns the feature `upstream` of the host on. |
+//! | `simulated` | On | [`Broker`]: a proxy in front of a broker in the same process. It turns the feature `simulated` of the host on. |
 //! | `refusal` | On | The refusal: a rule answers a call with an error code. |
 //!
 //! The lies that every build tells come without a feature: timing, silence and hang-up.
@@ -139,13 +145,13 @@ mod stores;
 pub use error::BrokerStartError;
 #[cfg(feature = "upstream")]
 pub use error::ProxyStartError;
-pub use error::{HostStartError, SavedEnvironmentStartError};
+pub use error::{HostStartError, SavedEnvironmentStartError, WorkspaceSettingsError};
 pub use files::WorkspaceFiles;
 pub use process::{Host, HostStart};
 #[cfg(feature = "upstream")]
 pub use proxy::{Proxy, ProxyStart};
 #[cfg(feature = "simulated")]
-pub use simulated::{Broker, BrokerStart, WorldToStartFrom};
+pub use simulated::{Broker, BrokerStart, StartingWorld};
 pub use stores::{DefinitionStore, WorkspaceStores};
 
 // The definition types and the vocabulary, one module per domain, as the control plane names them.
@@ -169,6 +175,8 @@ pub use gaslightmq_world as world;
 // The control plane.
 pub use gaslightmq_control_api as control_api;
 pub use gaslightmq_control_client as control_client;
+// A definition as a file of a workspace writes it, inside the code of a program.
+pub use gaslightmq_control_client::{incident, rule, scenario, selector, world};
 pub use gaslightmq_control_server as control_server;
 
 // The host, and the parts that it is configured with and hands out.

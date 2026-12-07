@@ -33,7 +33,11 @@ use gaslightmq_world::{WorldDefinition, WorldStore};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() -> Result<(), gaslightmq::HostStartError> {
-/// let host = gaslightmq::Host::in_workspace("gaslight").start().await?;
+/// let host = gaslightmq::Host::in_workspace("gaslight")
+///     .await
+///     .expect("the settings of the workspace read")
+///     .start()
+///     .await?;
 ///
 /// // The environments that the files of the workspace describe.
 /// let workspace = host.host().workspace().await;
