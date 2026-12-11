@@ -927,6 +927,64 @@ Every other method on those paths is `405 Method Not Allowed`.
 A release build of the server holds the files of the UI, so the UI ships with the binary.
 A build without them serves a page that says how to build them.
 
+### The address of a control plane
+
+A client names its control plane with one URL, a `ControlPlaneAddress`: `http://127.0.0.1:7092`, or `https://gaslight.example.com`.
+
+| The address | An operation goes to | The live stream opens at |
+|---|---|---|
+| `http://127.0.0.1:7092` | `http://127.0.0.1:7092/api/operations` | `ws://127.0.0.1:7092/api/stream` |
+| `https://gaslight.example.com` | `https://gaslight.example.com/api/operations` | `wss://gaslight.example.com/api/stream` |
+
+- **The scheme is `http` or `https`.**
+  An address with another scheme is a `ControlPlaneAddressError::WrongScheme`.
+  An address made from a socket address is `http`.
+- **The stream is encrypted when the address is.**
+  The stream of an `https` address is `wss`, and the one of an `http` address is `ws`.
+  A browser opens no plain stream from a page that it loaded over `https`, so nothing else would work there.
+- **The UI takes the origin of its page.**
+  A page that the browser loaded from `https://gaslight.example.com/rules` has the control plane `https://gaslight.example.com`.
+  A page whose origin is no address of a control plane, such as a file that someone opened, opens no stream:
+  it shows why, with what is wrong with the origin.
+- **In the browser, the browser encrypts.**
+  The client sends through the browser's own fetch and WebSocket.
+  The browser decides whom it trusts, and tells a page nothing about it: a certificate that it refuses is an `Unreachable`.
+- **A native client does not speak `https` yet.**
+  It takes the address, and every operation and every stream to it ends with an `Unreachable`, at once and without a connection.
+  The error names the address, says that the client speaks `https` in a browser alone, and asks for the `http` address that the control plane listens on.
+  It is no variant of its own, because it ends when the native client encrypts.
+  `gmq health` and `gmq reload` are native clients, so they reach a control plane where it listens, over `http`.
+  Whom a native client trusts arrives with its encryption.
+
+### Behind a reverse proxy
+
+The server speaks plain HTTP and WebSocket.
+A reverse proxy in front of it can hold a certificate and serve the control plane and the UI over `https`.
+
+- **The proxy ends the encryption.**
+  It holds the certificate, speaks `https` and `wss` with the clients, and plain HTTP and WebSocket with the server.
+  Clients name the address of the proxy.
+- **The proxy serves the control plane at the root of a host.**
+  It forwards every path as it is: `/`, the files of the UI, the paths of its views, `/api` and `/health`.
+  It adds no prefix and takes none away.
+- **The proxy passes the upgrade.**
+  `GET /api/stream` upgrades to a WebSocket, and the proxy carries that connection for as long as it is open.
+- **The server knows nothing of the proxy.**
+  It reads no `Host`, no `Origin` and no forwarded header, and it writes no URL of its own and no redirect.
+  No property says that a proxy is there, and `gmq start` prints where the server listens, and not the address of the proxy.
+- **The proxy reaches the server where it listens.**
+  That is `control.listen`: the loopback by default, which a proxy on the same machine reaches.
+- **The pings keep the stream open.**
+  The server pings every client at its `ping_interval`, so a proxy that closes a silent connection needs a limit above that interval.
+- **A proxy may change the tag of a file.**
+  A proxy that packs the files of the UI can change their tags.
+  The browser then gets a file again that it holds, and nothing else changes.
+- **Not below a path.**
+  A proxy that serves the control plane as `https://tools.example.com/gaslightmq/` does not work for the UI:
+  the UI takes the origin of its page, and asks for its files and for `/api` at the root of it.
+- **The health check of the image stays plain.**
+  `gmq health` in the container asks its own process over the loopback, so the image needs no certificates of authorities.
+
 ### Operations
 
 A request is one `POST /api/operations`.
@@ -1058,6 +1116,8 @@ A saved world holds no record that a client produced, and a seeded one names its
 `get-backend` answers with the kind of the backend, and with the brokers of an environment with a broker: the nodes of its World.
 It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.
+
+A native client speaks no `https` yet, and the server encrypts nothing itself: see [the address of a control plane](#the-address-of-a-control-plane) and [behind a reverse proxy](#behind-a-reverse-proxy).
 
 No request needs a token yet, and the server allows no request from a page of another origin.
 The `token` of the [process configuration](storage.md#process-configuration) arrives with the binary.
