@@ -161,7 +161,10 @@
 //! | `native`, on by default | Every target but `wasm32` | HTTP and WebSocket on Tokio. The runtime has its timers on. |
 //! | `wasm` | `wasm32` | The browser's own fetch and WebSocket, and its timers. |
 //!
-//! The client speaks plain HTTP and plain WebSocket: an address is an `http` URL.
+//! An address is an `http` or an `https` URL, and the live stream of an `https` address is a `wss` WebSocket.
+//! The browser encrypts for the client of a page, and decides whom it trusts, so the UI works behind a reverse proxy
+//! that holds a certificate. The native transport speaks plain HTTP and plain WebSocket alone yet: a call to an
+//! `https` address ends with an `Unreachable` that says so, at once and without a connection.
 
 #[cfg(not(any(
     all(feature = "native", not(target_arch = "wasm32")),

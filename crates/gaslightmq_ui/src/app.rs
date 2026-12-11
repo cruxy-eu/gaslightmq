@@ -14,6 +14,7 @@ use crate::history::{Change, Outcome, Step, Subject};
 use crate::journal::JournalFilter;
 use crate::live::Live;
 use crate::pads::Desk;
+use crate::page::control_plane_of;
 use crate::recordings::RecordingQuery;
 use crate::views::{Clients, Journal, Pads, Record, Recordings, Rules, Scenarios, Shell, World};
 use crate::world::RecordPreview;
@@ -298,11 +299,14 @@ where
 /// The UI: it opens the live stream, and shows the view of the path.
 #[component]
 pub fn App() -> Element {
-    let Some(address) = browser::control_plane() else {
-        return rsx! {
-            document::Stylesheet { href: STYLE }
-            div { class: "p-12 text-danger", "The page has no address that a control plane can have." }
-        };
+    let address = match control_plane_of(&browser::origin()) {
+        Ok(address) => address,
+        Err(error) => {
+            return rsx! {
+                document::Stylesheet { href: STYLE }
+                div { class: "p-12 text-danger", "{error}" }
+            };
+        }
     };
     let configuration = use_hook(UiConfiguration::default);
     let client = use_hook(|| {

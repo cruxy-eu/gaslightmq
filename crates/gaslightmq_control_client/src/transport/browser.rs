@@ -12,6 +12,9 @@ use gloo_net::websocket::{Message, State, WebSocketError};
 use crate::exchange::{JSON, Reply, closed};
 use crate::{SendError, StreamError};
 
+/// The browser encrypts: its fetch and its WebSocket reach an `https` address, and it decides whom it trusts.
+pub(crate) const ENCRYPTS: bool = true;
+
 /// Sends requests with the browser's fetch.
 #[derive(Debug, Clone)]
 pub(crate) struct Http;

@@ -8,6 +8,8 @@
 //! It also says which presence the tab is, so the pads that someone holds end with the tab.
 //!
 //! The control server serves the UI from the address of the control plane, so the page and `/api/…` share one origin.
+//! The UI takes its control plane from that origin, `http` or `https`: behind a reverse proxy that holds a
+//! certificate, the page and its live stream are both encrypted.
 //!
 //! # What the UI knows, and what it draws
 //!
@@ -26,6 +28,7 @@
 //! | [`TrafficFilter`] | The conditions of the calls that the traffic shows, which the stream follows as a selector. |
 //! | [`Following`] | What the UI asked of the stream, and what the control plane follows and refused. |
 //! | [`Link`] | Whether the live stream is open. |
+//! | [`PageAddressError`] | Why a page has no control plane: its origin is no address of one, which [`control_plane_of`] reads. |
 //! | [`ThemeChoice`] | The theme of the system, light or dark, as someone picked it in the shell. |
 //! | [`UiConfiguration`] | The window of the traffic, how often the UI draws, and when it opens a new stream. |
 //!
@@ -91,6 +94,7 @@ pub mod journal;
 mod live;
 pub mod names;
 pub mod pads;
+mod page;
 pub mod palette;
 mod process;
 pub mod recordings;
@@ -114,6 +118,7 @@ pub use configuration::UiConfiguration;
 pub use filter::TrafficFilter;
 pub use following::Following;
 pub use live::{Link, Live};
+pub use page::{PageAddressError, control_plane_of};
 pub use process::{Process, WorkspaceDefinitions, rule_label, rule_status};
 pub use theme::ThemeChoice;
 pub use traffic::Traffic;
