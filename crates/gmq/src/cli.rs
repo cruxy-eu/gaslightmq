@@ -394,7 +394,9 @@ pub(crate) struct ControlPlaneFlags {
 #[derive(Debug, Args)]
 pub(crate) struct ControlFlags {
     /// The address of the control plane of the process. Default: `http://127.0.0.1:7092`, where a process listens
-    /// unless it names another address.
+    /// unless it names another address. The command speaks `http` alone yet: with an `https` address, such as the
+    /// one of a reverse proxy, it reaches nothing and says so, so name the `http` address that the process listens
+    /// on.
     #[arg(long, env = "GMQ_CONTROL", value_name = "URL")]
     pub(crate) control: Option<ControlPlaneAddress>,
 }

@@ -14,6 +14,9 @@ use crate::{SendError, StreamError};
 
 type Connection = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// This transport speaks plain HTTP and plain WebSocket alone: it reaches no `https` address yet.
+pub(crate) const ENCRYPTS: bool = false;
+
 /// Sends requests over HTTP, on connections it keeps open between them.
 #[derive(Debug, Clone)]
 pub(crate) struct Http {

@@ -252,6 +252,7 @@ runs one with a scenario, creates a workspace with `gmq init`, and has `gmq relo
 
 `gmq reload` and `gmq health` ask a process that runs, with `--control` or `GMQ_CONTROL`: the URL of its control
 plane, `http://127.0.0.1:7092` by default. Neither takes `--workspace`.
+Neither reaches an `https` address yet: the command says so and exits with a failure, as [the address of a control plane](control-plane.md#the-address-of-a-control-plane) says.
 
 - `gmq reload` prints each definition that the reload changed, and the revision of the reload.
   With `--discard-unsaved` or `GMQ_DISCARD_UNSAVED`, it lets go of the edits that wait for a [save](#saving).

@@ -5,21 +5,25 @@
 
 use gaslightmq_control_api::RequestCause;
 use gaslightmq_control_api::clock::TimeSpan;
-use gaslightmq_control_client::ControlPlaneAddress;
 
 use crate::theme::ThemeChoice;
 
-/// The control plane that serves the page: the control server serves the UI and `/api/…` on one origin.
+/// The origin of the page, as the browser writes it: `https://gaslight.example.com`.
+///
+/// The control server serves the UI and `/api/…` on one origin, and so does a reverse proxy in front of it, so the
+/// [control plane of the page](crate::control_plane_of) is there. A browser that names no origin gives the empty
+/// text, which is the origin of no control plane.
 #[cfg(target_arch = "wasm32")]
-pub fn control_plane() -> Option<ControlPlaneAddress> {
-    let origin = web_sys::window()?.location().origin().ok()?;
-    origin.parse().ok()
+pub fn origin() -> String {
+    web_sys::window()
+        .and_then(|window| window.location().origin().ok())
+        .unwrap_or_default()
 }
 
-/// The control plane on its default address, for a build that never draws.
+/// The origin of a page of a control server on its default address, for a build that never draws.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn control_plane() -> Option<ControlPlaneAddress> {
-    "http://127.0.0.1:7092".parse().ok()
+pub fn origin() -> String {
+    "http://127.0.0.1:7092".to_owned()
 }
 
 /// Waits for `span` on a timer of the browser.

@@ -300,6 +300,25 @@ mod operations {
         drop(connection?);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn an_operation_to_an_https_address_is_not_sent_from_a_native_target_yet() -> anyhow::Result<()> {
+        let address: ControlPlaneAddress = "https://gaslight.example.com".parse()?;
+        let client = ControlClient::new(ControlClientConfiguration::new(address));
+
+        let error = client
+            .send(CheckHealth {})
+            .await
+            .expect_err("a native client speaks no https yet");
+
+        assert!(matches!(error, SendError::Unreachable { .. }), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "the control plane is unreachable: https://gaslight.example.com/ is an https address, and this client \
+             speaks https in a browser alone: name the http address that the control plane listens on"
+        );
+        Ok(())
+    }
 }
 
 mod live_stream {
@@ -421,6 +440,28 @@ mod live_stream {
 
         let error = stream.next().await.expect_err("no message of the live stream");
         assert!(matches!(error, StreamError::Unreadable { .. }), "{error}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stream_to_an_https_address_does_not_open_from_a_native_target_yet() -> anyhow::Result<()> {
+        let address: ControlPlaneAddress = "https://gaslight.example.com".parse()?;
+        let client = ControlClient::new(ControlClientConfiguration::new(address));
+
+        let error = client
+            .live_stream()
+            .await
+            .err()
+            .context("a native client speaks no https yet")?;
+
+        // The stream ends for the reason an operation ends, whose test holds the whole sentence.
+        assert!(matches!(error, StreamError::Unreachable { .. }), "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("the live stream is unreachable: https://gaslight.example.com/ is an https address"),
+            "{error}"
+        );
         Ok(())
     }
 }
