@@ -50,6 +50,7 @@ members = [
     "crates/gaslightmq_test",
     "crates/gaslightmq_test_kafka",
     "crates/gaslightmq_testcontainers",
+    "crates/gaslightmq_tls",
     "crates/gaslightmq_traffic",
     "crates/gaslightmq_trigger",
     "crates/gaslightmq_ui",
@@ -82,7 +83,9 @@ gaslightmq_clock = { path = "crates/gaslightmq_clock" }
 gaslightmq_clock_waitable = { path = "crates/gaslightmq_clock_waitable" }
 gaslightmq_combine = { path = "crates/gaslightmq_combine" }
 gaslightmq_control_api = { path = "crates/gaslightmq_control_api" }
-gaslightmq_control_client = { path = "crates/gaslightmq_control_client" }
+# No default features: each crate that builds with the client names its transport and the crypto provider that it
+# passes on, so a build names its provider once.
+gaslightmq_control_client = { path = "crates/gaslightmq_control_client", default-features = false }
 gaslightmq_control_server = { path = "crates/gaslightmq_control_server" }
 gaslightmq_definition_api = { path = "crates/gaslightmq_definition/api" }
 gaslightmq_definition_conformance = { path = "crates/gaslightmq_definition/conformance" }
@@ -128,6 +131,8 @@ gaslightmq_sim_log = { path = "crates/gaslightmq_sim_log" }
 gaslightmq_surface = { path = "crates/gaslightmq_surface" }
 gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance" }
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }
+# No default features, as for the client: the crate that builds with it names the crypto provider.
+gaslightmq_tls = { path = "crates/gaslightmq_tls", default-features = false }
 gaslightmq_traffic = { path = "crates/gaslightmq_traffic" }
 gaslightmq_trigger = { path = "crates/gaslightmq_trigger" }
 gaslightmq_virtual_log = { path = "crates/gaslightmq_virtual_log" }
@@ -169,6 +174,14 @@ gloo-timers = { version = "0.4", features = ["futures"] }
 # Only `gaslightmq_schema_registry` names it: the method of a request and the status of an answer, in the part
 # that does no IO. It is the crate of the types of HTTP that `axum` re-exports.
 http = "1"
+# Only `gaslightmq_control_client` names it: the whole body of an answer, from a native target.
+http-body-util = "0.1"
+# Only `gaslightmq_control_client` names `hyper`, `hyper-util` and `hyper-rustls`: HTTP from a native target, plain
+# or encrypted, on connections that it keeps open between requests. No crypto provider: the client hands over the
+# configuration of its encryption, built with the provider of its build.
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 indexmap = "2"
 # Only `gaslightmq_schema` names it, behind its feature `json`: it checks a value against a JSON Schema. No feature
 # reaches for a schema that another file or a URL holds, because a schema names no other one. It turns on
@@ -185,6 +198,9 @@ protox = { version = "0.10", default-features = false }
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 # Only tests name it: the codec of recordings checks that whatever it packs unpacks to the same bytes.
 proptest = "1"
+# Only tests name it: the key and the certificate, signed by itself, of a server that encrypts, made when a test runs.
+# The repository holds no certificate and no key.
+rcgen = "0.14"
 # Only `gaslightmq_sim_group` names it: the topics that a member of the consumer protocol subscribes to with a regular
 # expression, which a broker of Kafka matches as RE2 does. This crate speaks the syntax of RE2.
 regex = "1"
@@ -192,13 +208,17 @@ regex = "1"
 # The features say the bytes that a recording holds: the lowest byte first, references of 32 bits, and every value at
 # the address that its type asks for. Another set of them is another version of the encoding.
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "aligned"] }
-# Only `gaslightmq_control_client` names it, for HTTP from a native target, and the tests of
-# `gaslightmq_schema_registry`, which ask the registry over HTTP. Plain HTTP: no TLS, no proxy.
+# Only tests name it: they ask the built-in schema registry over HTTP. Plain HTTP: no TLS, no proxy.
 reqwest = { version = "0.13", default-features = false }
 # Only `gaslightmq_control_server` names it, for the files of the UI that it serves. A build without the files of the UI
 # serves a page that says how to build them. In a debug build the files are read from the folder, in a release build
 # they ship inside the binary.
 rust-embed = { version = "8", features = ["mime-guess"] }
+# Only `gaslightmq_tls` names a crypto provider of it, with its features: see "The crypto provider of a build" in
+# crates.md. Every other crate takes it without one. The tests of the crates that encrypt build their servers with it.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+# Only `gaslightmq_tls` names it: the certificate authorities that the machine trusts.
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Only `gaslightmq_workspace_fs` names it: the path of the key that a file of a workspace failed to read at.
@@ -218,7 +238,11 @@ thiserror = "2"
 # This lockfile holds 0.27 and the one of example 13 holds 0.28, so CI builds against both.
 testcontainers = { version = ">=0.27, <0.29", default-features = false }
 tokio = "1"
-# Only `gaslightmq_control_client` names it, for the WebSocket from a native target. Plain `ws`: no TLS.
+# Only tests name it: a server that encrypts, in front of a control plane. No crypto provider: a test builds its server
+# with the one of `gaslightmq_tls`.
+tokio-rustls = { version = "0.26", default-features = false }
+# Only `gaslightmq_control_client` names it, for the WebSocket from a native target, `ws` or `wss`, and the tests
+# that answer it.
 tokio-tungstenite = "0.30"
 tracing = "0.1"
 # Only `gmq` names it: the log output of the binary, which writes what the crates log through `tracing`.
