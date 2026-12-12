@@ -23,8 +23,8 @@ use gaslightmq_control_client::{
 };
 use gaslightmq_tls::crypto_provider;
 use rcgen::{CertifiedKey, KeyPair};
-use rustls::ServerConfig;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{NamedGroup, ServerConfig};
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -53,6 +53,34 @@ const LOCALHOST: &str = "127.0.0.1";
 
 /// A host that the certificate of a test names in place of [`LOCALHOST`], which no client reaches.
 const ELSEWHERE: &str = "gaslight.example.com";
+
+/// The variable in which the recipe that runs the tests names the crypto provider that the build must have:
+/// `aws-lc-rs` or `ring`.
+const EXPECTED_PROVIDER: &str = "EXPECTED_CRYPTO_PROVIDER";
+
+/// The crypto provider that the build encrypts with is the one that the recipe that runs the tests expects.
+///
+/// `just test` and `just test-ring` name it in the variable [`EXPECTED_PROVIDER`]: `aws-lc-rs` offers the
+/// post-quantum key exchange `X25519MLKEM768`, and `ring` does not. A `ring` build that a default feature leaked into
+/// fails here. A run outside the recipes names none, and expects none.
+#[test]
+fn the_build_encrypts_with_the_provider_that_the_run_expects() -> anyhow::Result<()> {
+    let post_quantum = match std::env::var(EXPECTED_PROVIDER).as_deref() {
+        Ok("aws-lc-rs") => true,
+        Ok("ring") => false,
+        Ok(other) => anyhow::bail!("{EXPECTED_PROVIDER} names {other:?}, and neither aws-lc-rs nor ring"),
+        Err(_) => return Ok(()),
+    };
+
+    let groups = crypto_provider().kx_groups.clone();
+
+    assert_eq!(
+        groups.iter().any(|group| group.name() == NamedGroup::X25519MLKEM768),
+        post_quantum,
+        "{groups:?}"
+    );
+    Ok(())
+}
 
 mod operations {
     use super::*;
@@ -252,6 +280,22 @@ mod operations {
         let (answer, request) = tokio::join!(client.send(ListEnvironments {}), control_plane.answer_with_a_web_page(),);
 
         let error = answer.expect_err("no answer of list-environments");
+        assert!(matches!(error, SendError::Unreadable { .. }), "{error}");
+        request?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_and_is_unreadable() -> anyhow::Result<()> {
+        let control_plane = ScriptedControlPlane::start().await?;
+        let client = ControlClient::new(ControlClientConfiguration::new(control_plane.address()?));
+
+        let (answer, request) = tokio::join!(
+            client.send(ListEnvironments {}),
+            control_plane.redirect_to("http://gaslight.example.com/api/operations"),
+        );
+
+        let error = answer.expect_err("a redirect is no answer of the control plane");
         assert!(matches!(error, SendError::Unreadable { .. }), "{error}");
         request?;
         Ok(())
@@ -572,14 +616,19 @@ mod encrypted {
     }
 
     #[tokio::test]
-    async fn a_certificate_that_names_another_host_is_not_trusted() -> anyhow::Result<()> {
+    async fn a_certificate_that_names_another_host_is_not_trusted_for_a_reason_of_its_own() -> anyhow::Result<()> {
         let certificate = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
+        let another = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
         let control_plane = ScriptedControlPlane::start().await?;
         let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
-        // The client trusts the certificate, and reaches the control plane as `127.0.0.1`, which it does not name.
+        // The client trusts the authority of the certificate, so only the host that it reaches, `127.0.0.1`, is
+        // wrong. A client that trusts another authority is refused for another reason.
         let mut configuration = ControlClientConfiguration::new(proxy.address()?);
         configuration.authorities = Some(CertificateAuthorities::from_pem(&certificate.cert.pem())?);
         let client = ControlClient::new(configuration);
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&another.cert.pem())?);
+        let of_another_authority = ControlClient::new(configuration);
 
         let sent = client
             .send(CheckHealth {})
@@ -590,9 +639,22 @@ mod encrypted {
             .await
             .err()
             .context("a certificate of another host")?;
+        let unknown = of_another_authority
+            .send(CheckHealth {})
+            .await
+            .expect_err("an authority that the client does not trust");
 
-        assert!(matches!(sent, SendError::NotTrusted { .. }), "{sent}");
-        assert!(matches!(opened, StreamError::NotTrusted { .. }), "{opened}");
+        let SendError::NotTrusted { reason } = &sent else {
+            anyhow::bail!("{sent}");
+        };
+        let SendError::NotTrusted { reason: unknown_reason } = &unknown else {
+            anyhow::bail!("{unknown}");
+        };
+        assert_ne!(reason, unknown_reason);
+        let StreamError::NotTrusted { reason: stream_reason } = &opened else {
+            anyhow::bail!("{opened}");
+        };
+        assert_eq!(stream_reason, reason);
         Ok(())
     }
 
@@ -683,6 +745,8 @@ impl ScriptedControlPlane {
     const NOT_SERVED: u16 = 501;
     /// The status of a request that the control plane could not read, whose body is a `RequestError`.
     const NOT_READ: u16 = 400;
+    /// The status of an answer that sends the client on to another address, which the control plane never sends.
+    const MOVED: u16 = 308;
 
     async fn start() -> anyhow::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -715,6 +779,20 @@ impl ScriptedControlPlane {
             RequestError::Unreadable { .. } => Self::NOT_READ,
         };
         self.reply(status, &serde_json::to_string(&error)?).await
+    }
+
+    /// Reads the next request, and sends the client on to `location`, as a server that moved does.
+    async fn redirect_to(&self, location: &str) -> anyhow::Result<ScriptedRequest> {
+        let (connection, _) = self.listener.accept().await?;
+        let mut connection = BufReader::new(connection);
+        let request = ScriptedRequest::read(&mut connection).await?;
+        let answer = format!(
+            "HTTP/1.1 {} Moved\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            Self::MOVED,
+        );
+        connection.write_all(answer.as_bytes()).await?;
+        connection.shutdown().await?;
+        Ok(request)
     }
 
     /// Reads the next request, and answers it as a web server would, which is no control plane.

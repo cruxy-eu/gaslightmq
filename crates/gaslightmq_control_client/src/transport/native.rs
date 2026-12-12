@@ -50,11 +50,15 @@ impl Transport {
             // An `http` address encrypts nothing, so the client needs no authorities.
             (None, false) => (ClientEncryption::trusting_nobody(), None),
         };
+        // A request goes out at once, and waits for no more bytes to fill a packet.
+        let mut plain = HttpConnector::new();
+        plain.set_nodelay(true);
+        plain.enforce_http(false);
         let connector = HttpsConnectorBuilder::new()
             .with_tls_config((*encryption.configuration()).clone())
             .https_or_http()
             .enable_http1()
-            .build();
+            .wrap_connector(plain);
         Self {
             http: Client::builder(TokioExecutor::new()).build(connector),
             encryption,
@@ -98,17 +102,20 @@ impl Transport {
             return Err(StreamError::NotTrusted { reason: reason.clone() });
         }
         let connector = Connector::Rustls(self.encryption.configuration());
-        let (connection, _) = tokio_tungstenite::connect_async_tls_with_config(url, None, false, Some(connector))
-            .await
-            .map_err(|error| match error {
-                tungstenite::Error::Http(response) => StreamError::Unreadable {
-                    reason: format!("the live stream got the status {}", response.status().as_u16()),
-                },
-                error => match certificate_refusal(&error) {
-                    Some(reason) => StreamError::NotTrusted { reason },
-                    None => unreachable(&error),
-                },
-            })?;
+        // A subscription goes out at once, and waits for no more bytes to fill a packet.
+        let without_delay = true;
+        let (connection, _) =
+            tokio_tungstenite::connect_async_tls_with_config(url, None, without_delay, Some(connector))
+                .await
+                .map_err(|error| match error {
+                    tungstenite::Error::Http(response) => StreamError::Unreadable {
+                        reason: format!("the live stream got the status {}", response.status().as_u16()),
+                    },
+                    error => match certificate_refusal(&error) {
+                        Some(reason) => StreamError::NotTrusted { reason },
+                        None => unreachable(&error),
+                    },
+                })?;
         let (outgoing, incoming) = connection.split();
         Ok(Socket { outgoing, incoming })
     }

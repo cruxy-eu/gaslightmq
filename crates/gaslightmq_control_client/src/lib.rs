@@ -177,12 +177,14 @@
 //!
 //! ```no_run
 //! use gaslightmq_control_api::CheckHealth;
-//! use gaslightmq_control_client::{CertificateAuthorities, ControlClient, ControlClientConfiguration};
+//! use gaslightmq_control_client::{
+//!     CertificateAuthorities, ControlClient, ControlClientConfiguration, ControlPlaneAddress, SendError,
+//! };
 //!
-//! # async fn health(pem: &str) -> anyhow::Result<()> {
+//! # async fn health(address: ControlPlaneAddress, authorities: CertificateAuthorities) -> Result<(), SendError> {
 //! // A reverse proxy that signs its own certificate, in front of the control plane.
-//! let mut configuration = ControlClientConfiguration::new("https://gaslight.example.com".parse()?);
-//! configuration.authorities = Some(CertificateAuthorities::from_pem(pem)?);
+//! let mut configuration = ControlClientConfiguration::new(address);
+//! configuration.authorities = Some(authorities);
 //! let health = ControlClient::new(configuration).send(CheckHealth {}).await?;
 //! println!("{health:?}");
 //! # Ok(())

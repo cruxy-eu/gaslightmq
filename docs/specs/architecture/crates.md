@@ -299,8 +299,8 @@ Every test that encrypts lives in `tls`, in `control_client` or in `control_over
   The tests of `tls` itself are the exception: they say which provider a build has.
 - **The provider is the one of the features**, a test of `tls`.
   With `rustls-aws-lc-rs` on, the first key exchange that `crypto_provider()` offers is `X25519MLKEM768`, and a connection to a server that offers only that one agrees on it.
-  With `ring` alone, the provider offers no such key exchange, and that connection fails.
-  A `ring` build that a default feature leaked into fails here.
+  With `ring` alone, the provider offers no such key exchange, so the build has no server that offers it alone, and no connection agrees on it: a `ring` build holds no implementation of the exchange to build that server with.
+  The recipe that runs the test names the provider that it expects, `aws-lc-rs` in `test` and `ring` in `test-ring`, and a test of `control_client` and one of `gmq` check it too, so a `ring` build that a default feature leaked into fails.
 - **No provider of the process is needed**, a test binary of `tls` of its own.
   It installs no provider, and builds a `ClientEncryption`.
   It fails when something asks the library of TLS for a provider of its own choosing.

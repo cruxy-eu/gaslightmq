@@ -65,17 +65,21 @@ clippy:
 # The tests against real Kafka brokers need Docker, and say so when it is missing.
 # Every test, with every feature, but those of the image, which `just test-image` runs.
 # Then the tests of the example with GaslightMQ in process.
+# Every feature turns both crypto providers on, and the build then encrypts with `aws-lc-rs`, which the tests that
+# read `EXPECTED_CRYPTO_PROVIDER` check.
 test *args:
-    cargo test --workspace --all-features --exclude gaslightmq_testcontainers {{args}}
+    EXPECTED_CRYPTO_PROVIDER=aws-lc-rs cargo test --workspace --all-features --exclude gaslightmq_testcontainers {{args}}
     cargo test --manifest-path {{example_in_process}} --target-dir target {{args}}
 
 # Every test that encrypts, with `ring` in place of the default crypto provider and the other default features of
 # each crate as they are: those of `gaslightmq_tls`, of `gaslightmq_control_client`, and `control_over_https` of
 # `gmq`. `just test` runs them with both providers on, so with `aws-lc-rs`.
+# Each run names the provider that it expects in `EXPECTED_CRYPTO_PROVIDER`, so a default feature that leaks into it
+# fails a test.
 test-ring *args:
-    cargo test -p gaslightmq_tls --no-default-features --features ring {{args}}
-    cargo test -p gaslightmq_control_client --no-default-features --features native,ring {{args}}
-    cargo test -p gmq --no-default-features --features refusal,ring --test control_over_https {{args}}
+    EXPECTED_CRYPTO_PROVIDER=ring cargo test -p gaslightmq_tls --no-default-features --features ring {{args}}
+    EXPECTED_CRYPTO_PROVIDER=ring cargo test -p gaslightmq_control_client --no-default-features --features native,ring {{args}}
+    EXPECTED_CRYPTO_PROVIDER=ring cargo test -p gmq --no-default-features --features refusal,ring --test control_over_https {{args}}
 
 # Each crate that has the features of the crypto provider builds with `ring` in place of the default provider and
 # its other default features as they are, with its default features, and with every feature. So each passes the

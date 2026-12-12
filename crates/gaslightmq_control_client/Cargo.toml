@@ -52,8 +52,10 @@ hyper = { workspace = true, optional = true }
 hyper-rustls = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "time"] }
-# `wss` with the configuration of encryption that the client hands over, and no authorities of its own.
-tokio-tungstenite = { workspace = true, optional = true, features = ["__rustls-tls"] }
+# `wss` with the configuration of encryption that the client hands over. The feature is the public one that hands a
+# configuration over; the authorities of the machine that it reads by itself are read only when a caller hands none,
+# and the client always hands its own.
+tokio-tungstenite = { workspace = true, optional = true, features = ["rustls-tls-native-roots"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-net = { workspace = true, optional = true }

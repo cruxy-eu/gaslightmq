@@ -13,8 +13,8 @@ use std::sync::Arc;
 use anyhow::Context;
 use gaslightmq_tls::crypto_provider;
 use rcgen::{CertifiedKey, KeyPair};
-use rustls::ServerConfig;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{NamedGroup, ServerConfig};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command};
@@ -37,6 +37,34 @@ const MACHINE_AUTHORITIES_DIRECTORIES: &str = "SSL_CERT_DIR";
 
 /// The address of a file of certificate authorities that no test writes.
 const NO_FILE: &str = "no-such-authorities.pem";
+
+/// The variable in which the recipe that runs the tests names the crypto provider that the build must have:
+/// `aws-lc-rs` or `ring`.
+const EXPECTED_PROVIDER: &str = "EXPECTED_CRYPTO_PROVIDER";
+
+/// The crypto provider that the build encrypts with is the one that the recipe that runs the tests expects.
+///
+/// `just test` and `just test-ring` name it in the variable [`EXPECTED_PROVIDER`]: `aws-lc-rs` offers the
+/// post-quantum key exchange `X25519MLKEM768`, and `ring` does not. A `ring` build that a default feature leaked into
+/// fails here. A run outside the recipes names none, and expects none.
+#[test]
+fn the_build_encrypts_with_the_provider_that_the_run_expects() -> anyhow::Result<()> {
+    let post_quantum = match std::env::var(EXPECTED_PROVIDER).as_deref() {
+        Ok("aws-lc-rs") => true,
+        Ok("ring") => false,
+        Ok(other) => anyhow::bail!("{EXPECTED_PROVIDER} names {other:?}, and neither aws-lc-rs nor ring"),
+        Err(_) => return Ok(()),
+    };
+
+    let groups = crypto_provider().kx_groups.clone();
+
+    assert_eq!(
+        groups.iter().any(|group| group.name() == NamedGroup::X25519MLKEM768),
+        post_quantum,
+        "{groups:?}"
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn a_health_check_over_https_trusts_the_authorities_of_the_file_that_it_names() -> anyhow::Result<()> {
@@ -85,8 +113,10 @@ async fn a_machine_that_does_not_hand_its_authorities_out_trusts_nobody_and_an_h
         .env_remove(MACHINE_AUTHORITIES_DIRECTORIES)
         .output()
         .await?;
+    // An empty variable names no file of authorities, as one that is not set.
     let plain = Command::new(GMQ)
         .args(["health", "--control", &format!("http://{control_plane}")])
+        .env("GMQ_CONTROL_CA", "")
         .env(MACHINE_AUTHORITIES, &no_authorities)
         .env_remove(MACHINE_AUTHORITIES_DIRECTORIES)
         .output()

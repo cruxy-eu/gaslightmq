@@ -178,7 +178,8 @@ http = "1"
 http-body-util = "0.1"
 # Only `gaslightmq_control_client` names `hyper`, `hyper-util` and `hyper-rustls`: HTTP from a native target, plain
 # or encrypted, on connections that it keeps open between requests. No crypto provider: the client hands over the
-# configuration of its encryption, built with the provider of its build.
+# configuration of its encryption, built with the provider of its build. No proxy of the environment and no redirect:
+# the client goes to its address alone.
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }

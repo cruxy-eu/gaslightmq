@@ -970,6 +970,9 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   A client is made without an error, as before, and connects when it first sends.
   When the machine does not hand its authorities out, the client is made all the same and trusts nobody: every operation and every stream ends with `NotTrusted`, without a connection, and the reason is `the authorities of the machine cannot be read: …`, with what the machine said.
   A client of an `http` address never fails for them, because it never reads them.
+  The authorities of the machine are those that its system holds: the keychain of the system on macOS, and the bundle of certificates of the distribution on Linux.
+  On both, the variable `SSL_CERT_FILE` names a file of certificates in PEM, and `SSL_CERT_DIR` directories of them, that the client reads in place of those of the system, as programs that use OpenSSL do.
+  So a container that trusts a private authority names its file there, or `gmq` names it with `--control-ca`.
 - **The binary carries no authorities.**
   A machine that has none trusts nobody, and every call to an `https` address ends with `NotTrusted` until the configuration names authorities.
   The image is such a machine, and its [health check](#health) needs none.
@@ -982,6 +985,10 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   Every other failure of an encrypted connection is `Unreachable`, as it is for a plain one.
   The words of a test hold a `SendError` or a `StreamError`, so they carry the variant as it is.
   It never comes in the browser: a certificate that the browser refuses is an `Unreachable` there.
+- **The client goes to the address, and nowhere else.**
+  It follows no redirect: an answer that sends it to another address is no answer of the control plane, and is an `Unreadable`, so an operation for an `https` address never goes on to an `http` one.
+  It takes no proxy from the variables of its environment, such as `HTTPS_PROXY`, `HTTP_PROXY` or `NO_PROXY`: it connects to the host of the address itself.
+  It sends every request and every message of the stream at once, without waiting to fill a packet.
 - **The client has no property of the protocol.**
   Whoever ends the encryption picks the lowest version and the ciphers, and the client takes what it offers of TLS 1.2 and 1.3.
   The handshake is part of the wait for an answer, so the `request_timeout` covers it.
