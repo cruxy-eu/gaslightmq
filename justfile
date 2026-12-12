@@ -21,7 +21,7 @@ default:
     @just --list --unsorted
 
 # Everything CI runs, cheapest first, so a formatting slip fails in seconds.
-ci: fmt-check checks wasm clippy test test-image doc
+ci: fmt-check checks wasm clippy provider-features test test-ring test-image doc
     @echo "✓ ci passed"
 
 # The fast checks.
@@ -68,6 +68,37 @@ clippy:
 test *args:
     cargo test --workspace --all-features --exclude gaslightmq_testcontainers {{args}}
     cargo test --manifest-path {{example_in_process}} --target-dir target {{args}}
+
+# Every test that encrypts, with `ring` in place of the default crypto provider and the other default features of
+# each crate as they are: those of `gaslightmq_tls`, of `gaslightmq_control_client`, and `control_over_https` of
+# `gmq`. `just test` runs them with both providers on, so with `aws-lc-rs`.
+test-ring *args:
+    cargo test -p gaslightmq_tls --no-default-features --features ring {{args}}
+    cargo test -p gaslightmq_control_client --no-default-features --features native,ring {{args}}
+    cargo test -p gmq --no-default-features --features refusal,ring --test control_over_https {{args}}
+
+# Each crate that has the features of the crypto provider builds with `ring` in place of the default provider and
+# its other default features as they are, with its default features, and with every feature. So each passes the
+# features on, and each combination builds.
+provider-features:
+    cargo check -p gaslightmq_tls --no-default-features --features ring
+    cargo check -p gaslightmq_tls
+    cargo check -p gaslightmq_tls --all-features
+    cargo check -p gaslightmq_control_client --no-default-features --features native,ring
+    cargo check -p gaslightmq_control_client
+    cargo check -p gaslightmq_control_client --all-features
+    cargo check -p gaslightmq_test --no-default-features --features ring
+    cargo check -p gaslightmq_test
+    cargo check -p gaslightmq_test --all-features
+    cargo check -p gaslightmq_testcontainers --no-default-features --features ring
+    cargo check -p gaslightmq_testcontainers
+    cargo check -p gaslightmq_testcontainers --all-features
+    cargo check -p gaslightmq --no-default-features --features upstream,simulated,refusal,ring
+    cargo check -p gaslightmq
+    cargo check -p gaslightmq --all-features
+    cargo check -p gmq --no-default-features --features refusal,ring
+    cargo check -p gmq
+    cargo check -p gmq --all-features
 
 # It builds the image first, and the tests run that one. They need Docker.
 # The tests of the image of `gmq`: GaslightMQ in a container next to a test, in front of real Kafka brokers.
