@@ -1171,6 +1171,7 @@ A saved world holds no record that a client produced, and a seeded one names its
 It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.
 
+A native client does not encrypt yet: a call to an `https` address ends with an `Unreachable` that names the address and asks for the `http` address that the control plane listens on, at once and without a connection. `authorities`, `NotTrusted` and `--control-ca` arrive with its encryption.
 The server encrypts nothing itself: a [reverse proxy](#behind-a-reverse-proxy) in front of it does.
 
 No request needs a token yet, and the server allows no request from a page of another origin.
