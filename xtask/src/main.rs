@@ -21,6 +21,7 @@ mod error_types;
 mod exhaustive_errors;
 mod internal_crates;
 mod manifest;
+mod no_c;
 mod sans_io;
 mod source;
 mod table;
@@ -77,6 +78,8 @@ enum Check {
     CiParity,
     /// Only `gaslightmq_tls` names a crypto provider, and every crate with the features of the providers passes them on.
     CryptoProvider,
+    /// What ships compiles no C beyond the lists of `crates.md`.
+    NoC,
     /// The UI styles with the tokens of its theme, and with no raw colour, arbitrary value or `dark:` variant.
     UiTokens,
     /// The theme of the UI gives every colour token a dark and a light value, both in OKLCH.
@@ -84,7 +87,7 @@ enum Check {
 }
 
 impl Check {
-    const ALL: [Check; 17] = [
+    const ALL: [Check; 18] = [
         Check::Dependencies,
         Check::CrateNames,
         Check::WasmBoundary,
@@ -100,6 +103,7 @@ impl Check {
         Check::TestSupport,
         Check::CiParity,
         Check::CryptoProvider,
+        Check::NoC,
         Check::UiTokens,
         Check::UiTheme,
     ];
@@ -121,6 +125,7 @@ impl Check {
             Check::TestSupport => "test-support",
             Check::CiParity => "ci-parity",
             Check::CryptoProvider => "crypto-provider",
+            Check::NoC => "no-c",
             Check::UiTokens => "ui-tokens",
             Check::UiTheme => "ui-theme",
         }
@@ -144,6 +149,7 @@ impl Check {
             Check::TestSupport => "nothing that ships builds with test support",
             Check::CiParity => "CI runs every check and recipe of just ci",
             Check::CryptoProvider => "only tls names a crypto provider",
+            Check::NoC => "what ships compiles no unlisted C",
             Check::UiTokens => "the UI styles with theme tokens only",
             Check::UiTheme => "every theme token in OKLCH, dark and light",
         }
@@ -211,6 +217,10 @@ impl Check {
             }
             Check::CryptoProvider => {
                 let violations = crypto_provider::violations(workspace).map_err(|error| error.to_string())?;
+                Ok(lines(&violations))
+            }
+            Check::NoC => {
+                let violations = no_c::violations(workspace).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
             Check::UiTokens => {

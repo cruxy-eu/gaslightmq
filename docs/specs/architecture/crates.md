@@ -312,12 +312,12 @@ The projects in `examples/` are workspaces of their own and stand for the projec
 Outside `tls`, no file names a module or a feature of a provider.
 The `no-c` check says the same for the graph, without a build: the default build holds the C of `aws-lc` and not that of `ring`, and the `ring` build the other way round.
 
-The `no-c` check is not built yet: `tls`, the features, the two recipes and the `crypto-provider` check are.
-
 ### C code
 
 What ships compiles as little C as it can, and every piece of it is on a list with its reason.
-The `no-c` check reads the dependency graph that `Cargo.lock` gives, without a build and without the network.
+The `no-c` check reads the dependency graph that `Cargo.lock` pins, as `cargo tree` gives it for each crate that ships, each build and each target, without a build.
+Cargo fetches the sources of a package that the machine does not hold yet, because the graph of a build needs the manifest of every package in it.
+A violation names the target, the build, the crate that ships, the crate that breaks the rule, and the path of dependencies from the one to the other.
 
 A crate compiles C when a build dependency of its own is a C compiler driver or CMake.
 A crate binds a library when its name ends in `-sys`.
