@@ -27,8 +27,13 @@ const GMQ: &str = env!("CARGO_BIN_EXE_gmq");
 const LOCALHOST: &str = "127.0.0.1";
 
 /// The variable that names the file of the certificate authorities of the machine, in place of those that the
-/// system holds. A file that is not there is a machine that does not hand its authorities out.
+/// system holds. A file that is not there, with no directory of [`MACHINE_AUTHORITIES_DIRECTORIES`], is a machine
+/// that does not hand its authorities out.
 const MACHINE_AUTHORITIES: &str = "SSL_CERT_FILE";
+
+/// The variable that names directories of certificate authorities of the machine, read beside the file of
+/// [`MACHINE_AUTHORITIES`]. A runner of CI may set it, so a test of a machine without authorities removes it.
+const MACHINE_AUTHORITIES_DIRECTORIES: &str = "SSL_CERT_DIR";
 
 /// The address of a file of certificate authorities that no test writes.
 const NO_FILE: &str = "no-such-authorities.pem";
@@ -77,11 +82,13 @@ async fn a_machine_that_does_not_hand_its_authorities_out_trusts_nobody_and_an_h
     let encrypted = Command::new(GMQ)
         .args(["health", "--control", &proxy.address()])
         .env(MACHINE_AUTHORITIES, &no_authorities)
+        .env_remove(MACHINE_AUTHORITIES_DIRECTORIES)
         .output()
         .await?;
     let plain = Command::new(GMQ)
         .args(["health", "--control", &format!("http://{control_plane}")])
         .env(MACHINE_AUTHORITIES, &no_authorities)
+        .env_remove(MACHINE_AUTHORITIES_DIRECTORIES)
         .output()
         .await?;
 
