@@ -6,6 +6,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use anyhow::Context;
 use rcgen::{CertifiedKey, KeyPair};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
@@ -108,18 +109,28 @@ mod refusal {
     }
 
     #[tokio::test]
-    async fn a_certificate_that_names_another_host_is_refused_with_a_reason() -> anyhow::Result<()> {
+    async fn a_certificate_that_names_another_host_is_refused_with_a_reason_of_its_own() -> anyhow::Result<()> {
         let certificate = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
+        let another = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
         let server = EncryptingServer::start(&certificate, crypto_provider()).await?;
+        // The client trusts the authority of the certificate, so only the host that it reaches can be wrong.
         let encryption = ClientEncryption::trusting(&Authorities::from_pem(&certificate.cert.pem())?);
+        let unknown = ClientEncryption::trusting(&Authorities::from_pem(&another.cert.pem())?);
 
+        let as_the_named_host = server.connect(&encryption, ELSEWHERE).await;
         let failure = server
             .connect(&encryption, LOCALHOST)
             .await
             .expect_err("a certificate of another host");
+        let unknown_failure = server
+            .connect(&unknown, ELSEWHERE)
+            .await
+            .expect_err("an authority that nobody trusts");
 
-        let refusal = certificate_refusal(&failure);
-        assert!(refusal.is_some(), "{failure}");
+        assert!(as_the_named_host.is_ok(), "{as_the_named_host:?}");
+        let refusal = certificate_refusal(&failure).context("the certificate was refused")?;
+        let unknown_refusal = certificate_refusal(&unknown_failure).context("the certificate was refused")?;
+        assert_ne!(refusal, unknown_refusal);
         Ok(())
     }
 
@@ -152,13 +163,23 @@ mod refusal {
 }
 
 mod provider {
+    use rustls::crypto::SupportedKxGroup;
+
     use super::*;
 
-    #[cfg(feature = "rustls-aws-lc-rs")]
-    #[tokio::test]
-    async fn the_first_key_exchange_is_post_quantum_and_a_connection_agrees_on_it() -> anyhow::Result<()> {
-        use rustls::crypto::SupportedKxGroup;
+    /// The variable in which the recipe that runs the tests names the provider that the build must have:
+    /// `aws-lc-rs` or `ring`. A run without it expects the provider of the features of the build.
+    const EXPECTED_PROVIDER: &str = "EXPECTED_CRYPTO_PROVIDER";
 
+    #[tokio::test]
+    async fn the_provider_is_the_one_that_the_run_expects_and_only_aws_lc_rs_agrees_on_a_post_quantum_exchange()
+    -> anyhow::Result<()> {
+        let post_quantum = match std::env::var(EXPECTED_PROVIDER).as_deref() {
+            Ok("aws-lc-rs") => true,
+            Ok("ring") => false,
+            Ok(other) => anyhow::bail!("{EXPECTED_PROVIDER} names {other:?}, and neither aws-lc-rs nor ring"),
+            Err(_) => cfg!(feature = "rustls-aws-lc-rs"),
+        };
         let provider = crypto_provider();
         let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
         let post_quantum_alone = CryptoProvider {
@@ -170,15 +191,23 @@ mod provider {
                 .collect(),
             ..(*provider).clone()
         };
+
+        // A build of `aws-lc-rs` offers it first. One of `ring`, also one that a default feature leaked into, fails
+        // here: it offers no such exchange, so no server of the build offers it alone, and no connection agrees on it.
+        let first = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(
+            first == Some(NamedGroup::X25519MLKEM768),
+            post_quantum,
+            "{:?}",
+            provider.kx_groups
+        );
+        if !post_quantum {
+            assert!(post_quantum_alone.kx_groups.is_empty(), "{:?}", provider.kx_groups);
+            return Ok(());
+        }
         let server = EncryptingServer::start(&certificate, Arc::new(post_quantum_alone)).await?;
         let encryption = ClientEncryption::trusting(&Authorities::from_pem(&certificate.cert.pem())?);
-
         let connection = server.connect(&encryption, LOCALHOST).await?;
-
-        assert_eq!(
-            provider.kx_groups.first().map(|group| group.name()),
-            Some(NamedGroup::X25519MLKEM768)
-        );
         assert_eq!(
             connection
                 .get_ref()
@@ -188,35 +217,6 @@ mod provider {
             Some(NamedGroup::X25519MLKEM768)
         );
         Ok(())
-    }
-
-    #[cfg(all(feature = "ring", not(feature = "rustls-aws-lc-rs")))]
-    #[test]
-    fn no_key_exchange_is_post_quantum_so_no_server_offers_one() {
-        let provider = crypto_provider();
-        let post_quantum_alone = CryptoProvider {
-            kx_groups: provider
-                .kx_groups
-                .iter()
-                .filter(|group| group.name() == NamedGroup::X25519MLKEM768)
-                .copied()
-                .collect(),
-            ..(*provider).clone()
-        };
-
-        // A server that offers that key exchange alone offers none, and takes no connection.
-        let server =
-            ServerConfig::builder_with_provider(Arc::new(post_quantum_alone)).with_safe_default_protocol_versions();
-
-        assert!(
-            provider
-                .kx_groups
-                .iter()
-                .all(|group| group.name() != NamedGroup::X25519MLKEM768),
-            "{:?}",
-            provider.kx_groups
-        );
-        assert!(server.is_err(), "a server without a key exchange");
     }
 }
 

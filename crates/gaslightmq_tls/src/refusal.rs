@@ -14,26 +14,19 @@ pub fn certificate_refusal<E: Error + 'static>(failure: &E) -> Option<String> {
     if let Some(refused) = failure_itself.downcast_ref::<rustls::Error>() {
         return wrong_with_the_certificate(refused);
     }
-    let mut causes = Vec::new();
-    causes.extend(failure.source());
-    if let Some(system) = failure_itself.downcast_ref::<io::Error>()
-        && let Some(inside) = system.get_ref()
-    {
-        causes.push(inside);
+    // An error of the system holds the error of the library inside, and names no cause of its own.
+    let mut cause = failure.source();
+    if let Some(inside) = failure_itself.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+        cause = Some(inside);
     }
-    while let Some(cause) = causes.pop() {
-        if let Some(refused) = cause.downcast_ref::<rustls::Error>()
-            && let Some(wrong) = wrong_with_the_certificate(refused)
-        {
-            return Some(wrong);
+    while let Some(current) = cause {
+        if let Some(refused) = current.downcast_ref::<rustls::Error>() {
+            return wrong_with_the_certificate(refused);
         }
-        // An error of the system holds the error of the library inside, and names no cause of its own.
-        if let Some(system) = cause.downcast_ref::<io::Error>()
-            && let Some(inside) = system.get_ref()
-        {
-            causes.push(inside);
-        }
-        causes.extend(cause.source());
+        cause = match current.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+            Some(inside) => Some(inside),
+            None => current.source(),
+        };
     }
     None
 }
