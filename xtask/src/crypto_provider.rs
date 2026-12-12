@@ -4,29 +4,45 @@
 //! library of cryptography, that a build picks one with a feature, `rustls-aws-lc-rs` or `ring`, and that every crate
 //! with those features passes them on. A build then names its provider once.
 //!
-//! The check reads every Rust file of every crate but `gaslightmq_tls`, tests, examples and benchmarks among them,
-//! what `cargo metadata` says of every manifest, and the text of the root manifest. It fails when:
+//! The check reads every Rust file of every crate of the workspace but `gaslightmq_tls`, tests, examples and
+//! benchmarks among them, and every manifest of the workspace as `cargo metadata` resolves it: a dependency that says
+//! `workspace = true` carries the default features and the features of the root manifest. It fails when:
 //!
-//! - **Code names a provider.** A path names the module of one, such as `rustls::crypto::ring` or
-//!   `aws_lc_rs::digest`, or a `cfg` names one of the features of the providers: `feature = "ring"`.
-//! - **A manifest names a provider.** A crate depends on the package of a provider, such as `ring` or `aws-lc-rs`,
-//!   or it turns on a feature of a provider in a package from outside the workspace: `rustls/ring`, or
-//!   `features = ["aws_lc_rs"]` on `rcgen`. The root manifest does not either, in `[workspace.dependencies]`.
-//! - **A crate does not pass the features on.** A crate that has one of the two features lacks the other one, or a
-//!   feature of its turns on no feature of that name of a crate of the workspace below it.
-//!   `gaslightmq_tls` passes them to the library of TLS, and only needs both.
+//! - **Code names a provider.** A path names the module of one in any place, as in `rustls::crypto::ring`,
+//!   `aws_lc_rs::digest` or `ring::rand`; a `use` names one, also in a group or under another name, as in
+//!   `use rustls::crypto::{ring, CryptoProvider}` or `use rustls::crypto::{aws_lc_rs as p}`; `extern crate` names
+//!   one; or a `cfg` names a feature of the providers, as in `feature = "ring"`.
+//! - **A manifest names a provider.** A crate other than `gaslightmq_tls` depends on the package of a provider, or
+//!   turns on a feature of a provider in a package from outside the workspace, in a dependency or in its
+//!   `[features]`. `gaslightmq_tls` turns a provider on in its `[features]` alone, and none in a dependency: so the
+//!   root manifest does not reach around the check through what `gaslightmq_tls` inherits.
+//! - **A crate pins a provider.** A crate turns on the feature of a provider of a crate of the workspace for every
+//!   build: in a dependency, or in one of its features that is no feature of a provider. A dev-dependency may, because
+//!   it does not ship. So may [`PINNED`], each with its reason.
+//! - **A crate does not pass the features on.** A crate that has one of the two features lacks the other one, has no
+//!   `rustls-aws-lc-rs` among its default features, or has a feature that turns on no feature of that name of a crate
+//!   of the workspace below it. `gaslightmq_tls` passes them to the library of TLS.
 //! - **A crate leaves the default features on.** A crate depends on a crate with the features, of any kind and for
-//!   any target, and its dependency, or the one of the workspace that it takes, leaves the default features on.
-//!   Its default provider would then reach a build that asked for the other one.
+//!   any target, and leaves its default features on. Its default provider would then reach a build that asked for the
+//!   other one.
 //!
+//! A feature names a provider when a word of its name, between `-` and `_`, is `ring` or `fips`, or two of its words
+//! are `aws` and `lc`: `ring`, `aws_lc_rs`, `aws-lc-rs`, `rustls-tls-aws-lc`, `tls-ring`. A package of a provider is
+//! one of [`PROVIDER_PACKAGES`]: a library of cryptography that a person adds there when one comes into the graph.
 //! A doc comment, a comment and a string pass: the feature tables of the documentation name the features.
+//!
+//! The `examples/` of the repository are workspaces of their own, which stand for the project of a user: a user
+//! takes the default features, and the check reads neither their code nor their manifests.
 //!
 //! What the check does not catch:
 //!
-//! - A module of a provider under another name: `use rustls::crypto as c;` and then `c::ring`.
-//! - A provider that turns itself on in a library's own defaults, which `cargo metadata --no-deps` does not show.
+//! - A feature of a library that turns a provider on under a name without those words.
+//! - A provider that a library turns on in its own default features, which `cargo metadata --no-deps` does not show.
 //!   The `no-c` check reads the graph of what ships for that.
-//! - A dependency of `[workspace.dependencies]` whose features run over several lines of the root manifest.
+//! - A module of a provider that a macro writes, or that `include!` brings in from another file.
+//!
+//! What the check refuses although it names no provider: a module of the workspace named `ring`, in a path.
+//! None exists.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -35,7 +51,7 @@ use proc_macro2::{Spacing, TokenStream, TokenTree};
 use syn::Lit;
 
 use crate::source::{self, SourceError};
-use crate::workspace::{Member, Workspace};
+use crate::workspace::{Member, NamedDependency, Workspace};
 
 /// The one crate that names a provider.
 const TLS: &str = "gaslightmq_tls";
@@ -43,37 +59,33 @@ const TLS: &str = "gaslightmq_tls";
 /// The features with which a build picks its provider, in every crate that has them.
 const PROVIDER_FEATURES: [&str; 2] = ["rustls-aws-lc-rs", "ring"];
 
-/// The modules of the providers, by the last name that a path gives them.
-const PROVIDER_MODULES: [&str; 3] = ["ring", "aws_lc_rs", "aws_lc_sys"];
+/// The provider feature that every crate with the features has among its default features.
+const DEFAULT_PROVIDER: &str = "rustls-aws-lc-rs";
+
+/// The modules of the providers, by a name that a path gives them.
+const PROVIDER_MODULES: [&str; 4] = ["ring", "aws_lc_rs", "aws_lc_sys", "aws_lc_fips_sys"];
 
 /// The packages of the providers.
 const PROVIDER_PACKAGES: [&str; 4] = ["ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys"];
 
-/// The features with which a library outside the workspace turns a provider on.
-const LIBRARY_FEATURES: [&str; 5] = ["ring", "aws_lc_rs", "aws-lc-rs", "aws-lc-sys", "fips"];
+/// The crates that turn on the feature of a provider of a crate of the workspace for good, each with its reason.
+const PINNED: [(&str, &str); 1] = [(
+    "gaslightmq_ui",
+    "it ships for wasm32 alone, where the browser encrypts; its build for another target is for its tests",
+)];
 
 /// The file name of a manifest.
 const MANIFEST: &str = "Cargo.toml";
 
-/// The table of the root manifest that holds what the members inherit.
-const WORKSPACE_DEPENDENCIES: &str = "[workspace.dependencies]";
-
 /// Every place where the workspace names a provider outside its one crate, or does not pass the choice on.
-pub fn violations(workspace: &Workspace) -> Result<Vec<ProviderViolation>, CheckError> {
+pub fn violations(workspace: &Workspace) -> Result<Vec<ProviderViolation>, SourceError> {
     let mut violations = Vec::new();
     for member in workspace.members.iter().filter(|member| member.name != TLS) {
-        let texts = source::texts_of(&workspace.root, member).map_err(|error| CheckError::Source { error })?;
-        for (path, text) in texts {
-            violations.extend(in_code(&path, &text).map_err(|error| CheckError::Source { error })?);
+        for (path, text) in source::texts_of(&workspace.root, member)? {
+            violations.extend(in_code(&path, &text)?);
         }
     }
     violations.extend(in_manifests(workspace));
-    let path = PathBuf::from(MANIFEST);
-    let root = std::fs::read_to_string(workspace.root.join(&path)).map_err(|error| CheckError::Unreadable {
-        path: path.clone(),
-        reason: error.to_string(),
-    })?;
-    violations.extend(in_root_manifest(&path, &root));
     Ok(violations)
 }
 
@@ -87,7 +99,7 @@ fn in_code(path: &Path, text: &str) -> Result<Vec<ProviderViolation>, SourceErro
             reason: error.to_string(),
         })?;
     let mut found = Vec::new();
-    read(tokens, &mut found);
+    read(tokens, false, &mut found);
     Ok(found
         .into_iter()
         .map(|(line, name)| ProviderViolation::InCode {
@@ -98,16 +110,28 @@ fn in_code(path: &Path, text: &str) -> Result<Vec<ProviderViolation>, SourceErro
         .collect())
 }
 
-/// Adds every module of a provider in a path, and every feature of a provider in a `cfg`, to `found`.
-fn read(tokens: TokenStream, found: &mut Vec<(usize, String)>) {
+/// Adds every module of a provider in a path or a `use`, and every feature of a provider in a `cfg`, to `found`.
+/// `in_use` says that the tokens are a group inside a `use`, where every name is a part of a path.
+fn read(tokens: TokenStream, in_use: bool, found: &mut Vec<(usize, String)>) {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut in_use_here = in_use;
     for (at, tree) in trees.iter().enumerate() {
         match tree {
-            TokenTree::Group(group) => read(group.stream(), found),
+            TokenTree::Group(group) => read(group.stream(), in_use_here, found),
+            TokenTree::Punct(sign) if sign.as_char() == ';' => in_use_here = in_use,
             TokenTree::Ident(word) => {
                 let word = word.to_string();
+                if word == "use" {
+                    in_use_here = true;
+                    continue;
+                }
                 let before = at.checked_sub(2).map(|from| &trees[from..at]);
-                let in_a_path = is_path_sign(trees.get(at + 1..at + 3)) || is_path_sign(before);
+                let after_extern_crate = matches!(before, Some([TokenTree::Ident(first), TokenTree::Ident(second)])
+                    if *first == "extern" && *second == "crate");
+                let in_a_path = in_use_here
+                    || after_extern_crate
+                    || is_path_sign(trees.get(at + 1..at + 3))
+                    || is_path_sign(before);
                 if in_a_path && PROVIDER_MODULES.contains(&word.as_str()) {
                     found.push((tree.span().start().line, word));
                 } else if word == "feature"
@@ -115,7 +139,7 @@ fn read(tokens: TokenStream, found: &mut Vec<(usize, String)>) {
                         (trees.get(at + 1), trees.get(at + 2))
                     && equals.as_char() == '='
                     && let Lit::Str(feature) = Lit::new(literal.clone())
-                    && PROVIDER_FEATURES.contains(&feature.value().as_str())
+                    && names_a_provider(&feature.value())
                 {
                     found.push((tree.span().start().line, format!("feature = {:?}", feature.value())));
                 }
@@ -131,138 +155,151 @@ fn is_path_sign(trees: Option<&[TokenTree]>) -> bool {
         if first.as_char() == ':' && first.spacing() == Spacing::Joint && second.as_char() == ':')
 }
 
+/// Whether the name of a feature names a provider: a word `ring` or `fips`, or the words `aws` and `lc`.
+fn names_a_provider(feature: &str) -> bool {
+    let words: Vec<&str> = feature.split(['-', '_']).collect();
+    words.contains(&"ring") || words.contains(&"fips") || words.windows(2).any(|pair| pair == ["aws", "lc"])
+}
+
 /// What the manifests of the members say of the providers.
 fn in_manifests(workspace: &Workspace) -> Vec<ProviderViolation> {
-    let workspace_names: Vec<&str> = workspace.members.iter().map(|member| member.name.as_str()).collect();
-    let with_features: Vec<&Member> = workspace
-        .members
-        .iter()
-        .filter(|member| {
-            PROVIDER_FEATURES
-                .iter()
-                .any(|feature| member.features.contains_key(*feature))
+    let in_the_workspace = |name: &str| workspace.members.iter().any(|member| member.name == name);
+    let with_features = |name: &str| {
+        workspace.members.iter().any(|member| {
+            member.name == name
+                && PROVIDER_FEATURES
+                    .iter()
+                    .any(|feature| member.features.contains_key(*feature))
         })
-        .collect();
-    let has_features = |name: &str| with_features.iter().any(|member| member.name == name);
+    };
     let mut violations = Vec::new();
     for member in &workspace.members {
-        let crate_name = &member.name;
-        for declared in &member.declared {
-            if has_features(&declared.package) && declared.default_features {
+        let place = |table: String| Place {
+            manifest: member.dir.join(MANIFEST),
+            table,
+        };
+        for dependency in &member.named_dependencies {
+            let at = || place(table_of(dependency));
+            if with_features(&dependency.package) && dependency.default_features {
                 violations.push(ProviderViolation::DefaultsOn {
-                    crate_name: crate_name.clone(),
-                    dependency: declared.package.clone(),
+                    at: at(),
+                    dependency: dependency.package.clone(),
                 });
             }
-            if member.name == TLS {
-                continue;
-            }
-            if PROVIDER_PACKAGES.contains(&declared.package.as_str()) {
-                violations.push(ProviderViolation::InManifest {
-                    crate_name: crate_name.clone(),
-                    named: declared.package.clone(),
+            if member.name != TLS && PROVIDER_PACKAGES.contains(&dependency.package.as_str()) {
+                violations.push(ProviderViolation::DependsOnAProvider {
+                    at: at(),
+                    package: dependency.package.clone(),
                 });
             }
-            let outside = !workspace_names.contains(&declared.package.as_str());
-            for feature in &declared.features {
-                if outside && LIBRARY_FEATURES.contains(&feature.as_str()) {
-                    violations.push(ProviderViolation::InManifest {
-                        crate_name: crate_name.clone(),
-                        named: format!("{}/{feature}", declared.package),
+            for feature in dependency.features.iter().filter(|feature| names_a_provider(feature)) {
+                let pinned_on_purpose =
+                    dependency.kind.as_deref() == Some("dev") || PINNED.iter().any(|(name, _)| *name == member.name);
+                let turned_on = format!("{}/{feature}", dependency.package);
+                if !in_the_workspace(&dependency.package) {
+                    violations.push(ProviderViolation::TurnsAProviderOn { at: at(), turned_on });
+                } else if with_features(&dependency.package) && !pinned_on_purpose {
+                    violations.push(ProviderViolation::Pins { at: at(), turned_on });
+                }
+            }
+        }
+        for (feature, turned_on) in &member.features {
+            for turned_on in turned_on {
+                if let Some(package) = turned_on.strip_prefix("dep:") {
+                    if member.name != TLS && PROVIDER_PACKAGES.contains(&package) {
+                        violations.push(ProviderViolation::DependsOnAProvider {
+                            at: place("[features]".to_owned()),
+                            package: package.to_owned(),
+                        });
+                    }
+                    continue;
+                }
+                let Some((package, below)) = turned_on.split_once('/') else {
+                    continue;
+                };
+                let package = package.trim_end_matches('?');
+                if !names_a_provider(below) {
+                    continue;
+                }
+                let at = || place("[features]".to_owned());
+                if !in_the_workspace(package) {
+                    if member.name != TLS {
+                        violations.push(ProviderViolation::TurnsAProviderOn {
+                            at: at(),
+                            turned_on: turned_on.clone(),
+                        });
+                    }
+                } else if with_features(package) && feature != below {
+                    violations.push(ProviderViolation::Pins {
+                        at: at(),
+                        turned_on: turned_on.clone(),
                     });
                 }
             }
         }
-        if member.name == TLS {
-            violations.extend(missing(member));
-            continue;
-        }
-        for turned_on in member.features.values().flatten() {
-            let Some((package, feature)) = turned_on.split_once('/') else {
-                if let Some(package) = turned_on.strip_prefix("dep:")
-                    && PROVIDER_PACKAGES.contains(&package)
-                {
-                    violations.push(ProviderViolation::InManifest {
-                        crate_name: crate_name.clone(),
-                        named: package.to_owned(),
-                    });
-                }
-                continue;
-            };
-            let package = package.trim_end_matches('?');
-            if !workspace_names.contains(&package) && LIBRARY_FEATURES.contains(&feature) {
-                violations.push(ProviderViolation::InManifest {
-                    crate_name: crate_name.clone(),
-                    named: turned_on.clone(),
-                });
-            }
-        }
-        if has_features(&member.name) {
-            violations.extend(missing(member));
-            for feature in PROVIDER_FEATURES {
-                let passed = member.features.get(feature).is_some_and(|turned_on| {
-                    turned_on.iter().any(|turned_on| {
-                        turned_on.split_once('/').is_some_and(|(package, below)| {
-                            below == feature && has_features(package.trim_end_matches('?'))
-                        })
-                    })
-                });
-                if member.features.contains_key(feature) && !passed {
-                    violations.push(ProviderViolation::NotPassedOn {
-                        crate_name: crate_name.clone(),
-                        feature,
-                    });
-                }
-            }
+        if with_features(&member.name) {
+            violations.extend(passes_on(member, &place("[features]".to_owned()), &with_features));
         }
     }
     violations
 }
 
-/// The features of the providers that a crate with one of them lacks.
-fn missing(member: &Member) -> impl Iterator<Item = ProviderViolation> + '_ {
-    PROVIDER_FEATURES
-        .into_iter()
-        .filter(|feature| !member.features.contains_key(*feature))
-        .map(|feature| ProviderViolation::Lacks {
-            crate_name: member.name.clone(),
-            feature,
-        })
-}
-
-/// The lines of `[workspace.dependencies]` in the root manifest that name a provider.
-fn in_root_manifest(path: &Path, text: &str) -> Vec<ProviderViolation> {
+/// Whether a crate with the features of the providers has both, has the default one among its defaults, and passes
+/// each to a crate below it. `gaslightmq_tls` passes them to the library of TLS, outside the workspace.
+fn passes_on(member: &Member, at: &Place, with_features: &impl Fn(&str) -> bool) -> Vec<ProviderViolation> {
     let mut violations = Vec::new();
-    let mut in_table = false;
-    for (index, line) in text.lines().enumerate() {
-        let code = line.split('#').next().unwrap_or_default().trim();
-        if code.starts_with('[') {
-            in_table = code == WORKSPACE_DEPENDENCIES;
+    for feature in PROVIDER_FEATURES {
+        let Some(turned_on) = member.features.get(feature) else {
+            violations.push(ProviderViolation::Lacks {
+                at: at.clone(),
+                feature,
+            });
             continue;
-        }
-        if !in_table || code.is_empty() {
-            continue;
-        }
-        let package = code
-            .split(['=', '.'])
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .trim_matches('"');
-        let names_a_package = PROVIDER_PACKAGES.contains(&package);
-        let names_a_feature = code.split_once("features").is_some_and(|(_, features)| {
-            LIBRARY_FEATURES
-                .iter()
-                .any(|feature| features.contains(&format!("\"{feature}\"")))
+        };
+        let passed = turned_on.iter().any(|turned_on| {
+            turned_on.split_once('/').is_some_and(|(package, below)| {
+                let package = package.trim_end_matches('?');
+                (member.name == TLS || below == feature && with_features(package)) && names_a_provider(below)
+            })
         });
-        if names_a_package || names_a_feature {
-            violations.push(ProviderViolation::InRootManifest {
-                path: path.to_path_buf(),
-                line: index + 1,
+        if !passed {
+            violations.push(ProviderViolation::NotPassedOn {
+                at: at.clone(),
+                feature,
             });
         }
     }
+    let defaults = member.features.get("default");
+    if !defaults.is_some_and(|defaults| defaults.iter().any(|feature| feature == DEFAULT_PROVIDER)) {
+        violations.push(ProviderViolation::DefaultWithoutTheProvider { at: at.clone() });
+    }
     violations
+}
+
+/// The header of the table of a manifest that names a dependency: `[target.'cfg(unix)'.dev-dependencies]`.
+fn table_of(dependency: &NamedDependency) -> String {
+    let table = match dependency.kind.as_deref() {
+        Some("dev") => "dev-dependencies",
+        Some("build") => "build-dependencies",
+        _ => "dependencies",
+    };
+    match &dependency.target {
+        Some(target) => format!("[target.'{target}'.{table}] {}", dependency.package),
+        None => format!("[{table}] {}", dependency.package),
+    }
+}
+
+/// Where a manifest says something: its path and its table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    manifest: PathBuf,
+    table: String,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {}", self.manifest.display(), self.table)
+    }
 }
 
 /// A place that names a provider outside its one crate, or a crate that does not pass the choice on.
@@ -270,16 +307,20 @@ fn in_root_manifest(path: &Path, text: &str) -> Vec<ProviderViolation> {
 pub enum ProviderViolation {
     /// A Rust file names the module or a feature of a provider.
     InCode { path: PathBuf, line: usize, name: String },
-    /// A manifest depends on the package of a provider, or turns a feature of one on in a library.
-    InManifest { crate_name: String, named: String },
-    /// A dependency of the root manifest names a provider.
-    InRootManifest { path: PathBuf, line: usize },
+    /// A manifest depends on the package of a provider.
+    DependsOnAProvider { at: Place, package: String },
+    /// A manifest turns on a feature of a provider in a library from outside the workspace.
+    TurnsAProviderOn { at: Place, turned_on: String },
+    /// A manifest turns on the feature of a provider of a crate of the workspace for every build.
+    Pins { at: Place, turned_on: String },
     /// A crate with the features of the providers lacks one of them.
-    Lacks { crate_name: String, feature: &'static str },
+    Lacks { at: Place, feature: &'static str },
     /// A feature of a provider of a crate turns on no feature of that name of a crate below it.
-    NotPassedOn { crate_name: String, feature: &'static str },
+    NotPassedOn { at: Place, feature: &'static str },
+    /// A crate with the features of the providers has not the default one among its default features.
+    DefaultWithoutTheProvider { at: Place },
     /// A dependency on a crate with the features leaves its default features on.
-    DefaultsOn { crate_name: String, dependency: String },
+    DefaultsOn { at: Place, dependency: String },
 }
 
 impl fmt::Display for ProviderViolation {
@@ -287,65 +328,100 @@ impl fmt::Display for ProviderViolation {
         match self {
             ProviderViolation::InCode { path, line, name } => write!(
                 f,
-                "{}:{line}: `{name}` names a crypto provider, which only `{TLS}` names",
+                "{}:{line}: `{name}` names a crypto provider: take the provider of `{TLS}`, `crypto_provider()`, \
+                 which only that crate names",
                 path.display()
             ),
-            ProviderViolation::InManifest { crate_name, named } => write!(
+            ProviderViolation::DependsOnAProvider { at, package } => write!(
                 f,
-                "`{crate_name}` names the crypto provider `{named}` in its manifest, which only `{TLS}` names"
+                "{at}: depends on the crypto provider `{package}`, which only `{TLS}` names: take what it offers"
             ),
-            ProviderViolation::InRootManifest { path, line } => write!(
+            ProviderViolation::TurnsAProviderOn { at, turned_on } => write!(
                 f,
-                "{}:{line}: a dependency of the workspace names a crypto provider, which only `{TLS}` names",
-                path.display()
+                "{at}: turns on the crypto provider `{turned_on}`, which only the features of `{TLS}` turn on: \
+                 take the library without it, and the provider of `{TLS}`"
             ),
-            ProviderViolation::Lacks { crate_name, feature } => write!(
+            ProviderViolation::Pins { at, turned_on } => write!(
                 f,
-                "`{crate_name}` has a feature of a crypto provider, and lacks the feature `{feature}`"
+                "{at}: turns on `{turned_on}` for every build, so a build that asks for the other provider gets \
+                 both: pass it on from the feature of that name instead"
             ),
-            ProviderViolation::NotPassedOn { crate_name, feature } => write!(
+            ProviderViolation::Lacks { at, feature } => write!(
                 f,
-                "the feature `{feature}` of `{crate_name}` turns on no feature `{feature}` of a crate below it"
+                "{at}: has a feature of a crypto provider and lacks `{feature}`: add it, and pass it on to the crate \
+                 below"
             ),
-            ProviderViolation::DefaultsOn { crate_name, dependency } => write!(
+            ProviderViolation::NotPassedOn { at, feature } => write!(
                 f,
-                "`{crate_name}` depends on `{dependency}` with its default features on, so its default crypto \
-                 provider reaches every build: say `default-features = false` and name the features"
+                "{at}: the feature `{feature}` turns on no feature `{feature}` of a crate below it: add \
+                 `\"<crate>/{feature}\"` to it"
+            ),
+            ProviderViolation::DefaultWithoutTheProvider { at } => write!(
+                f,
+                "{at}: has the features of the crypto providers, and no `{DEFAULT_PROVIDER}` among its default \
+                 features: add it to `default`"
+            ),
+            ProviderViolation::DefaultsOn { at, dependency } => write!(
+                f,
+                "{at}: depends on `{dependency}` with its default features on, so its default crypto provider \
+                 reaches every build: say `default-features = false`, here or in the root manifest, and name the \
+                 features"
             ),
         }
     }
 }
 
-/// Why the check could not look.
-#[derive(Debug, thiserror::Error)]
-pub enum CheckError {
-    #[error("{error}")]
-    Source { error: SourceError },
-    #[error("{} cannot be read: {reason}", path.display())]
-    Unreadable { path: PathBuf, reason: String },
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::workspace::Declaration;
 
-    /// The lines of one Rust file that name a provider.
-    fn found(text: &str) -> Vec<usize> {
-        in_code(Path::new("crates/gaslightmq_control_client/src/lib.rs"), text)
-            .unwrap()
-            .iter()
-            .map(|violation| match violation {
-                ProviderViolation::InCode { line, .. } => *line,
-                other => panic!("{other}"),
-            })
-            .collect()
+    /// A file of the code of a crate that is not `gaslightmq_tls`.
+    const CLIENT_CODE: &str = "src/lib.rs";
+
+    /// The crates of a test, with their files, in a directory of their own below the temporary directory of the
+    /// system, which the test removes when it ends.
+    struct Fixture {
+        root: PathBuf,
     }
 
-    /// A crate with `features`, each with what it turns on, and dependencies on `declared`.
-    fn member(name: &str, features: &[(&str, &[&str])], declared: &[Declaration]) -> Member {
+    impl Fixture {
+        fn new() -> Fixture {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "crypto-provider-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            Fixture { root }
+        }
+
+        /// The violations of a workspace with `members`, whose files `files` names: the crate, its path and text.
+        fn violations(&self, members: Vec<Member>, files: &[(&str, &str, &str)]) -> Vec<ProviderViolation> {
+            for (crate_name, path, text) in files {
+                let path = self.root.join("crates").join(crate_name).join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            violations(&Workspace {
+                root: self.root.clone(),
+                members,
+            })
+            .unwrap()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// A crate with `features`, each with what it turns on, and `dependencies`.
+    fn member(name: &str, features: &[(&str, &[&str])], dependencies: &[NamedDependency]) -> Member {
         Member {
             features: features
                 .iter()
@@ -356,16 +432,18 @@ mod tests {
                     )
                 })
                 .collect::<BTreeMap<_, _>>(),
-            declared: declared.to_vec(),
+            named_dependencies: dependencies.to_vec(),
             ..Member::alone(name)
         }
     }
 
-    /// A dependency on `package`, with its default features off unless `defaults`, and with `features`.
-    fn on(package: &str, defaults: bool, features: &[&str]) -> Declaration {
-        Declaration {
+    /// A normal dependency on `package`, with its default features off, and `features`.
+    fn on(package: &str, features: &[&str]) -> NamedDependency {
+        NamedDependency {
             package: package.to_owned(),
-            default_features: defaults,
+            kind: None,
+            target: None,
+            default_features: false,
             features: features.iter().map(|feature| (*feature).to_owned()).collect(),
         }
     }
@@ -379,12 +457,12 @@ mod tests {
                 ("rustls-aws-lc-rs", &["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]),
                 ("ring", &["rustls/ring"]),
             ],
-            &[on("rustls", false, &["std", "tls12"])],
+            &[on("rustls", &["std", "tls12"])],
         )
     }
 
-    /// A crate that passes both features to `gaslightmq_tls`, with `declared` as its dependencies.
-    fn client(declared: &[Declaration]) -> Member {
+    /// The client as it is: both features, passed to `gaslightmq_tls`.
+    fn client() -> Member {
         member(
             "gaslightmq_control_client",
             &[
@@ -393,174 +471,351 @@ mod tests {
                 ("rustls-aws-lc-rs", &["gaslightmq_tls?/rustls-aws-lc-rs"]),
                 ("ring", &["gaslightmq_tls?/ring"]),
             ],
-            declared,
+            &[on(TLS, &[])],
         )
     }
 
-    fn workspace(members: Vec<Member>) -> Workspace {
-        Workspace {
-            root: PathBuf::from("/repo"),
-            members,
+    /// A crate that ships, with `dependencies` and the features of the providers passed to the client.
+    fn gmq(dependencies: &[NamedDependency]) -> Member {
+        member(
+            "gmq",
+            &[
+                ("default", &["rustls-aws-lc-rs"]),
+                ("rustls-aws-lc-rs", &["gaslightmq_control_client/rustls-aws-lc-rs"]),
+                ("ring", &["gaslightmq_control_client/ring"]),
+            ],
+            dependencies,
+        )
+    }
+
+    /// The place of a table of a crate.
+    fn at(crate_name: &str, table: &str) -> Place {
+        Place {
+            manifest: PathBuf::from("crates").join(crate_name).join(MANIFEST),
+            table: table.to_owned(),
         }
     }
 
+    /// The workspace as it is: tls, the client, and a crate that passes the features on.
+    fn as_it_is() -> Vec<Member> {
+        vec![tls(), client(), gmq(&[on("gaslightmq_control_client", &["native"])])]
+    }
+
     #[test]
-    fn code_that_uses_the_provider_of_tls_passes() {
-        let text = "use gaslightmq_tls::crypto_provider;
+    fn the_workspace_as_it_is_passes() {
+        let fixture = Fixture::new();
+        let code = "use gaslightmq_tls::crypto_provider;
                     let ring = crypto_provider();
-                    let ring: Ring = ring;
                     /// With `ring`, the build offers no post-quantum exchange: `rustls::crypto::ring`.
-                    fn ring() { let name = \"ring\"; }
+                    fn ring() -> &'static str { \"ring\" }
                     #[cfg(feature = \"native\")] fn native() {}";
+        let tls_code = "let provider = rustls::crypto::ring::default_provider();";
 
-        assert_eq!(found(text), [0; 0]);
+        let violations = fixture.violations(
+            as_it_is(),
+            &[
+                ("gaslightmq_control_client", CLIENT_CODE, code),
+                (TLS, CLIENT_CODE, tls_code),
+            ],
+        );
+
+        assert_eq!(violations, []);
+    }
+
+    /// The lines of the client's code that name a provider.
+    fn lines_naming_a_provider(code: &str) -> Vec<usize> {
+        let fixture = Fixture::new();
+        fixture
+            .violations(as_it_is(), &[("gaslightmq_control_client", CLIENT_CODE, code)])
+            .iter()
+            .map(|violation| match violation {
+                ProviderViolation::InCode { line, .. } => *line,
+                other => panic!("{other}"),
+            })
+            .collect()
     }
 
     #[test]
-    fn code_that_names_the_module_or_a_feature_of_a_provider_fails() {
-        let text = "use rustls::crypto::ring::default_provider;
-                    let provider = rustls::crypto::aws_lc_rs::default_provider();
-                    use aws_lc_rs::digest;
-                    #[cfg(feature = \"ring\")] fn ring_only() {}
-                    let post_quantum = cfg!(feature = \"rustls-aws-lc-rs\");";
-
-        assert_eq!(found(text), [1, 2, 3, 4, 5]);
-    }
-
-    #[test]
-    fn crates_that_pass_the_features_on_with_the_defaults_off_pass() {
-        let workspace = workspace(vec![
-            tls(),
-            client(&[on(TLS, false, &[])]),
-            member(
-                "gmq",
-                &[
-                    ("rustls-aws-lc-rs", &["gaslightmq_control_client/rustls-aws-lc-rs"]),
-                    ("ring", &["gaslightmq_control_client/ring"]),
-                ],
-                &[
-                    on("gaslightmq_control_client", false, &["native"]),
-                    on("rcgen", true, &[]),
-                ],
-            ),
-        ]);
-
-        assert_eq!(in_manifests(&workspace), []);
-    }
-
-    #[test]
-    fn a_crate_that_lacks_a_feature_or_passes_it_to_no_crate_below_fails() {
-        let workspace = workspace(vec![
-            tls(),
-            client(&[on(TLS, false, &[])]),
-            member(
-                "gmq",
-                &[("ring", &["gaslightmq_control_client/native"])],
-                &[on("gaslightmq_control_client", false, &[])],
-            ),
-        ]);
+    fn a_path_through_the_module_of_a_provider_fails() {
+        let first_line = 1;
 
         assert_eq!(
-            in_manifests(&workspace),
+            lines_naming_a_provider("let provider = rustls::crypto::ring::default_provider();"),
+            [first_line]
+        );
+        assert_eq!(lines_naming_a_provider("use aws_lc_rs::digest;"), [first_line]);
+    }
+
+    #[test]
+    fn a_provider_in_a_group_of_a_use_fails() {
+        assert_eq!(
+            lines_naming_a_provider("use rustls::crypto::{ring, CryptoProvider};"),
+            [1]
+        );
+    }
+
+    #[test]
+    fn a_provider_under_another_name_fails_where_it_is_renamed() {
+        assert_eq!(
+            lines_naming_a_provider("use rustls::crypto::{aws_lc_rs as p};\nlet provider = p::default_provider();"),
+            [1]
+        );
+    }
+
+    #[test]
+    fn a_provider_as_an_extern_crate_fails() {
+        assert_eq!(lines_naming_a_provider("extern crate ring;"), [1]);
+    }
+
+    #[test]
+    fn a_cfg_on_the_feature_of_a_provider_fails() {
+        assert_eq!(
+            lines_naming_a_provider("#[cfg(feature = \"ring\")] fn ring_only() {}"),
+            [1]
+        );
+        assert_eq!(
+            lines_naming_a_provider("let pq = cfg!(feature = \"rustls-aws-lc-rs\");"),
+            [1]
+        );
+    }
+
+    #[test]
+    fn code_that_does_not_read_cannot_be_checked() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("crates/gaslightmq_control_client/src/lib.rs");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "fn broken( {").unwrap();
+
+        let error = violations(&Workspace {
+            root: fixture.root.clone(),
+            members: as_it_is(),
+        });
+
+        assert!(matches!(error, Err(SourceError::NotRust { .. })), "{error:?}");
+    }
+
+    #[test]
+    fn a_dependency_on_the_package_of_a_provider_fails() {
+        let fixture = Fixture::new();
+
+        let violations = fixture.violations(vec![tls(), client(), gmq(&[on("ring", &[])])], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::DependsOnAProvider {
+                at: at("gmq", "[dependencies] ring"),
+                package: "ring".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_feature_that_brings_the_package_of_a_provider_in_fails() {
+        let fixture = Fixture::new();
+        let mut gmq = gmq(&[]);
+        gmq.features.insert("fast".to_owned(), vec!["dep:aws-lc-rs".to_owned()]);
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::DependsOnAProvider {
+                at: at("gmq", "[features]"),
+                package: "aws-lc-rs".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_provider_turned_on_in_a_library_fails_also_under_a_name_of_its_own() {
+        let fixture = Fixture::new();
+        let mut gmq = gmq(&[on("rcgen", &["aws_lc_rs"])]);
+        gmq.features.insert(
+            "websocket".to_owned(),
+            vec!["tokio-tungstenite?/rustls-tls-aws-lc".to_owned()],
+        );
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(
+            violations,
             [
-                ProviderViolation::Lacks {
-                    crate_name: "gmq".to_owned(),
-                    feature: "rustls-aws-lc-rs"
+                ProviderViolation::TurnsAProviderOn {
+                    at: at("gmq", "[dependencies] rcgen"),
+                    turned_on: "rcgen/aws_lc_rs".to_owned()
                 },
-                ProviderViolation::NotPassedOn {
-                    crate_name: "gmq".to_owned(),
-                    feature: "ring"
+                ProviderViolation::TurnsAProviderOn {
+                    at: at("gmq", "[features]"),
+                    turned_on: "tokio-tungstenite?/rustls-tls-aws-lc".to_owned()
                 },
             ]
         );
     }
 
     #[test]
-    fn a_dependency_on_a_crate_with_the_features_that_leaves_its_defaults_on_fails() {
-        let workspace = workspace(vec![
-            tls(),
-            client(&[on(TLS, false, &[])]),
-            member(
-                "gaslightmq_ui",
-                &[],
-                &[on("gaslightmq_control_client", true, &["wasm"])],
-            ),
-        ]);
+    fn tls_that_turns_a_provider_on_in_a_dependency_fails() {
+        // What the root manifest would hand it with `features = ["ring"]` on the library of TLS.
+        let fixture = Fixture::new();
+        let mut tls = tls();
+        tls.named_dependencies = vec![on("rustls", &["std", "ring"])];
+
+        let violations = fixture.violations(vec![tls, client()], &[]);
 
         assert_eq!(
-            in_manifests(&workspace),
+            violations,
+            [ProviderViolation::TurnsAProviderOn {
+                at: at(TLS, "[dependencies] rustls"),
+                turned_on: "rustls/ring".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_provider_pinned_in_a_dependency_or_a_feature_fails() {
+        let fixture = Fixture::new();
+        let mut gmq = gmq(&[on("gaslightmq_control_client", &["native", "rustls-aws-lc-rs"])]);
+        gmq.features
+            .insert("remote".to_owned(), vec!["gaslightmq_control_client/ring".to_owned()]);
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(
+            violations,
+            [
+                ProviderViolation::Pins {
+                    at: at("gmq", "[dependencies] gaslightmq_control_client"),
+                    turned_on: "gaslightmq_control_client/rustls-aws-lc-rs".to_owned()
+                },
+                ProviderViolation::Pins {
+                    at: at("gmq", "[features]"),
+                    turned_on: "gaslightmq_control_client/ring".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_provider_pinned_by_a_dev_dependency_or_by_the_ui_passes() {
+        let fixture = Fixture::new();
+        let tests_with = NamedDependency {
+            kind: Some("dev".to_owned()),
+            ..on("gaslightmq_control_client", &["native", "rustls-aws-lc-rs"])
+        };
+        let ui = member(
+            "gaslightmq_ui",
+            &[],
+            &[NamedDependency {
+                target: Some("cfg(not(target_arch = \"wasm32\"))".to_owned()),
+                ..on("gaslightmq_control_client", &["native", "rustls-aws-lc-rs"])
+            }],
+        );
+        let server = member("gaslightmq_control_server", &[], &[tests_with]);
+
+        let violations = fixture.violations(vec![tls(), client(), ui, server], &[]);
+
+        assert_eq!(violations, []);
+    }
+
+    #[test]
+    fn a_crate_that_lacks_a_feature_or_passes_it_to_no_crate_below_fails() {
+        let fixture = Fixture::new();
+        let gmq = member(
+            "gmq",
+            &[("default", &["ring"]), ("ring", &["gaslightmq_control_client/native"])],
+            &[on("gaslightmq_control_client", &[])],
+        );
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(
+            violations,
+            [
+                ProviderViolation::Lacks {
+                    at: at("gmq", "[features]"),
+                    feature: "rustls-aws-lc-rs"
+                },
+                ProviderViolation::NotPassedOn {
+                    at: at("gmq", "[features]"),
+                    feature: "ring"
+                },
+                ProviderViolation::DefaultWithoutTheProvider {
+                    at: at("gmq", "[features]")
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tls_that_lacks_a_feature_fails() {
+        let fixture = Fixture::new();
+        let tls = member(
+            TLS,
+            &[
+                ("default", &["rustls-aws-lc-rs"]),
+                ("rustls-aws-lc-rs", &["rustls/aws_lc_rs"]),
+            ],
+            &[on("rustls", &["std"])],
+        );
+
+        let violations = fixture.violations(vec![tls, client()], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::Lacks {
+                at: at(TLS, "[features]"),
+                feature: "ring"
+            }]
+        );
+    }
+
+    #[test]
+    fn a_dependency_that_leaves_the_default_features_on_fails() {
+        let fixture = Fixture::new();
+        let mut defaults_on = on("gaslightmq_control_client", &[]);
+        defaults_on.default_features = true;
+
+        let violations = fixture.violations(vec![tls(), client(), gmq(&[defaults_on])], &[]);
+
+        assert_eq!(
+            violations,
             [ProviderViolation::DefaultsOn {
-                crate_name: "gaslightmq_ui".to_owned(),
+                at: at("gmq", "[dependencies] gaslightmq_control_client"),
                 dependency: "gaslightmq_control_client".to_owned()
             }]
         );
     }
 
     #[test]
-    fn a_manifest_that_names_a_provider_outside_tls_fails() {
-        let workspace = workspace(vec![
-            tls(),
-            client(&[
-                on(TLS, false, &[]),
-                on("rcgen", false, &["aws_lc_rs"]),
-                on("ring", true, &[]),
-            ]),
-            member("gaslightmq_test", &[("fast", &["tokio-rustls?/ring"])], &[]),
-        ]);
+    fn a_feature_names_a_provider_by_its_words() {
+        let named = [
+            "ring",
+            "aws_lc_rs",
+            "aws-lc-rs",
+            "rustls-tls-aws-lc",
+            "tls-ring",
+            "fips",
+            "rustls-aws-lc-rs",
+        ];
+        let not_named = ["std", "tls12", "string", "logging", "prefer-post-quantum", "native"];
 
-        assert_eq!(
-            in_manifests(&workspace),
-            [
-                ProviderViolation::InManifest {
-                    crate_name: "gaslightmq_control_client".to_owned(),
-                    named: "rcgen/aws_lc_rs".to_owned()
-                },
-                ProviderViolation::InManifest {
-                    crate_name: "gaslightmq_control_client".to_owned(),
-                    named: "ring".to_owned()
-                },
-                ProviderViolation::InManifest {
-                    crate_name: "gaslightmq_test".to_owned(),
-                    named: "tokio-rustls?/ring".to_owned()
-                },
-            ]
+        assert!(named.iter().all(|feature| names_a_provider(feature)), "{named:?}");
+        assert!(
+            !not_named.iter().any(|feature| names_a_provider(feature)),
+            "{not_named:?}"
         );
     }
 
     #[test]
-    fn a_dependency_of_the_workspace_that_names_a_provider_fails() {
-        let root = "[workspace.dependencies]
-# rustls with ring, said in a comment, passes.
-rustls = { version = \"0.23\", default-features = false, features = [\"std\", \"tls12\"] }
-rcgen = { version = \"0.14\", default-features = false, features = [\"ring\", \"pem\"] }
-aws-lc-rs = \"1\"
-
-[profile.release]
-ring = true
-";
-
-        let lines: Vec<usize> = in_root_manifest(Path::new(MANIFEST), root)
-            .iter()
-            .map(|violation| match violation {
-                ProviderViolation::InRootManifest { line, .. } => *line,
-                other => panic!("{other}"),
-            })
-            .collect();
-
-        assert_eq!(lines, [4, 5]);
-    }
-
-    #[test]
-    fn a_violation_says_where_and_why() {
-        let violation = ProviderViolation::InCode {
-            path: PathBuf::from("crates/gmq/src/main.rs"),
-            line: 3,
-            name: "ring".to_owned(),
+    fn a_violation_names_the_place_and_the_fix() {
+        let violation = ProviderViolation::NotPassedOn {
+            at: at("gmq", "[features]"),
+            feature: "ring",
         };
 
         assert_eq!(
             violation.to_string(),
-            "crates/gmq/src/main.rs:3: `ring` names a crypto provider, which only `gaslightmq_tls` names"
+            "crates/gmq/Cargo.toml, [features]: the feature `ring` turns on no feature `ring` of a crate below it: \
+             add `\"<crate>/ring\"` to it"
         );
     }
 }

@@ -49,14 +49,18 @@ pub struct Member {
     pub features: BTreeMap<String, Vec<String>>,
     /// Every dependency that its manifest names, of every kind and for every target, as cargo resolves it:
     /// one that says `workspace = true` has the default features and the features of the workspace too.
-    pub declared: Vec<Declaration>,
+    pub named_dependencies: Vec<NamedDependency>,
 }
 
 /// One dependency that a manifest names.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Declaration {
+pub struct NamedDependency {
     /// The package: `rustls`.
     pub package: String,
+    /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
+    pub kind: Option<String>,
+    /// The target that its table names, as written: `cfg(not(target_arch = "wasm32"))`. `None` for every target.
+    pub target: Option<String>,
     /// Whether it turns the default features of the package on.
     pub default_features: bool,
     /// The features of the package that it turns on.
@@ -126,11 +130,13 @@ impl Workspace {
                     internal: declared.is_some_and(|declared| declared.internal),
                     test_support: declared.is_some_and(|declared| declared.test_support),
                     features: package.features.clone(),
-                    declared: package
+                    named_dependencies: package
                         .dependencies
                         .iter()
-                        .map(|dependency| Declaration {
+                        .map(|dependency| NamedDependency {
                             package: dependency.name.clone(),
+                            kind: dependency.kind.clone(),
+                            target: dependency.target.clone(),
                             default_features: dependency.uses_default_features,
                             features: dependency.features.clone(),
                         })
@@ -188,6 +194,9 @@ struct Dependency {
     name: String,
     /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
     kind: Option<String>,
+    /// The target of the table that names it, if the table names one.
+    #[serde(default)]
+    target: Option<String>,
     #[serde(default = "on")]
     uses_default_features: bool,
     #[serde(default)]
@@ -225,7 +234,7 @@ impl Member {
             internal: false,
             test_support: false,
             features: BTreeMap::new(),
-            declared: Vec::new(),
+            named_dependencies: Vec::new(),
         }
     }
 }

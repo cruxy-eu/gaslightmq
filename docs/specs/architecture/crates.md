@@ -169,7 +169,7 @@ CI builds the checks once, reads their list from `cargo xtask --list`, and runs 
 | `test-support` | A crate that is no [test support](#test-support-crates) builds with a test-support crate, through a dependency or a build dependency of its own or of a crate it builds with. Or a crate with the name of test support does not declare itself. |
 | `ci-parity` | The CI workflow leaves a check without a job, because no matrix takes its entries from `cargo xtask --list`, or it has no job that runs a recipe of `just ci`, or the job `ci-success` does not need one of the other jobs, so a failure of that job does not block a merge. |
 | `no-c` | A build of what ships compiles C, or needs a tool beside a C compiler, that the [list of accepted C](#c-code) does not name for that build. |
-| `crypto-provider` | A crate other than `tls` names a crypto provider in its code, a crate that passes the provider features on lacks one of them or passes it to no crate below, or a crate depends on a crate with those features and leaves its default features on. |
+| `crypto-provider` | A crate other than `tls` names a crypto provider in its code or in its manifest, or `tls` turns one on in a dependency rather than in its features. A crate pins a provider: it turns on the feature of a provider of a crate of the workspace for every build, in a dependency or in a feature that is no feature of a provider; a dev-dependency may, and so may `ui`, which ships for `wasm32` alone. A crate with the provider features lacks one of them, lacks `rustls-aws-lc-rs` among its default features, or passes one to no crate below. Or a crate depends on a crate with those features and leaves its default features on. |
 | `ui-tokens` | A Rust file of `ui` holds a string that styles without the tokens of its theme: a raw colour such as `#5e6ad2` or `rgb(`, a Tailwind arbitrary value such as `w-[216px]`, a class that names a colour of Tailwind's palette such as `bg-zinc-900` or `text-white`, or a `dark:` variant. |
 | `ui-theme` | The theme of `ui`, `tailwind.css`, holds a colour that is no OKLCH, or a colour token that the dark theme of `@theme` or the light theme of `[data-theme="light"]` lacks. |
 
@@ -307,7 +307,8 @@ Every test that encrypts lives in `tls`, in `control_client` or in `control_over
 - **A provider of the process wins**, a second test binary of `tls` of its own.
   It installs the provider of the build with the key exchange `X25519` alone, and a connection to a server that offers `X25519` and `X25519MLKEM768` agrees on `X25519`.
 
-The `crypto-provider` check reads every Rust file of the workspace, tests, examples and benchmarks among them, and every `Cargo.toml`.
+The `crypto-provider` check reads every Rust file of the workspace, tests, examples and benchmarks among them, and every `Cargo.toml` of the workspace, with what each inherits from the root manifest.
+The projects in `examples/` are workspaces of their own and stand for the project of a user, who takes the default features: the check reads none of them.
 Outside `tls`, no file names a module or a feature of a provider.
 The `no-c` check says the same for the graph, without a build: the default build holds the C of `aws-lc` and not that of `ring`, and the `ring` build the other way round.
 
