@@ -1,49 +1,116 @@
-//! HTTP and the WebSocket from a native target, on Tokio.
+//! HTTP and the WebSocket from a native target, on Tokio, plain or encrypted.
+//!
+//! The client encrypts an `https` address and its `wss` stream itself, with the crypto provider of its build.
+//! It trusts the certificate authorities of its configuration, or those of its machine, which it reads once, when it
+//! is made. The HTTP client and the WebSocket take the same encryption, so both trust the same.
 
 use std::error::Error;
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use gaslightmq_control_api::clock::TimeSpan;
+use gaslightmq_tls::{ClientEncryption, certificate_refusal};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::{self, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::exchange::{JSON, Reply, closed};
-use crate::{SendError, StreamError};
+use crate::{ControlClientConfiguration, SendError, StreamError};
 
 type Connection = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// This transport speaks plain HTTP and plain WebSocket alone: it reaches no `https` address yet.
-pub(crate) const ENCRYPTS: bool = false;
-
-/// Sends requests over HTTP, on connections it keeps open between them.
+/// Sends requests over HTTP, on connections that it keeps open between them, and opens the live stream.
 #[derive(Debug, Clone)]
-pub(crate) struct Http {
-    client: reqwest::Client,
+pub(crate) struct Transport {
+    http: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    encryption: ClientEncryption,
+    /// Why the client trusts nobody, when it could not read the authorities of its machine. Every call then ends
+    /// without a connection.
+    distrust: Option<String>,
 }
 
-impl Http {
-    pub(crate) fn new() -> Self {
+impl Transport {
+    /// The transport of a client with `configuration`.
+    ///
+    /// It reads the certificate authorities of the machine when the address is `https` and the configuration names
+    /// no authorities of its own, and reads nothing otherwise.
+    pub(crate) fn new(configuration: &ControlClientConfiguration) -> Self {
+        let (encryption, distrust) = match (&configuration.authorities, configuration.address.is_encrypted()) {
+            (Some(authorities), _) => (ClientEncryption::trusting(authorities.authorities()), None),
+            (None, true) => match ClientEncryption::trusting_the_machine() {
+                Ok(encryption) => (encryption, None),
+                Err(error) => (ClientEncryption::trusting_nobody(), Some(error.to_string())),
+            },
+            // An `http` address encrypts nothing, so the client needs no authorities.
+            (None, false) => (ClientEncryption::trusting_nobody(), None),
+        };
+        let connector = HttpsConnectorBuilder::new()
+            .with_tls_config((*encryption.configuration()).clone())
+            .https_or_http()
+            .enable_http1()
+            .build();
         Self {
-            client: reqwest::Client::new(),
+            http: Client::builder(TokioExecutor::new()).build(connector),
+            encryption,
+            distrust,
         }
     }
 
     /// Sends `body` to `url`, and reads the whole answer.
     pub(crate) async fn post(&self, url: &str, body: String) -> Result<Reply, SendError> {
-        let unreachable = |error: reqwest::Error| SendError::Unreachable { reason: said(&error) };
+        if let Some(reason) = &self.distrust {
+            return Err(SendError::NotTrusted { reason: reason.clone() });
+        }
+        let request = hyper::Request::post(url)
+            .header(hyper::header::CONTENT_TYPE, JSON)
+            .body(Full::new(Bytes::from(body)))
+            .map_err(|error| SendError::Unreachable { reason: said(&error) })?;
         let response = self
-            .client
-            .post(url)
-            .header(reqwest::header::CONTENT_TYPE, JSON)
-            .body(body)
-            .send()
+            .http
+            .request(request)
             .await
-            .map_err(unreachable)?;
+            .map_err(|error| match certificate_refusal(&error) {
+                Some(reason) => SendError::NotTrusted { reason },
+                None => SendError::Unreachable { reason: said(&error) },
+            })?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(unreachable)?;
-        Ok(Reply { status, body })
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(|error| SendError::Unreachable { reason: said(&error) })?
+            .to_bytes();
+        Ok(Reply {
+            status,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        })
+    }
+
+    /// Opens the WebSocket at `url`, and returns once the other side took it.
+    pub(crate) async fn open(&self, url: &str) -> Result<Socket, StreamError> {
+        if let Some(reason) = &self.distrust {
+            return Err(StreamError::NotTrusted { reason: reason.clone() });
+        }
+        let connector = Connector::Rustls(self.encryption.configuration());
+        let (connection, _) = tokio_tungstenite::connect_async_tls_with_config(url, None, false, Some(connector))
+            .await
+            .map_err(|error| match error {
+                tungstenite::Error::Http(response) => StreamError::Unreadable {
+                    reason: format!("the live stream got the status {}", response.status().as_u16()),
+                },
+                error => match certificate_refusal(&error) {
+                    Some(reason) => StreamError::NotTrusted { reason },
+                    None => unreachable(&error),
+                },
+            })?;
+        let (outgoing, incoming) = connection.split();
+        Ok(Socket { outgoing, incoming })
     }
 }
 
@@ -54,20 +121,6 @@ pub(crate) struct Socket {
 }
 
 impl Socket {
-    /// Opens the WebSocket at `url`, and returns once the other side took it.
-    pub(crate) async fn open(url: &str) -> Result<Self, StreamError> {
-        let (connection, _) = tokio_tungstenite::connect_async(url)
-            .await
-            .map_err(|error| match error {
-                tungstenite::Error::Http(response) => StreamError::Unreadable {
-                    reason: format!("the live stream got the status {}", response.status().as_u16()),
-                },
-                error => unreachable(&error),
-            })?;
-        let (outgoing, incoming) = connection.split();
-        Ok(Self { outgoing, incoming })
-    }
-
     pub(crate) async fn send(&mut self, text: String) -> Result<(), StreamError> {
         self.outgoing
             .send(Message::text(text))

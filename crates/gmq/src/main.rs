@@ -38,8 +38,13 @@
 //! | Feature | Adds |
 //! |---|---|
 //! | `refusal`, on by default | The refusal: a rule answers a call with an error code. |
+//! | `rustls-aws-lc-rs`, on by default | The client of `gmq health` and `gmq reload` encrypts with `aws-lc-rs`. |
+//! | `ring` | It encrypts with `ring`. A build needs this one or the one before, and with both it takes `aws-lc-rs`. |
 //!
 //! The lies that every build tells come without a feature: timing, silence and hang-up.
+//!
+//! `gmq health` and `gmq reload` reach an `http` or an `https` address. For an `https` address they trust the
+//! certificate authorities of the machine, or those of the file that `--control-ca` names in their place.
 
 #![expect(
     clippy::print_stdout,
@@ -52,6 +57,7 @@ mod brokers;
 mod cli;
 mod clock;
 mod configuration;
+mod control;
 mod error;
 mod health;
 mod init;

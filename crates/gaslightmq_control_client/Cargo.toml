@@ -9,16 +9,30 @@ workspace = true
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.gaslightmq]
-sans_io_modules = ["address", "configuration", "error", "exchange"]
+sans_io_modules = ["address", "authorities", "configuration", "error", "exchange"]
 
 # One feature per transport. A feature takes effect on its own target alone,
 # so a build with every feature has the transport of the target it builds for.
+# And one feature per crypto provider, which the native transport encrypts with: see "The crypto provider of a build"
+# in crates.md. A native build needs one of them. The browser encrypts by itself, so a build for it takes neither.
 [features]
-default = ["native"]
-# HTTP and WebSocket from a native target, on Tokio.
-native = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite"]
+default = ["native", "rustls-aws-lc-rs"]
+# HTTP and WebSocket from a native target, on Tokio, plain or encrypted.
+native = [
+    "dep:gaslightmq_tls",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-rustls",
+    "dep:hyper-util",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+]
 # The browser's own fetch and WebSocket, from WebAssembly.
 wasm = ["dep:gloo-net", "dep:gloo-timers"]
+# The native transport encrypts with `aws-lc-rs`.
+rustls-aws-lc-rs = ["gaslightmq_tls?/rustls-aws-lc-rs"]
+# The native transport encrypts with `ring`.
+ring = ["gaslightmq_tls?/ring"]
 
 [dependencies]
 gaslightmq_control_api.workspace = true
@@ -31,9 +45,15 @@ thiserror.workspace = true
 url.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["time"] }
-tokio-tungstenite = { workspace = true, optional = true }
+# What the native transport encrypts with, and whom it trusts.
+gaslightmq_tls = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-rustls = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "time"] }
+# `wss` with the configuration of encryption that the client hands over, and no authorities of its own.
+tokio-tungstenite = { workspace = true, optional = true, features = ["__rustls-tls"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-net = { workspace = true, optional = true }
@@ -42,5 +62,11 @@ gloo-timers = { workspace = true, optional = true }
 [dev-dependencies]
 anyhow.workspace = true
 futures.workspace = true
+# The scripted control plane of a test encrypts with the crypto provider of the build, and with a certificate that
+# the test makes.
+gaslightmq_tls.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }
+tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true

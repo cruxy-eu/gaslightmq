@@ -117,14 +117,18 @@
 //!
 //! # Features
 //!
-//! One feature for each backend and one for each crate of a lie kind, all on until a build leaves one out.
+//! One feature for each backend and one for each crate of a lie kind, all on until a build leaves one out, and one for
+//! each crypto provider.
 //!
 //! | Feature | Default | Adds |
 //! |---|---|---|
 //! | `upstream` | On | [`Proxy`]: a proxy in front of a real cluster. It turns the feature `upstream` of the host on. |
 //! | `simulated` | On | [`Broker`]: a proxy in front of a broker in the same process. It turns the feature `simulated` of the host on. |
 //! | `refusal` | On | The refusal: a rule answers a call with an error code. |
+//! | `rustls-aws-lc-rs` | On | The client of the control plane encrypts an `https` address with `aws-lc-rs`. |
+//! | `ring` | Off | It encrypts with `ring`. A build needs this one or the one before, and with both it takes `aws-lc-rs`. |
 //!
+//! A crypto provider that the program installs for its whole process wins over both.
 //! The lies that every build tells come without a feature: timing, silence and hang-up.
 //! A [`Host`] starts whatever its workspace names, where the host of the build runs it.
 

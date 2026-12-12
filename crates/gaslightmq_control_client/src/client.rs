@@ -8,7 +8,7 @@ use gaslightmq_control_api::surface::PresenceId;
 use gaslightmq_control_api::{Operation, RequestSource};
 
 use crate::exchange::{OPERATIONS_PATH, RequestText, read_presence, stream_path};
-use crate::transport::{self, Http, Socket};
+use crate::transport::{self, Transport};
 use crate::{ControlClientConfiguration, LiveStream, SendError, StreamError};
 
 /// A client of one control plane: it sends operations and opens live streams.
@@ -21,15 +21,20 @@ use crate::{ControlClientConfiguration, LiveStream, SendError, StreamError};
 #[derive(Debug, Clone)]
 pub struct ControlClient {
     configuration: ControlClientConfiguration,
-    http: Http,
+    transport: Transport,
 }
 
 impl ControlClient {
     /// A client of the control plane that `configuration` names. It connects when it first sends.
+    ///
+    /// On a native target, a client of an `https` address whose configuration names no
+    /// [authorities](ControlClientConfiguration::authorities) reads the certificate authorities of its machine now,
+    /// once. When the machine does not hand them out, the client trusts nobody: every call ends with a `NotTrusted`
+    /// that says so, without a connection.
     pub fn new(configuration: ControlClientConfiguration) -> Self {
         Self {
+            transport: Transport::new(&configuration),
             configuration,
-            http: Http::new(),
         }
     }
 
@@ -46,10 +51,11 @@ impl ControlClient {
     /// # Errors
     ///
     /// [`SendError::Unreachable`] when no answer came within the
-    /// [request timeout](ControlClientConfiguration::request_timeout),
-    /// or when the address is `https` and the client runs on a native target, which does not speak it yet,
-    /// [`SendError::Rejected`] when the control plane did not take the request,
-    /// and [`SendError::Unreadable`] when the answer is no answer of the control plane to the operation.
+    /// [request timeout](ControlClientConfiguration::request_timeout), which covers the handshake of an encrypted
+    /// connection, [`SendError::Rejected`] when the control plane did not take the request,
+    /// [`SendError::Unreadable`] when the answer is no answer of the control plane to the operation,
+    /// and on a native target `SendError::NotTrusted` when the client does not take the certificate of the control
+    /// plane.
     pub async fn send<O: Operation>(&self, operation: O) -> Result<Result<O::Answer, O::Error>, SendError> {
         self.send_from(self.configuration.surface, operation).await
     }
@@ -82,13 +88,10 @@ impl ControlClient {
         from: impl Into<RequestSource>,
         operation: O,
     ) -> Result<Result<O::Answer, O::Error>, SendError> {
-        if let Some(reason) = self.not_spoken() {
-            return Err(SendError::Unreachable { reason });
-        }
         let request = RequestText::of(from.into(), operation);
         let url = self.configuration.address.http(OPERATIONS_PATH);
         let timeout = self.configuration.request_timeout;
-        let reply = within(timeout, self.http.post(&url, request.body.clone()))
+        let reply = within(timeout, self.transport.post(&url, request.body.clone()))
             .await
             .unwrap_or_else(|| {
                 Err(SendError::Unreachable {
@@ -108,8 +111,9 @@ impl ControlClient {
     ///
     /// [`StreamError::Unreachable`] when the control plane did not take the stream within the
     /// [request timeout](ControlClientConfiguration::request_timeout),
-    /// or when the address is `https` and the client runs on a native target, which does not speak it yet,
-    /// and [`StreamError::Unreadable`] when something else than a control plane answered.
+    /// [`StreamError::Unreadable`] when something else than a control plane answered,
+    /// and on a native target `StreamError::NotTrusted` when the client does not take the certificate of the
+    /// control plane.
     pub async fn live_stream(&self) -> Result<LiveStream, StreamError> {
         self.open(None).await
     }
@@ -146,13 +150,10 @@ impl ControlClient {
 
     /// Opens a live stream for a new client, or for one that comes back as `presence`.
     async fn open(&self, presence: Option<PresenceId>) -> Result<LiveStream, StreamError> {
-        if let Some(reason) = self.not_spoken() {
-            return Err(StreamError::Unreachable { reason });
-        }
         let url = self.configuration.address.websocket(&stream_path(presence));
         let timeout = self.configuration.request_timeout;
         let opening = async {
-            let mut socket = Socket::open(&url).await?;
+            let mut socket = self.transport.open(&url).await?;
             let presence = read_presence(&socket.receive().await?)?;
             Ok(LiveStream::new(socket, presence, timeout))
         };
@@ -160,18 +161,6 @@ impl ControlClient {
             Err(StreamError::Unreachable {
                 reason: no_answer(timeout),
             })
-        })
-    }
-
-    /// Why the client connects to no control plane at its address: the address is encrypted, and the transport of
-    /// this target does not encrypt. `None` for an address that the transport reaches.
-    fn not_spoken(&self) -> Option<String> {
-        let address = &self.configuration.address;
-        (address.is_encrypted() && !transport::ENCRYPTS).then(|| {
-            format!(
-                "{address} is an https address, and this client speaks https in a browser alone: \
-                 name the http address that the control plane listens on"
-            )
         })
     }
 }

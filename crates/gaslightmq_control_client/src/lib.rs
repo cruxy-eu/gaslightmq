@@ -8,8 +8,9 @@
 //! |---|---|
 //! | [`ControlClient`] | A client of one control plane. It sends operations and opens live streams. |
 //! | [`LiveStream`] | The presence of the client, the snapshot of the process, then every change, and the calls it follows. |
-//! | [`ControlClientConfiguration`] | Where the control plane is, which surface the client is, and how long it waits. |
+//! | [`ControlClientConfiguration`] | Where the control plane is, which surface the client is, how long it waits, and on a native target whom it trusts. |
 //! | [`ControlPlaneAddress`], [`ControlPlaneAddressError`] | Where a control plane listens. |
+//! | `CertificateAuthorities`, `CertificateAuthoritiesError` | The certificate authorities that a native client trusts in place of those of its machine, read from PEM, and why a text holds none. On a native target alone. |
 //! | [`SendError`] | Why an operation got no answer of its own. |
 //! | [`StreamError`] | Why a live stream did not open, or ended. |
 //! | [`ControlledEnvironment`] | One environment that runs, in the words of whoever works with it: [`Rules`], [`EnvironmentRule`], [`Scenarios`], [`ActiveScenario`], [`Recordings`], [`Recording`], [`FollowedCalls`] and the journal. |
@@ -158,13 +159,35 @@
 //!
 //! | Feature | Target | Transport |
 //! |---|---|---|
-//! | `native`, on by default | Every target but `wasm32` | HTTP and WebSocket on Tokio. The runtime has its timers on. |
+//! | `native`, on by default | Every target but `wasm32` | HTTP and WebSocket on Tokio, plain or encrypted. The runtime has its timers on. |
 //! | `wasm` | `wasm32` | The browser's own fetch and WebSocket, and its timers. |
+//!
+//! The native transport encrypts with a library of cryptography that the build picks with a feature:
+//! `rustls-aws-lc-rs`, on by default, or `ring`. A native build needs one of them, and with both on it encrypts with
+//! `aws-lc-rs`. A provider that the program installed for its whole process wins over both.
+//! A build for the browser needs neither.
 //!
 //! An address is an `http` or an `https` URL, and the live stream of an `https` address is a `wss` WebSocket.
 //! The browser encrypts for the client of a page, and decides whom it trusts, so the UI works behind a reverse proxy
-//! that holds a certificate. The native transport speaks plain HTTP and plain WebSocket alone yet: a call to an
-//! `https` address ends with an `Unreachable` that says so, at once and without a connection.
+//! that holds a certificate. The native transport encrypts itself, with TLS 1.2 or 1.3. It trusts the certificate
+//! authorities of its machine, or the [authorities](ControlClientConfiguration) of its configuration in their place,
+//! and takes a certificate that one of them signed, that is valid now, and that names the host of the address.
+//! It carries no authorities of its own, and reads no file. A certificate that it does not take ends the call with a
+//! `NotTrusted`, which a caller does not try again.
+//!
+//! ```no_run
+//! use gaslightmq_control_api::CheckHealth;
+//! use gaslightmq_control_client::{CertificateAuthorities, ControlClient, ControlClientConfiguration};
+//!
+//! # async fn health(pem: &str) -> anyhow::Result<()> {
+//! // A reverse proxy that signs its own certificate, in front of the control plane.
+//! let mut configuration = ControlClientConfiguration::new("https://gaslight.example.com".parse()?);
+//! configuration.authorities = Some(CertificateAuthorities::from_pem(pem)?);
+//! let health = ControlClient::new(configuration).send(CheckHealth {}).await?;
+//! println!("{health:?}");
+//! # Ok(())
+//! # }
+//! ```
 
 #[cfg(not(any(
     all(feature = "native", not(target_arch = "wasm32")),
@@ -173,6 +196,8 @@
 compile_error!("the client needs a transport: the feature `native` on a native target, or `wasm` on wasm32");
 
 mod address;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+mod authorities;
 mod client;
 mod configuration;
 mod environment;
@@ -185,6 +210,8 @@ mod world;
 mod written;
 
 pub use address::{ControlPlaneAddress, ControlPlaneAddressError};
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub use authorities::{CertificateAuthorities, CertificateAuthoritiesError};
 pub use client::ControlClient;
 pub use configuration::ControlClientConfiguration;
 pub use environment::{
