@@ -168,6 +168,8 @@ CI builds the checks once, reads their list from `cargo xtask --list`, and runs 
 | `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 | `test-support` | A crate that is no [test support](#test-support-crates) builds with a test-support crate, through a dependency or a build dependency of its own or of a crate it builds with. Or a crate with the name of test support does not declare itself. |
 | `ci-parity` | The CI workflow leaves a check without a job, because no matrix takes its entries from `cargo xtask --list`, or it has no job that runs a recipe of `just ci`, or the job `ci-success` does not need one of the other jobs, so a failure of that job does not block a merge. |
+| `no-c` | A build of what ships compiles C, or needs a tool beside a C compiler, that the [list of accepted C](#c-code) does not name for that build. |
+| `crypto-provider` | A crate other than `tls` names a crypto provider in its code, a crate that passes the provider features on lacks one of them or passes it to no crate below, or a crate depends on a crate with those features and leaves its default features on. |
 | `ui-tokens` | A Rust file of `ui` holds a string that styles without the tokens of its theme: a raw colour such as `#5e6ad2` or `rgb(`, a Tailwind arbitrary value such as `w-[216px]`, a class that names a colour of Tailwind's palette such as `bg-zinc-900` or `text-white`, or a `dark:` variant. |
 | `ui-theme` | The theme of `ui`, `tailwind.css`, holds a colour that is no OKLCH, or a colour token that the dark theme of `@theme` or the light theme of `[data-theme="light"]` lacks. |
 
@@ -230,6 +232,96 @@ A public function, field, type alias or trait does not name them,
 and neither does an implementation of a trait or a re-export.
 No doc comment names them either, and no example in one.
 
+### The crypto provider of a build
+
+Encryption needs a library of cryptography, and a build picks one of two with a feature.
+The features carry the names of the libraries, because the library is all that they mean: someone who builds GaslightMQ picks one by its name.
+They are the names that the Kafka client `krafka` gives the same two features.
+They are in the `Cargo.toml` files, in the recipes and in this section, and nowhere else: no type, no variant, no field, no error and no message names a provider.
+
+| Feature | The build encrypts with | It compiles |
+|---|---|---|
+| `rustls-aws-lc-rs`, the default | `aws-lc-rs`. It offers the post-quantum key exchange `X25519MLKEM768` first. | The C of `aws-lc`, with a C compiler alone on the targets of the image. |
+| `ring` | `ring`. It offers no post-quantum key exchange. | The C and the assembly of `ring`, with a C compiler alone. |
+
+- **`tls` holds them, and the others pass them on.**
+  `control_client` has both and hands them to `tls`, and `test`, `testcontainers`, `gaslightmq` and `gmq` have both and hand them to the crates below them.
+  Each of these crates has `rustls-aws-lc-rs` among its default features.
+  `ui` names the transports of `control_client` and the default provider, which its build for the browser does not compile.
+  `control_server` encrypts nothing yet, so it has no such feature and does not depend on `tls`.
+- **A build names its provider once.**
+  Every dependency of the workspace on one of these crates turns its default features off, and names the features it wants.
+  A crate deep in the graph therefore never turns the default provider on behind a build that asked for the other one.
+- **One function picks the provider.**
+  It is in `tls`, and every configuration of encryption is built with what it returns.
+  A provider that the program installed for its whole process wins, so a program that uses the facade or a test library decides for itself.
+  Otherwise `aws-lc-rs` wins when its feature is on, and `ring` when it is on alone.
+- **Both features on is a valid build.**
+  Features add up, and `--all-features` turns both on: the build then encrypts with `aws-lc-rs`.
+  Nothing relies on the library of TLS to pick a provider from its own features, which fails with both on.
+- **No feature on does not build.**
+  A native build of `tls` without a provider stops with one message: it names the two features and says how to turn one on.
+  A build for the browser needs none: the browser encrypts.
+- **The released binary and the image have the default.**
+  `gmq` of a release and of the image encrypts with `aws-lc-rs`.
+  The builder of the image needs nothing new for it: a C compiler and the headers of its C library, which it has. It needs no CMake, no assembler of its own and no generator of bindings.
+
+The recipes of `just`, each with a job in CI, as every recipe of `just ci` has:
+
+| Recipe | Runs | Proves |
+|---|---|---|
+| `just test` | Every test of the workspace, with every feature, so with both providers on. | Everything works with `aws-lc-rs`, and with both features on. |
+| `just test-ring` | The tests of `tls` and of `control_client`, and the test of `gmq health` over `https`, each with `ring` in place of the default provider and its other default features as they are. | Everything that encrypts works with `ring` alone. |
+| `just provider-features` | `cargo check` of each crate that has the features: with `ring` alone, with `rustls-aws-lc-rs` alone, and with both. | Every crate passes the features on, and each combination builds. |
+| `just test-image` | As before: it builds the image and runs the tests against it. | The default provider builds for the target of the image, as a static binary. |
+
+Two tests of `tls` say which provider a build has, and they run in `just test` and in `just test-ring`:
+
+- **The provider is the one of the features.**
+  With `rustls-aws-lc-rs` on, the first key exchange that the provider offers is `X25519MLKEM768`, and a connection to a server that offers only that one agrees on it.
+  With `ring` alone, the provider offers no such key exchange, and that connection fails.
+  A `ring` build that a default feature leaked into fails here.
+- **No provider of the process is needed.**
+  A test binary of its own installs no provider, and builds a configuration of a client.
+  It fails when something asks the library of TLS for a provider of its own choosing.
+
+The `no-c` check says the same for the graph, without a build: the default build holds the C of `aws-lc` and not that of `ring`, and the `ring` build the other way round.
+
+In CI, `test-ring` builds `ring` and the tests of two crates, `provider-features` type-checks three combinations, and `no-c` compiles nothing.
+The C of `aws-lc` adds its compile time, once, to every job that builds a native client and finds no cache.
+
+### C code
+
+What ships compiles as little C as it can, and every piece of it is on a list with its reason.
+The `no-c` check reads the dependency graph that `Cargo.lock` gives, without a build and without the network.
+
+| The check looks at | Which is |
+|---|---|
+| What ships | Every crate of the workspace that is no [test support](#test-support-crates) and no tooling, with what it builds with and what its build scripts build with. A dev-dependency does not ship. |
+| The builds | The default features, and the same with `ring` in place of the default provider. |
+| The targets | The two targets of the image, Linux with the C library of GNU, macOS, and `wasm32` for the crates that [compile to WebAssembly](#what-compiles-to-webassembly). |
+
+It fails, with the crate and the path of dependencies that leads to it, when a build of a target holds:
+
+- a crate that compiles C through its build script and is not on the list for that build;
+- a crate that binds a library of the system, a `-sys` crate, that the list does not name;
+- a generator of bindings, or the bindings of the system's own library of TLS, anywhere;
+- a crate that runs CMake or asks the system where a library is, below a crate that the list does not allow it for;
+- the C of a provider that the build did not ask for;
+- anything of these at all, for `wasm32`.
+
+The list is in the check, one entry for each crate, with the builds it holds for and the reason:
+
+| Crate | Builds | Reason |
+|---|---|---|
+| `aws-lc-sys` | The default. | The crypto provider of the default build. It carries the crate of CMake as a build dependency and does not run the tool on the targets above. |
+| `ring` | With `ring`. | The crypto provider of that build. |
+| `zstd-sys` | All but `wasm32`. | Zstandard: the codec of a [recording](recording-storage.md), which `recording_compression` picked, and one of the codecs of Kafka's records, through the Kafka codec. Its build script may ask the system for the library, and does not unless someone tells it to. |
+| `lz4-sys` | All but `wasm32`. | LZ4: one of the codecs of Kafka's records, through the Kafka codec. A proxy and a broker read whatever a client sends. |
+
+A `-sys` crate that only declares what the system has, and compiles and links nothing of its own, is on a second list with its reason.
+The check runs once more against a graph with a planted violation of each kind, and fails unless it finds every one.
+
 ### Test-support crates
 
 A test-support crate is for the tests of other crates.
@@ -272,7 +364,7 @@ flowchart BT
   W["World and backends<br/>backend · schema · virtual_log · world · world_seed · sim_* · broker · overlay"]
   F["Workspace<br/>environment · environment_conformance · workspace"]
   C["Control<br/>surface · surface_conformance · quick_inject · control_api"]
-  IO["IO edge<br/>clock_waitable · listener · engine · host · backend_upstream · schema_registry<br/>workspace_fs · recording_segments_fs · control_server · control_client"]
+  IO["IO edge<br/>clock_waitable · listener · engine · host · backend_upstream · schema_registry<br/>workspace_fs · recording_segments_fs · control_server · control_client · tls"]
   A["Applications<br/>gmq · gaslightmq · ui · test · testcontainers · kafka_client_* · test_kafka"]
 
   T --> V
@@ -409,7 +501,8 @@ Transactions arrive later as `sim_txn`, next to `sim_log` and `sim_group`.
 | `surface_conformance` | What a store of pad layouts does, as a check that the tests of any store of layouts run: the store contract with layouts, and which layouts have a row for a selector or a column for a preset. This crate is [test support](#test-support-crates). | `surface`, `definition_conformance`, `selector`, `rule` |
 | `quick_inject` | The ⌘K sentence parser: text to a rule definition, with completions for the word that is being typed, and the words it could not read. Whoever reads a sentence hands over the names the system knows. The host runs it behind the [control plane](control-plane.md#drafts). | `selector`, `lie`, `rule`, `trigger`, `field`, `kernel`, `clock` |
 | `control_api` | The [control plane](control-plane.md) as types: every operation with its answer and its error, [where a request comes from](control-plane.md#where-a-request-comes-from), with the [presence](control-plane.md#presence) of its sender, the run and the [revision](control-plane.md#revisions) that a change expects and the revision it leaves, and the messages of the live stream, the first of which names the presence of its client. It carries the entries of the [journal](control-plane.md#the-journal) as their crate has them, with the query that reads them, and its revision is the one that an entry holds. It carries the ID of a recording as `journal` has it, and its own view of what a recording is, how far it goes and how it ended, and of the [index](control-plane.md#querying-a-recording) of a recording, so `index` is no crate of the UI. A query of a recording names its selector as a rule does, with a draft beside it. A capture that stops answers with its steps and its live rules, as the definitions of `scenario` and `rule` write them. It re-exports the crates of the definition types its messages carry, one module per domain, so the UI names them through it. It holds its own view of the World's state. | `call`, `journal`, `rule`, `scenario`, `selector`, `surface`, `incident`, `environment`, `lie`, `trigger`, `field`, `kernel`, `clock`, `resource` |
-| `control_client` | A client for the control plane, for native targets and for WebAssembly. It sends an operation and returns what the control plane answered: the answer or the error of that operation, each typed by it. Every request says [where it comes from](control-plane.md#where-a-request-comes-from): the surface that the client is, which its configuration names, or the source that one request names itself. An operation without an answer of its own is a `SendError`, so a caller never takes it for a refusal of the operation. It opens and follows the live stream, which ends with a `StreamError`. A stream names the [presence](control-plane.md#presence) of its client. A stream does not reconnect: the caller opens a new one, as a new presence or as the one it was, and it starts with a fresh snapshot. A stream answers the pings of the control plane while its caller waits for its next message. A caller can close a stream with a word, and the call returns once the control plane let go of it. It also holds the words of [a test](#what-a-test-says), which the test libraries hand their tests: one environment that runs, with its rules, its scenario, its recordings, the calls it follows and its journal, and with the clock and the World of an environment with a broker, each call with an error of its own, the macros `rule!`, `scenario!`, `selector!`, `incident!` and `world!`, and what an instance starts with: what it does through the control plane once it runs, and the world of its broker, as its text or its name, which the client reads no more than it knows a World. The [address of a control plane](control-plane.md#the-address-of-a-control-plane) is an `http` or an `https` URL, and the stream of an `https` address is encrypted too. In the browser, the browser encrypts and decides whom it trusts. On a native target the client encrypts itself: it trusts the authorities of its machine, or the certificate authorities that its configuration holds in their place, checks that the certificate names the host of the address, and ends a call with `NotTrusted` when it does not take the certificate. It carries no authorities, and it reads no file: whoever configures it hands over the text of the certificates. Over HTTP and a WebSocket, plain or encrypted: on Tokio, or through the browser's own fetch and WebSocket, one feature each. This crate does IO. | `control_api`, `definition_text` |
+| `tls` | The encryption of a connection of the control plane: what a native client encrypts with, from the authorities of the machine or from the certificate authorities it is handed, with the checks of a certificate that the client makes. It is the one place that names a [crypto provider](#the-crypto-provider-of-a-build): it has one feature for each, a build has one of them, and no other crate names a provider in its code. It hands out what was wrong with a certificate as text. This crate is internal. This crate does IO. | None |
+| `control_client` | A client for the control plane, for native targets and for WebAssembly. It sends an operation and returns what the control plane answered: the answer or the error of that operation, each typed by it. Every request says [where it comes from](control-plane.md#where-a-request-comes-from): the surface that the client is, which its configuration names, or the source that one request names itself. An operation without an answer of its own is a `SendError`, so a caller never takes it for a refusal of the operation. It opens and follows the live stream, which ends with a `StreamError`. A stream names the [presence](control-plane.md#presence) of its client. A stream does not reconnect: the caller opens a new one, as a new presence or as the one it was, and it starts with a fresh snapshot. A stream answers the pings of the control plane while its caller waits for its next message. A caller can close a stream with a word, and the call returns once the control plane let go of it. It also holds the words of [a test](#what-a-test-says), which the test libraries hand their tests: one environment that runs, with its rules, its scenario, its recordings, the calls it follows and its journal, and with the clock and the World of an environment with a broker, each call with an error of its own, the macros `rule!`, `scenario!`, `selector!`, `incident!` and `world!`, and what an instance starts with: what it does through the control plane once it runs, and the world of its broker, as its text or its name, which the client reads no more than it knows a World. The [address of a control plane](control-plane.md#the-address-of-a-control-plane) is an `http` or an `https` URL, and the stream of an `https` address is encrypted too. In the browser, the browser encrypts and decides whom it trusts. On a native target the client encrypts itself, with the [crypto provider](#the-crypto-provider-of-a-build) of its build: it trusts the authorities of its machine, or the certificate authorities that its configuration holds in their place, checks that the certificate names the host of the address, and ends a call with `NotTrusted` when it does not take the certificate. It carries no authorities, and it reads no file: whoever configures it hands over the text of the certificates. Over HTTP and a WebSocket, plain or encrypted: on Tokio, or through the browser's own fetch and WebSocket, one feature each. This crate does IO. | `control_api`, `definition_text`, `tls` |
 | `control_server` | The HTTP and WebSocket server in front of the host: it answers every [operation](control-plane.md#operations) with the host, reads [where each request comes from](control-plane.md#where-a-request-comes-from), refuses one that does not say so, and hands the surface and the cause to the host with every change, hands the run and every [revision](control-plane.md#revisions) of the host out as the control plane writes them, starts an environment of the workspace by its name, and sends the live stream: every change of the host, every entry of a [journal](control-plane.md#the-journal), the calls that a client follows, and the statistics at an interval. It holds the [presences](control-plane.md#presence) of the clients of the live stream: it makes the ID of each from the randomness of the system, opens it in the host, keeps it for a grace period once its last stream ended, and ends it in the host when its client stayed away or the server stops. It pings every client of the stream at an interval, and ends the stream of one that went silent. What it decides about a presence is sans-IO code, and the grace period and the pings run on the clock that the server is handed: the wall clock, or one that a test steps. It serves [the World](control-plane.md#the-world) of an environment with a broker: it makes the control plane's view of the state of a World, of the brokers of its backend and of the records of a preview from what the host hands out, which is sans-IO code, hands a change of the clock and an incident by hand to the host, lists the worlds of the workspace by their names, and has the host save the World of an environment as a world, and seed one from a recording, each answered with the name, the title and the revision of the new world. It answers a probe of the [health](control-plane.md#health) of the process on `GET /health`. It serves the files of the UI on every other path, and a release build holds them. See [over the network](control-plane.md#over-the-network). This crate does IO. | `host`, `control_api`, `engine`, `backend`, `world`, `world_seed`, `virtual_log`, `schema`, `session`, `recording`, `workspace`, `definition_api`, `quick_inject`, `clock_waitable` |
 
 ### Runtime and applications
@@ -641,7 +734,8 @@ On a native target they run on Tokio.
 | `workspace_fs` | Files. It keeps the [store contract](#the-store-seam). |
 | `recording_segments_fs` | Files. It keeps the [backing contract](#the-recording-seam) of the segment layout. |
 | `control_server` | HTTP and WebSocket. |
-| `control_client` | HTTP and WebSocket, plain or encrypted, from a native target or from the browser. On a native target it reads the authorities that the machine trusts, once, when a client is made. |
+| `control_client` | HTTP and WebSocket, plain or encrypted, from a native target or from the browser. |
+| `tls` | The authorities that the machine trusts, read once, when a native client is made. |
 | `engine` | Tasks, timers and channels, and the thread of its recorder. It opens no socket and no file itself. |
 | `host` | One task per instance, and one that watches each environment. |
 
@@ -1543,6 +1637,7 @@ It depends on vocabulary alone, so every crate above `wire` can use it without a
 - Every crate with definition types has a `serde` feature.
   `control_api` has none: its types exist to travel, so their `serde` forms are always on, and so are those of the definition types it carries.
 - `control_client` has one feature per transport: native and WebAssembly.
+- `tls` has one feature per [crypto provider](#the-crypto-provider-of-a-build), and `control_client`, `test`, `testcontainers`, `gaslightmq` and `gmq` have the same two, and pass them on.
 - `host` has one feature per backend, `upstream` and `simulated`, both on until a build leaves one out.
   A build needs one of them.
   `gmq`, `test` and `gaslightmq` have the same two, and pass them on.

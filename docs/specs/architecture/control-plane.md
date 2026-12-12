@@ -950,7 +950,8 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   The client sends through the browser's own fetch and WebSocket.
   The browser decides whom it trusts, and tells a page nothing about it: a certificate that it refuses is an `Unreachable`.
 - **A native client trusts the authorities of its machine.**
-  It encrypts an `https` address itself, with TLS 1.2 or 1.3.
+  It encrypts an `https` address itself, with TLS 1.2 or 1.3, and with the [crypto provider](crates.md#the-crypto-provider-of-a-build) of its build.
+  Whom it trusts and what it refuses is the same with either provider.
   It takes a certificate that an authority signed which its machine trusts, that is valid now, and that names the host of the address.
   No property turns one of these checks off.
 - **`authorities` names other authorities.**
@@ -962,6 +963,7 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   A `CertificateAuthorities` is made from the text of certificates in PEM, by whoever configures the client.
   Text that holds no certificate is a `CertificateAuthoritiesError::Empty`, and a certificate that does not read is a `CertificateAuthoritiesError::Malformed` with a `reason`.
   The value keeps its text, and hands it out again.
+  Both types are types of `control_client`. `tls` reads the certificates for it and says what is wrong as text, and nothing that the client offers names that crate.
   A client is made without an error, as before, and connects when it first sends.
 - **The binary carries no authorities.**
   A machine that has none trusts nobody, and every call to an `https` address ends with `NotTrusted` until the configuration names authorities.
@@ -985,7 +987,7 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
 | `--control-ca` | `GMQ_CONTROL_CA` | None: the authorities of the machine. | A file of certificates in PEM: the `authorities` of the client of `gmq health` and `gmq reload`. A relative path is below the directory that the command runs in. |
 
 `gmq` reads the file of `--control-ca` once, before it asks.
-A file that does not read, or that holds no certificate, ends the command with a failure that names the file and the reason, as `AuthoritiesNotRead { path, reason }` of the error of the command.
+A file that does not read, or that holds no certificate, ends the command with a failure that names the file and the reason, as the variant `AuthoritiesNotRead { path, reason }` of `HealthError` and of `ReloadError`.
 With an `http` address the file is read all the same, and nothing uses it.
 
 The tests:
@@ -1002,6 +1004,8 @@ The tests:
 - **An `https` address where nothing encrypts.**
   A client with an `https` address of the plain server gets `Unreachable`, at once and not after its timeout.
 - **`gmq`.** A test of `gmq` starts the binary, puts the same kind of proxy in front of its control plane, and runs `gmq health --control https://127.0.0.1:<port> --control-ca <file>`: it prints the environments and exits with success. Without `--control-ca` it exits with a failure that says that the control plane is not trusted.
+- **The test libraries stay plain.** `test`, `testcontainers` and the facade start a control plane that speaks plain HTTP, so their clients need no authorities, and nothing of them changes but the features of the provider that they pass on.
+- **Both providers.** These tests run with the default provider in `just test`, and with the other one in `just test-ring`.
 - **Each test makes its certificate.**
   A test makes a key and a certificate that signs itself for `127.0.0.1` when it runs.
   The repository holds no certificate and no key, so nothing expires and nothing looks like a leaked secret.
