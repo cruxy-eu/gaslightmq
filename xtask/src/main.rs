@@ -12,6 +12,7 @@
 mod ci_parity;
 mod crate_layout;
 mod crate_names;
+mod crypto_provider;
 mod dyn_errors;
 mod error_conversions;
 mod error_fields;
@@ -74,6 +75,8 @@ enum Check {
     TestSupport,
     /// CI runs every check and every recipe of `just ci`, and each of its jobs blocks a merge.
     CiParity,
+    /// Only `gaslightmq_tls` names a crypto provider, and every crate with the features of the providers passes them on.
+    CryptoProvider,
     /// The UI styles with the tokens of its theme, and with no raw colour, arbitrary value or `dark:` variant.
     UiTokens,
     /// The theme of the UI gives every colour token a dark and a light value, both in OKLCH.
@@ -81,7 +84,7 @@ enum Check {
 }
 
 impl Check {
-    const ALL: [Check; 16] = [
+    const ALL: [Check; 17] = [
         Check::Dependencies,
         Check::CrateNames,
         Check::WasmBoundary,
@@ -96,6 +99,7 @@ impl Check {
         Check::ErrorConversions,
         Check::TestSupport,
         Check::CiParity,
+        Check::CryptoProvider,
         Check::UiTokens,
         Check::UiTheme,
     ];
@@ -116,6 +120,7 @@ impl Check {
             Check::ErrorConversions => "error-conversions",
             Check::TestSupport => "test-support",
             Check::CiParity => "ci-parity",
+            Check::CryptoProvider => "crypto-provider",
             Check::UiTokens => "ui-tokens",
             Check::UiTheme => "ui-theme",
         }
@@ -138,6 +143,7 @@ impl Check {
             Check::ErrorConversions => "no From from the error of a library",
             Check::TestSupport => "nothing that ships builds with test support",
             Check::CiParity => "CI runs every check and recipe of just ci",
+            Check::CryptoProvider => "only tls names a crypto provider",
             Check::UiTokens => "the UI styles with theme tokens only",
             Check::UiTheme => "every theme token in OKLCH, dark and light",
         }
@@ -201,6 +207,10 @@ impl Check {
             Check::CiParity => {
                 let checks = Check::ALL.map(Check::name);
                 let violations = ci_parity::violations(&workspace.root, &checks).map_err(|error| error.to_string())?;
+                Ok(lines(&violations))
+            }
+            Check::CryptoProvider => {
+                let violations = crypto_provider::violations(workspace).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
             Check::UiTokens => {

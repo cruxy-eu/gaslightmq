@@ -1196,7 +1196,7 @@ A saved world holds no record that a client produced, and a seeded one names its
 It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.
 
-A native client encrypts an `https` address itself, as [the address of a control plane](#the-address-of-a-control-plane) says, and the `crypto-provider` and `no-c` checks of [its crypto provider](crates.md#the-crypto-provider-of-a-build) are not there yet.
+A native client encrypts an `https` address itself, as [the address of a control plane](#the-address-of-a-control-plane) says, and the `no-c` check of [its crypto provider](crates.md#the-crypto-provider-of-a-build) is not there yet.
 The server encrypts nothing itself: a [reverse proxy](#behind-a-reverse-proxy) in front of it does.
 
 No request needs a token yet, and the server allows no request from a page of another origin.

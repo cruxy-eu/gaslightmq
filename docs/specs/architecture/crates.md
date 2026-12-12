@@ -311,7 +311,7 @@ The `crypto-provider` check reads every Rust file of the workspace, tests, examp
 Outside `tls`, no file names a module or a feature of a provider.
 The `no-c` check says the same for the graph, without a build: the default build holds the C of `aws-lc` and not that of `ring`, and the `ring` build the other way round.
 
-The `crypto-provider` and `no-c` checks are not built yet: `tls`, the features and the two recipes are.
+The `no-c` check is not built yet: `tls`, the features, the two recipes and the `crypto-provider` check are.
 
 ### C code
 

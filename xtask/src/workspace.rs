@@ -1,6 +1,6 @@
 //! The crates of the workspace, as `cargo metadata` describes them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -45,6 +45,22 @@ pub struct Member {
     ///
     /// The manifest says `test_support = true` under `[package.metadata.gaslightmq]`.
     pub test_support: bool,
+    /// Its features, each with what it turns on: `ring = ["gaslightmq_tls?/ring"]`.
+    pub features: BTreeMap<String, Vec<String>>,
+    /// Every dependency that its manifest names, of every kind and for every target, as cargo resolves it:
+    /// one that says `workspace = true` has the default features and the features of the workspace too.
+    pub declared: Vec<Declaration>,
+}
+
+/// One dependency that a manifest names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Declaration {
+    /// The package: `rustls`.
+    pub package: String,
+    /// Whether it turns the default features of the package on.
+    pub default_features: bool,
+    /// The features of the package that it turns on.
+    pub features: Vec<String>,
 }
 
 impl Member {
@@ -109,6 +125,16 @@ impl Workspace {
                     sans_io_modules: declared.map_or_else(Vec::new, |declared| declared.sans_io_modules.clone()),
                     internal: declared.is_some_and(|declared| declared.internal),
                     test_support: declared.is_some_and(|declared| declared.test_support),
+                    features: package.features.clone(),
+                    declared: package
+                        .dependencies
+                        .iter()
+                        .map(|dependency| Declaration {
+                            package: dependency.name.clone(),
+                            default_features: dependency.uses_default_features,
+                            features: dependency.features.clone(),
+                        })
+                        .collect(),
                 }
             })
             .collect();
@@ -132,6 +158,8 @@ struct Package {
     manifest_path: PathBuf,
     edition: String,
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
     /// The `[package.metadata]` table of the manifest, which cargo leaves to tools.
     metadata: Option<PackageMetadata>,
 }
@@ -160,6 +188,15 @@ struct Dependency {
     name: String,
     /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
     kind: Option<String>,
+    #[serde(default = "on")]
+    uses_default_features: bool,
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+/// What cargo means when it says nothing of the default features of a dependency: they are on.
+fn on() -> bool {
+    true
 }
 
 /// Why the checks could not learn what the workspace holds.
@@ -187,6 +224,8 @@ impl Member {
             sans_io_modules: Vec::new(),
             internal: false,
             test_support: false,
+            features: BTreeMap::new(),
+            declared: Vec::new(),
         }
     }
 }
