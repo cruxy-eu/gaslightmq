@@ -33,6 +33,13 @@ pub enum SendError {
     /// The other side is no control plane, or one of another version. Trying again gets the same.
     #[error("the control plane answered what the client cannot read: {reason}")]
     Unreadable { reason: String },
+    /// The client does not take the certificate of the control plane: no authority that it trusts signed it, it is
+    /// not valid now, or it names another host. `reason` says which. Trying again gets the same certificate.
+    /// A native client alone decides whom it trusts: in a browser, a certificate that the browser refuses is an
+    /// [`Unreachable`](Self::Unreachable).
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    #[error("the control plane is not trusted: {reason}")]
+    NotTrusted { reason: String },
 }
 
 /// Why a live stream did not open, or why it ended.
@@ -56,6 +63,13 @@ pub enum StreamError {
     /// The other side is no control plane, or one of another version. A new stream gets the same.
     #[error("the live stream sent what the client cannot read: {reason}")]
     Unreadable { reason: String },
+    /// The client does not take the certificate of the control plane: no authority that it trusts signed it, it is
+    /// not valid now, or it names another host. `reason` says which. A new stream gets the same certificate.
+    /// A native client alone decides whom it trusts: in a browser, a certificate that the browser refuses is an
+    /// [`Unreachable`](Self::Unreachable).
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    #[error("the live stream is not trusted: {reason}")]
+    NotTrusted { reason: String },
 }
 
 /// Why a rule did not [arm](crate::Rules::arm) in an environment.

@@ -12,8 +12,10 @@ workspace = true
 sans_io_modules = ["error", "files", "settings"]
 
 # One feature per backend and one per crate of a lie kind, so a build can leave one out.
+# And one per crypto provider, which the client of the control plane encrypts with: see "The crypto provider of a
+# build" in crates.md. A build needs one of them.
 [features]
-default = ["upstream", "simulated", "refusal"]
+default = ["upstream", "simulated", "refusal", "rustls-aws-lc-rs"]
 # `Proxy`: a proxy in front of a real cluster.
 upstream = ["gaslightmq_host/upstream", "dep:gaslightmq_backend_upstream"]
 # `Broker`: a proxy in front of a broker in the same process, with the built-in schema registry next to it.
@@ -25,6 +27,10 @@ simulated = [
 ]
 # The refusal: a rule answers a call with an error code.
 refusal = ["dep:gaslightmq_lie_refusal"]
+# The client of the control plane encrypts with `aws-lc-rs`.
+rustls-aws-lc-rs = ["gaslightmq_control_client/rustls-aws-lc-rs"]
+# The client of the control plane encrypts with `ring`.
+ring = ["gaslightmq_control_client/ring"]
 
 [dependencies]
 # What a backend says of itself, which the host hands out: the incidents it applies, and why it did not start.
@@ -35,7 +41,7 @@ gaslightmq_backend_upstream = { workspace = true, optional = true }
 gaslightmq_broker = { workspace = true, optional = true }
 # The definition types, one module per domain, and the operations that the control client sends.
 gaslightmq_control_api.workspace = true
-gaslightmq_control_client.workspace = true
+gaslightmq_control_client = { workspace = true, features = ["native"] }
 gaslightmq_control_server.workspace = true
 # The store contract, which the stores of a process keep, whichever they are.
 gaslightmq_definition_api.workspace = true

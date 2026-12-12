@@ -10,17 +10,17 @@ use gloo_net::websocket::futures::WebSocket;
 use gloo_net::websocket::{Message, State, WebSocketError};
 
 use crate::exchange::{JSON, Reply, closed};
-use crate::{SendError, StreamError};
+use crate::{ControlClientConfiguration, SendError, StreamError};
 
+/// Sends requests with the browser's fetch, and opens the browser's WebSockets.
+///
 /// The browser encrypts: its fetch and its WebSocket reach an `https` address, and it decides whom it trusts.
-pub(crate) const ENCRYPTS: bool = true;
-
-/// Sends requests with the browser's fetch.
 #[derive(Debug, Clone)]
-pub(crate) struct Http;
+pub(crate) struct Transport;
 
-impl Http {
-    pub(crate) fn new() -> Self {
+impl Transport {
+    /// The transport of a client. The browser holds whatever it needs, so the configuration says nothing to it.
+    pub(crate) fn new(_configuration: &ControlClientConfiguration) -> Self {
         Self
     }
 
@@ -38,17 +38,9 @@ impl Http {
         let body = response.text().await.map_err(unreachable)?;
         Ok(Reply { status, body })
     }
-}
 
-/// A WebSocket of the browser that is open, as text that goes out and text that comes in.
-pub(crate) struct Socket {
-    outgoing: SplitSink<WebSocket, Message>,
-    incoming: SplitStream<WebSocket>,
-}
-
-impl Socket {
     /// Opens the WebSocket at `url`, and returns once the other side took it.
-    pub(crate) async fn open(url: &str) -> Result<Self, StreamError> {
+    pub(crate) async fn open(&self, url: &str) -> Result<Socket, StreamError> {
         let mut socket = WebSocket::open(url).map_err(|error| unreachable(&error))?;
         // The socket is ready once it stops connecting: it is open, or it failed.
         futures::future::poll_fn(|context| Pin::new(&mut socket).poll_ready(context))
@@ -60,9 +52,17 @@ impl Socket {
             });
         }
         let (outgoing, incoming) = socket.split();
-        Ok(Self { outgoing, incoming })
+        Ok(Socket { outgoing, incoming })
     }
+}
 
+/// A WebSocket of the browser that is open, as text that goes out and text that comes in.
+pub(crate) struct Socket {
+    outgoing: SplitSink<WebSocket, Message>,
+    incoming: SplitStream<WebSocket>,
+}
+
+impl Socket {
     pub(crate) async fn send(&mut self, text: String) -> Result<(), StreamError> {
         self.outgoing
             .send(Message::Text(text))

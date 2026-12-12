@@ -15,8 +15,8 @@ use url::Url;
 ///
 /// An `https` address is [encrypted](Self::is_encrypted), and its live stream is too: a control plane behind a
 /// reverse proxy that holds a certificate has one. The client of a browser reaches it, and the browser decides whom
-/// it trusts. A client on a native target takes the address, and does not speak `https` yet: its calls end with an
-/// error that says so.
+/// it trusts. A client on a native target encrypts itself, and trusts the certificate authorities of its machine or
+/// those of [its configuration](crate::ControlClientConfiguration).
 ///
 /// ```
 /// use gaslightmq_control_client::ControlPlaneAddress;

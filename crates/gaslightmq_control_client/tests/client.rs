@@ -3,8 +3,11 @@
 //!
 //! The control plane here is a [`ScriptedControlPlane`] on a free port, which answers what a test tells it to,
 //! in the form of the control plane. The tests of `control_server` run the client against the real server.
+//! A client of an `https` address reaches it through an [`EncryptingProxy`].
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::Context;
 use futures::{SinkExt, StreamExt};
@@ -15,11 +18,17 @@ use gaslightmq_control_api::prelude::*;
 use gaslightmq_control_api::selector::{Conditions, SelectorRef};
 use gaslightmq_control_api::surface::PresenceId;
 use gaslightmq_control_client::{
-    ControlClient, ControlClientConfiguration, ControlPlaneAddress, SendError, StreamError,
+    CertificateAuthorities, CertificateAuthoritiesError, ControlClient, ControlClientConfiguration,
+    ControlPlaneAddress, SendError, StreamError,
 };
+use gaslightmq_tls::crypto_provider;
+use rcgen::{CertifiedKey, KeyPair};
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{NamedGroup, ServerConfig};
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -38,6 +47,40 @@ const LEFT: Revised = Revised {
 /// whose presence it no longer holds.
 const TAB: PresenceId = PresenceId::from_random_bits(0x9f86_d081_884c_7d65_9a2f_eaa0_c55a_d015);
 const NEW_TAB: PresenceId = PresenceId::from_random_bits(0x2c26_b46b_68ff_c68f_f99b_453c_1d30_4134);
+
+/// The host that the control plane of a test listens on, and that its certificate names.
+const LOCALHOST: &str = "127.0.0.1";
+
+/// A host that the certificate of a test names in place of [`LOCALHOST`], which no client reaches.
+const ELSEWHERE: &str = "gaslight.example.com";
+
+/// The variable in which the recipe that runs the tests names the crypto provider that the build must have:
+/// `aws-lc-rs` or `ring`.
+const EXPECTED_PROVIDER: &str = "EXPECTED_CRYPTO_PROVIDER";
+
+/// The crypto provider that the build encrypts with is the one that the recipe that runs the tests expects.
+///
+/// `just test` and `just test-ring` name it in the variable [`EXPECTED_PROVIDER`]: `aws-lc-rs` offers the
+/// post-quantum key exchange `X25519MLKEM768`, and `ring` does not. A `ring` build that a default feature leaked into
+/// fails here. A run outside the recipes names none, and expects none.
+#[test]
+fn the_build_encrypts_with_the_provider_that_the_run_expects() -> anyhow::Result<()> {
+    let post_quantum = match std::env::var(EXPECTED_PROVIDER).as_deref() {
+        Ok("aws-lc-rs") => true,
+        Ok("ring") => false,
+        Ok(other) => anyhow::bail!("{EXPECTED_PROVIDER} names {other:?}, and neither aws-lc-rs nor ring"),
+        Err(_) => return Ok(()),
+    };
+
+    let groups = crypto_provider().kx_groups.clone();
+
+    assert_eq!(
+        groups.iter().any(|group| group.name() == NamedGroup::X25519MLKEM768),
+        post_quantum,
+        "{groups:?}"
+    );
+    Ok(())
+}
 
 mod operations {
     use super::*;
@@ -243,6 +286,22 @@ mod operations {
     }
 
     #[tokio::test]
+    async fn a_redirect_is_not_followed_and_is_unreadable() -> anyhow::Result<()> {
+        let control_plane = ScriptedControlPlane::start().await?;
+        let client = ControlClient::new(ControlClientConfiguration::new(control_plane.address()?));
+
+        let (answer, request) = tokio::join!(
+            client.send(ListEnvironments {}),
+            control_plane.redirect_to("http://gaslight.example.com/api/operations"),
+        );
+
+        let error = answer.expect_err("a redirect is no answer of the control plane");
+        assert!(matches!(error, SendError::Unreadable { .. }), "{error}");
+        request?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_control_plane_that_does_not_listen_is_unreachable() -> anyhow::Result<()> {
         let address = ScriptedControlPlane::start().await?.address()?;
         let client = ControlClient::new(ControlClientConfiguration::new(address));
@@ -298,25 +357,6 @@ mod operations {
             }
         );
         drop(connection?);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_operation_to_an_https_address_is_not_sent_from_a_native_target_yet() -> anyhow::Result<()> {
-        let address: ControlPlaneAddress = "https://gaslight.example.com".parse()?;
-        let client = ControlClient::new(ControlClientConfiguration::new(address));
-
-        let error = client
-            .send(CheckHealth {})
-            .await
-            .expect_err("a native client speaks no https yet");
-
-        assert!(matches!(error, SendError::Unreachable { .. }), "{error}");
-        assert_eq!(
-            error.to_string(),
-            "the control plane is unreachable: https://gaslight.example.com/ is an https address, and this client \
-             speaks https in a browser alone: name the http address that the control plane listens on"
-        );
         Ok(())
     }
 }
@@ -442,27 +482,250 @@ mod live_stream {
         assert!(matches!(error, StreamError::Unreadable { .. }), "{error}");
         Ok(())
     }
+}
 
-    #[tokio::test]
-    async fn a_stream_to_an_https_address_does_not_open_from_a_native_target_yet() -> anyhow::Result<()> {
-        let address: ControlPlaneAddress = "https://gaslight.example.com".parse()?;
-        let client = ControlClient::new(ControlClientConfiguration::new(address));
+mod authorities {
+    use super::*;
 
-        let error = client
-            .live_stream()
-            .await
-            .err()
-            .context("a native client speaks no https yet")?;
+    #[test]
+    fn text_with_one_certificate_or_with_several_reads_and_keeps_its_text() -> anyhow::Result<()> {
+        let first = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?.cert.pem();
+        let second = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?.cert.pem();
+        let both = format!("{first}{second}");
 
-        // The stream ends for the reason an operation ends, whose test holds the whole sentence.
-        assert!(matches!(error, StreamError::Unreachable { .. }), "{error}");
+        assert_eq!(CertificateAuthorities::from_pem(&first)?.as_pem(), first);
+        assert_eq!(CertificateAuthorities::from_pem(&both)?.as_pem(), both);
+        Ok(())
+    }
+
+    #[test]
+    fn text_without_a_certificate_is_empty() {
+        let error = CertificateAuthorities::from_pem("the authorities of the machine").expect_err("no certificate");
+
+        assert_eq!(error, CertificateAuthoritiesError::Empty);
+    }
+
+    #[test]
+    fn a_certificate_that_is_cut_off_is_malformed() -> anyhow::Result<()> {
+        let pem = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?.cert.pem();
+
+        let error = CertificateAuthorities::from_pem(&pem[..pem.len() / 2]).expect_err("half a certificate");
+
         assert!(
-            error
-                .to_string()
-                .starts_with("the live stream is unreachable: https://gaslight.example.com/ is an https address"),
+            matches!(error, CertificateAuthoritiesError::Malformed { .. }),
             "{error}"
         );
         Ok(())
+    }
+}
+
+/// A client of an `https` address: it encrypts, and takes the certificate of the control plane, or does not.
+///
+/// The scripted control plane is behind an [`EncryptingProxy`], as a control plane of a deployment is behind a
+/// reverse proxy that holds a certificate. Every test makes its certificate for `127.0.0.1` when it runs.
+mod encrypted {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_operation_over_https_gets_its_answer() -> anyhow::Result<()> {
+        let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&certificate.cert.pem())?);
+        let client = ControlClient::new(configuration);
+        let health = Health {
+            environments: vec![EnvironmentHealth {
+                environment: "orders-sim".parse()?,
+                running: true,
+            }],
+        };
+
+        let (answer, request) = tokio::join!(client.send(CheckHealth {}), control_plane.answer(health.clone()));
+
+        assert_eq!(answer?, Ok(health));
+        assert_eq!(request?.path, "/api/operations");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stream_over_wss_names_the_presence_of_its_client_and_starts_with_the_snapshot() -> anyhow::Result<()> {
+        let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&certificate.cert.pem())?);
+        let client = ControlClient::new(configuration);
+        let snapshot = StreamMessage::Snapshot(ProcessState {
+            run: RUN.parse()?,
+            definitions: Definitions::default(),
+            environments: Vec::new(),
+            workspace: WorkspaceStatus::default(),
+        });
+
+        let (stream, server_side) = tokio::join!(client.live_stream(), control_plane.take_stream(TAB));
+        let (mut stream, mut server_side) = (stream?, server_side?);
+        server_side.send(&snapshot).await?;
+
+        assert_eq!(server_side.path, "/api/stream");
+        assert_eq!(stream.presence(), TAB);
+        assert_eq!(stream.next().await?, snapshot);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_client_without_authorities_does_not_trust_a_certificate_that_signed_itself() -> anyhow::Result<()> {
+        let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
+        // The authorities of the machine, none of which signed the certificate.
+        let client = ControlClient::new(ControlClientConfiguration::new(proxy.address()?));
+
+        let sent = client
+            .send(CheckHealth {})
+            .await
+            .expect_err("an authority that the machine does not know");
+        let opened = client
+            .live_stream()
+            .await
+            .err()
+            .context("an authority that the machine does not know")?;
+
+        assert!(matches!(sent, SendError::NotTrusted { .. }), "{sent}");
+        assert!(matches!(opened, StreamError::NotTrusted { .. }), "{opened}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_client_whose_authorities_hold_another_certificate_does_not_trust_the_control_plane() -> anyhow::Result<()>
+    {
+        let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let another = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&another.cert.pem())?);
+        let client = ControlClient::new(configuration);
+
+        let sent = client.send(CheckHealth {}).await.expect_err("another authority");
+        let opened = client.live_stream().await.err().context("another authority")?;
+
+        assert!(matches!(sent, SendError::NotTrusted { .. }), "{sent}");
+        assert!(matches!(opened, StreamError::NotTrusted { .. }), "{opened}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_certificate_that_names_another_host_is_not_trusted_for_a_reason_of_its_own() -> anyhow::Result<()> {
+        let certificate = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
+        let another = rcgen::generate_simple_self_signed([ELSEWHERE.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        let proxy = EncryptingProxy::start(&certificate, control_plane.socket_address()?).await?;
+        // The client trusts the authority of the certificate, so only the host that it reaches, `127.0.0.1`, is
+        // wrong. A client that trusts another authority is refused for another reason.
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&certificate.cert.pem())?);
+        let client = ControlClient::new(configuration);
+        let mut configuration = ControlClientConfiguration::new(proxy.address()?);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&another.cert.pem())?);
+        let of_another_authority = ControlClient::new(configuration);
+
+        let sent = client
+            .send(CheckHealth {})
+            .await
+            .expect_err("a certificate of another host");
+        let opened = client
+            .live_stream()
+            .await
+            .err()
+            .context("a certificate of another host")?;
+        let unknown = of_another_authority
+            .send(CheckHealth {})
+            .await
+            .expect_err("an authority that the client does not trust");
+
+        let SendError::NotTrusted { reason } = &sent else {
+            anyhow::bail!("{sent}");
+        };
+        let SendError::NotTrusted { reason: unknown_reason } = &unknown else {
+            anyhow::bail!("{unknown}");
+        };
+        assert_ne!(reason, unknown_reason);
+        let StreamError::NotTrusted { reason: stream_reason } = &opened else {
+            anyhow::bail!("{opened}");
+        };
+        assert_eq!(stream_reason, reason);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_https_address_where_nothing_encrypts_is_unreachable_at_once() -> anyhow::Result<()> {
+        let certificate = rcgen::generate_simple_self_signed([LOCALHOST.to_owned()])?;
+        let control_plane = ScriptedControlPlane::start().await?;
+        // The plain control plane, at an `https` address. The client waits for no answer longer than it takes.
+        let address: ControlPlaneAddress = format!("https://{}", control_plane.socket_address()?).parse()?;
+        let mut configuration = ControlClientConfiguration::new(address);
+        configuration.authorities = Some(CertificateAuthorities::from_pem(&certificate.cert.pem())?);
+        let client = ControlClient::new(configuration);
+        let timeout = SendError::Unreachable {
+            reason: format!("no answer within {}", client.configuration().request_timeout),
+        };
+
+        let (sent, plain) = tokio::join!(client.send(CheckHealth {}), control_plane.answer_in_plain_text());
+        plain?;
+        let (opened, plain) = tokio::join!(client.live_stream(), control_plane.answer_in_plain_text());
+        plain?;
+
+        let sent = sent.expect_err("plain text, and no encryption");
+        let opened = opened.err().context("plain text, and no encryption")?;
+        assert!(matches!(sent, SendError::Unreachable { .. }), "{sent}");
+        assert_ne!(sent, timeout);
+        assert!(matches!(opened, StreamError::Unreachable { .. }), "{opened}");
+        assert!(!opened.to_string().contains("no answer within"), "{opened}");
+        Ok(())
+    }
+}
+
+/// A reverse proxy that encrypts, in front of a control plane, on a free port of this host.
+///
+/// It takes every encrypted connection with the certificate of a test, and carries the bytes to the control plane
+/// and back. A client that refuses the certificate ends its connection in the handshake, and the control plane sees
+/// nothing of it.
+struct EncryptingProxy {
+    address: SocketAddr,
+}
+
+impl EncryptingProxy {
+    /// Starts the proxy with `certificate`, in front of the control plane at `control_plane`.
+    async fn start(certificate: &CertifiedKey<KeyPair>, control_plane: SocketAddr) -> anyhow::Result<Self> {
+        let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der()));
+        let configuration = ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.cert.der().clone()], key)?;
+        let acceptor = TlsAcceptor::from(Arc::new(configuration));
+        let listener = TcpListener::bind((LOCALHOST, 0)).await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(async move {
+            while let Ok((connection, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut encrypted) = acceptor.accept(connection).await else {
+                        return;
+                    };
+                    let Ok(mut plain) = TcpStream::connect(control_plane).await else {
+                        return;
+                    };
+                    let _ = tokio::io::copy_bidirectional(&mut encrypted, &mut plain).await;
+                });
+            }
+        });
+        Ok(Self { address })
+    }
+
+    /// The `https` address of the control plane behind the proxy.
+    fn address(&self) -> anyhow::Result<ControlPlaneAddress> {
+        Ok(format!("https://{}", self.address).parse()?)
     }
 }
 
@@ -482,6 +745,8 @@ impl ScriptedControlPlane {
     const NOT_SERVED: u16 = 501;
     /// The status of a request that the control plane could not read, whose body is a `RequestError`.
     const NOT_READ: u16 = 400;
+    /// The status of an answer that sends the client on to another address, which the control plane never sends.
+    const MOVED: u16 = 308;
 
     async fn start() -> anyhow::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -489,7 +754,12 @@ impl ScriptedControlPlane {
     }
 
     fn address(&self) -> anyhow::Result<ControlPlaneAddress> {
-        Ok(ControlPlaneAddress::from(self.listener.local_addr()?))
+        Ok(ControlPlaneAddress::from(self.socket_address()?))
+    }
+
+    /// Where the control plane listens, for a proxy in front of it.
+    fn socket_address(&self) -> anyhow::Result<SocketAddr> {
+        Ok(self.listener.local_addr()?)
     }
 
     /// Reads the next request, and answers it with `answer`, the answer of an operation that the control plane did.
@@ -511,9 +781,36 @@ impl ScriptedControlPlane {
         self.reply(status, &serde_json::to_string(&error)?).await
     }
 
+    /// Reads the next request, and sends the client on to `location`, as a server that moved does.
+    async fn redirect_to(&self, location: &str) -> anyhow::Result<ScriptedRequest> {
+        let (connection, _) = self.listener.accept().await?;
+        let mut connection = BufReader::new(connection);
+        let request = ScriptedRequest::read(&mut connection).await?;
+        let answer = format!(
+            "HTTP/1.1 {} Moved\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            Self::MOVED,
+        );
+        connection.write_all(answer.as_bytes()).await?;
+        connection.shutdown().await?;
+        Ok(request)
+    }
+
     /// Reads the next request, and answers it as a web server would, which is no control plane.
     async fn answer_with_a_web_page(&self) -> anyhow::Result<ScriptedRequest> {
         self.reply(Self::ANSWERED, "<html><body>Welcome</body></html>").await
+    }
+
+    /// Takes the next connection, reads what comes first, and answers it in plain text as a web server answers what
+    /// it cannot read, which is no greeting of encryption.
+    async fn answer_in_plain_text(&self) -> anyhow::Result<()> {
+        let (mut connection, _) = self.listener.accept().await?;
+        let mut first = [0; 1024];
+        let _ = connection.read(&mut first).await?;
+        connection
+            .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await?;
+        connection.shutdown().await?;
+        Ok(())
     }
 
     /// Takes the next connection, and returns it to the test, which keeps it open and never answers on it.

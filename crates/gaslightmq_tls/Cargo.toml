@@ -1,0 +1,37 @@
+[package]
+name = "gaslightmq_tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# The types of this crate stay inside the crates that use it. The `internal-crates` check holds them to it.
+# The module that reads authorities from text, with the errors of the crate, never waits: `cargo xtask sans-io` holds
+# it to that.
+[package.metadata.gaslightmq]
+internal = true
+sans_io_modules = ["authorities"]
+
+# One feature per crypto provider: see "The crypto provider of a build" in crates.md. A build needs one of them, and
+# with both on it encrypts with `aws-lc-rs`. This is the one crate that names a provider.
+[features]
+default = ["rustls-aws-lc-rs"]
+# `aws-lc-rs`, which offers the post-quantum key exchange `X25519MLKEM768` first. It compiles the C of `aws-lc`.
+rustls-aws-lc-rs = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
+# `ring`, which offers no post-quantum key exchange. It compiles the C and the assembly of `ring`.
+ring = ["rustls/ring"]
+
+[dependencies]
+rustls.workspace = true
+rustls-native-certs.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+# The certificate of a server of a test, made when the test runs.
+rcgen.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }
+# The servers of the tests, which encrypt, and the client side of a connection.
+tokio-rustls.workspace = true
