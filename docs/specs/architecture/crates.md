@@ -1782,10 +1782,10 @@ It changes what step 6 built, in this order:
 | Change | In |
 |---|---|
 | The parts of an ACL binding are value objects, and "ACL added" and "ACL removed" are incidents whose resource a call may name. | `kernel`, `incident`. |
-| A World holds bindings and says whether its cluster has an authorizer, a world definition has `acls` and the two properties of the authorizer, and a saved world keeps them. | `world`, `world_conformance`, and the Simulated support of the two incidents in `broker`. |
+| A World holds bindings and says whether its cluster has an authorizer, a world definition has `acls` and the two properties of the authorizer, and a saved world keeps them. | `world`, and `broker`, which says that it applies the two incidents. |
 | The authorizer, and the three ACL APIs. The broker advertises them, and the answers of the broker itself ask the authorizer: the calls about the cluster and its topics, and their authorized operations, which were constants. | `sim_acl`, `broker`. |
 | The log and the groups ask the authorizer, with who the client of each call is. | `sim_log`, `sim_group`, `broker`. |
-| A real cluster with an authorizer, and the tests that compare a World with it: the error of every refusal, where it stands, and the authorized operations. | `test_kafka`, and the tests of `broker`. |
+| A real cluster with an authorizer, and the tests that compare a World with it: the error of every refusal, where it stands, and the authorized operations. | `test_kafka`, and the tests that hold the broker to Kafka. |
 | The control plane shows the bindings of a World, and [what its authorizer answers a host](control-plane.md#access). | `host`, `control_api`, `control_server`, `control_client`. |
 | The World view lists, adds and removes bindings, and the Clients board says what the cluster denies a client. | `ui`. |
 

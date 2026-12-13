@@ -27,7 +27,7 @@ It is then set up by flags and files alone.
 | `sessions` | List the open sessions with their identity. Close one. |
 | `clients` | List the [clients](#clients) that an environment has seen, each with its connections and what it called. |
 | `recordings` | Start, stop, list, open. Query calls with a selector, saved or [draft](#drafts). Get the index. |
-| `world` | Only for an environment with a broker. Get the state of its [World](#the-world), [apply an incident](#an-incident-by-hand), save it as a world definition, set its clock. [Preview the records](#drafts) at an offset. List the worlds of the workspace, and seed one from a recording. |
+| `world` | Only for an environment with a broker. Get the state of its [World](#the-world), [apply an incident](#an-incident-by-hand), save it as a world definition, set its clock. Ask [what its authorizer lets a host do](#access). [Preview the records](#drafts) at an offset. List the worlds of the workspace, and seed one from a recording. |
 | `backend` | Get the backend kind, its endpoints, its brokers with their state, and its capabilities. |
 | `environments` | List and get the environments of the workspace. Start and stop one. Say whether every environment that the process was started with runs: [`check-health`](#health). |
 | `journal` | [Query what changed](#the-journal) in an environment: arms, disarms, parameter changes, definitions, steps and incidents. |
@@ -611,6 +611,9 @@ Nobody needs a rule for it: a person breaks a broker node in the UI, and a test 
   It fails with `unsupported` and the incidents that the broker cannot apply yet, as an activation does.
 - **Incidents need a broker.**
   In front of a real cluster the backend rejects every incident, so the operation fails with `unsupported` there too, and the UI does not offer it.
+- **A binding by hand is an incident too.**
+  `{ "incident": "acl-added", "deny": "WRITE", "resource": "topic:orders.eu" }` adds an [ACL binding](../domains/acls.md#incidents), and `acl-removed` takes one away.
+  Each names one operation and its resource: several operations are several requests.
 - **It is no change of what someone set.**
   The journal records it as `incident-applied`, with the surface of the request and no revision.
   The request takes no `expects`, and nothing undoes it.
@@ -632,6 +635,8 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 | `get-world` | An environment. | The state of its World. |
 | `set-clock` | An environment, and a `speed` or a `step`. | The clock afterwards. |
 | `preview-records` | An environment, a topic, a partition, an offset and a count. | The [records](#drafts) from that offset on. |
+| `get-access` | An environment and a host. | [What the authorizer lets a client of that host do](#access). |
+| `explain-access` | An environment, a host, an operation and a resource. | Whether the client may, and what decided it. |
 | `save-world` | An environment, and the name and the title of the new world. | The world that the workspace has now. |
 | `seed-world` | A recording, the name and the title of the new world, and whether it takes the records. | The world that the workspace has now. |
 | `list-worlds` | Nothing. | The worlds of the workspace. |
@@ -645,7 +650,10 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 ```json
 { "world": "orders-world", "cluster": "BdoTmaWXRK-i_lgFwYKMMg",
   "clock": { "now": "2026-01-01T00:03:20.000Z", "at": 200000000000, "speed": 1 },
-  "topics": [{ "topic": "orders.eu", "id": "IIRwvEHWSnmOoTQDJ1KZNw",
+  "authorizer": { "allow_everyone_if_no_acl_found": false },
+  "acls": [{ "allow": "ALL", "resource": "topic:*", "pattern": "LITERAL", "principal": "User:*", "host": "*" },
+    { "deny": "WRITE", "resource": "topic:orders.eu", "pattern": "LITERAL", "principal": "User:*", "host": "*" }],
+  "topics": [{ "topic": "orders.eu", "id": "IIRwvEHWSnmOoTQDJ1KZNw", "acls": [0, 1],
     "records": { "source": "virtual", "existing": 100000000, "arriving": "50/s", "format": "avro" },
     "partitions": [{ "partition": 0, "leader": 1, "epoch": 0, "replicas": [1, 2, 3], "in_sync": [1, 2, 3],
       "log_start": 0, "end": 16666700 }] }],
@@ -657,6 +665,8 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 |---|---|
 | `world`, `cluster` | The name of the world definition that the World started from, which the key leaves out for a World that started [empty](../domains/world.md), and the ID of its cluster. |
 | `clock` | [The clock](#the-clock) of the environment. |
+| `authorizer` | Whether the cluster has an [authorizer](../domains/acls.md#the-authorizer), and its `allow.everyone.if.no.acl.found`. The key is left out for a cluster without one, and so is `acls`. |
+| `acls` | Every [ACL binding](../domains/acls.md#writing-a-binding) of the World, each with one operation and with every part written out, in the order in which a [saved world](../domains/world.md#saving-a-world) writes them. A topic and a group each name the bindings that cover them, by their places in this list, counted from zero. |
 | `topics` | Every topic, with its ID, where its `records` come from, and its partitions. The `source` is `virtual`, `file`, `recording` or `produced`, next to what that source says: the `existing`, `arriving` and `format` of virtual records, the `file` and `format` of a data file, and the ID of a `recording`. |
 | `partitions` | For each partition: its leader, which the key leaves out while it has none, its leader epoch, its replicas, the ones in sync, and where its log starts and ends. |
 | `groups` | Every group: its protocol, `classic` or `consumer`, which the key leaves out while the group never had a member, its generation or group epoch, how many members it has, its coordinator, and its committed offsets. |
@@ -672,10 +682,56 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 - **Reading changes nothing**, and it waits for no call of a client.
 - **`world-changed` says when to ask again.**
   The stream sends it for an environment when something changed there that is no offset:
-  an incident, a topic, the partitions of a topic, a leader, the state of a broker, the members of a group, or the clock.
+  an incident, a topic, the partitions of a topic, a leader, the state of a broker, the members of a group, an ACL binding, or the clock.
   It names the environment and holds no state, as [every change](#where-the-changes-come-from) does.
   Offsets move with every Produce and with every tick of an arriving topic, and no message says so:
   a client that shows them asks `get-world` again with every `stats`, for as long as it shows them.
+
+### Access
+
+`get-access` and `explain-access` ask the [authorizer](../domains/acls.md) of a World, on behalf of a client that is not there.
+
+```json
+{ "from": { "surface": "ui" }, "operation": "get-access", "environment": "orders-sim", "host": "10.0.4.27" }
+```
+
+```json
+{ "cluster": ["CREATE", "ALTER", "DESCRIBE", "CLUSTER_ACTION", "DESCRIBE_CONFIGS", "ALTER_CONFIGS", "IDEMPOTENT_WRITE"],
+  "topics": [{ "topic": "orders.eu", "operations": ["READ", "CREATE", "DELETE", "ALTER", "DESCRIBE", "DESCRIBE_CONFIGS", "ALTER_CONFIGS"] }],
+  "groups": [{ "group": "analytics-etl", "operations": ["READ", "DELETE", "DESCRIBE", "DESCRIBE_CONFIGS", "ALTER_CONFIGS"] }] }
+```
+
+```json
+{ "from": { "surface": "ui" }, "operation": "explain-access", "environment": "orders-sim", "host": "10.0.4.27",
+  "may": "WRITE", "resource": "topic:orders.eu" }
+```
+
+```json
+{ "allowed": false, "decided_by": "binding",
+  "binding": { "deny": "WRITE", "resource": "topic:orders.eu", "pattern": "LITERAL", "principal": "User:*", "host": "*" } }
+```
+
+| `decided_by` | Says |
+|---|---|
+| `binding` | A binding matched: a `DENY`, or an `ALLOW` with no `DENY` beside it. `binding` holds it. |
+| `no-match` | Bindings cover the resource, and none matches this client and this operation. The client may not. |
+| `no-binding` | No binding covers the resource, and `allow.everyone.if.no.acl.found` decided. |
+| `no-authorizer` | The cluster has no authorizer, so the client may. |
+
+- **`get-access` answers with the [authorized operations](../domains/acls.md#authorized-operations)** of the cluster, of every topic and of every group, as the broker would name them in an answer to a client of that host.
+  They are the same bits, written as the names of their operations, so the UI shows what the client is told.
+  A cluster without an authorizer answers with every operation of each kind.
+- **The host is an address, as a [client](#clients) has one.**
+  A request without a host asks for a client whose host the broker does not know: only a binding for every host matches it.
+- **Every client is `User:ANONYMOUS`**, so no request names a [principal](../domains/acls.md#who-a-client-is).
+- **`explain-access` asks one question, as a call would ask it.**
+  `may` is the operation, and `resource` the resource, [written as in a binding](../domains/acls.md#writing-a-binding).
+  The resource does not have to be there: the authorizer decides on names.
+  An `ALLOW` that allows by implying, as `WRITE` implies `DESCRIBE`, is the `binding` of the answer.
+- **Neither is a call, and neither changes anything.**
+  No node is asked, the journal records nothing, and both read while a node is down.
+- **Both fail as every operation on a World does**: with `not-running`, `no-broker` and `broker-stopped`.
+- **`world-changed` says when to ask again**, as for the state of the World.
 
 ### The clock
 
