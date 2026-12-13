@@ -592,11 +592,6 @@ topics:
     partitions: 3
 groups:
   - name: analytics-etl
-configs:
-  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
-  allow.everyone.if.no.acl.found: true
-acls:
-  - { deny: WRITE, resource: topic:payments.settled }
 ```
 
 The name and the title of a world definition follow the rules for the [name](rules.md#names) and the [title](rules.md#titles) of a rule.
@@ -635,6 +630,25 @@ a template that its file does not hold, a list that nobody names and a schema th
 each with the path of its key.
 So is a world with `acls` whose cluster names no authorizer: nothing would decide from them, and every client could do what they deny.
 A binding may name a topic or a group that the definition does not have.
+
+A world whose cluster has an [authorizer](acls.md#the-authorizer) names it in its `configs`, and lists its bindings:
+
+```yaml
+name: orders-closed
+brokers: 3
+configs:
+  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+  allow.everyone.if.no.acl.found: true
+topics:
+  - name: orders.eu
+    partitions: 6
+  - name: payments.settled
+    partitions: 3
+acls:
+  - { deny: WRITE, resource: topic:payments.settled }
+```
+
+Every client reads and writes `orders.eu`, which no binding covers, and none writes to `payments.settled`.
 
 ### The start of a World
 
