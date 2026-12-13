@@ -638,17 +638,19 @@ name: orders-closed
 brokers: 3
 configs:
   authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
-  allow.everyone.if.no.acl.found: true
 topics:
   - name: orders.eu
     partitions: 6
   - name: payments.settled
     partitions: 3
 acls:
+  - { allow: ALL, resource: topic:* }
+  - { allow: ALL, resource: group:* }
+  - { allow: ALL, resource: cluster }
   - { deny: WRITE, resource: topic:payments.settled }
 ```
 
-Every client reads and writes `orders.eu`, which no binding covers, and none writes to `payments.settled`.
+The first three bindings [open the World](acls.md#an-open-world) to every client, and the last one takes writing to `payments.settled` away from all of them.
 
 ### The start of a World
 

@@ -147,8 +147,9 @@ A binding **matches** a question when it covers the resource, and each of these 
   A `DENY` implies nothing: a binding that denies `READ` leaves `DESCRIBE` alone.
 - **`allow.everyone.if.no.acl.found` is about the resource, and not about the client.**
   It allows where no binding covers the resource at all, whatever its principal, its host and its operation.
-  One binding for anyone on `orders.eu` closes the topic to everyone that no binding allows.
-  With the property, a World starts open, and a binding closes what it covers.
+  One binding on `orders.eu` closes the whole topic to everyone that no binding allows:
+  a binding that denies `WRITE` there also ends the reading, because nothing allows it any more.
+  Whoever wants to take one operation away starts from an [open World](#an-open-world) instead.
 - **Some calls ask whether a client may write to any topic.**
   [`InitProducerId`](#what-each-call-needs) does.
   The answer is Kafka's own rule for it, step by step:
@@ -157,6 +158,24 @@ A binding **matches** a question when it covers the resource, and each of these 
   3. An `ALLOW` binding of `WRITE` or `ALL` on the `LITERAL` topic `*`, whose principal and host match: the client may.
   4. An `ALLOW` binding of `WRITE` or `ALL` on a name, whose principal and host match: the client may, unless a `DENY` binding of the same kind stands on the same `LITERAL` name, or on a prefix of the name as a `PREFIXED` binding.
   5. In every other case the client may not.
+
+### An open World
+
+A World that allows everything by its bindings is open, and a `DENY` then takes away exactly what it names.
+
+```yaml
+configs:
+  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+acls:
+  - { allow: ALL, resource: topic:* }
+  - { allow: ALL, resource: group:* }
+  - { allow: ALL, resource: cluster }
+```
+
+Every client may do everything, as without an authorizer, and the [ACL APIs](#the-acl-apis) answer.
+A binding that denies `WRITE` on `orders.eu` wins over the first of the three.
+Every Produce to `orders.eu` is refused from then on, its authorized operations lose `WRITE` and keep the rest,
+and every other topic stays as it was.
 
 ## Who a client is
 
@@ -385,8 +404,7 @@ deny: WRITE
 resource: topic
 ```
 
-Both need a World with an authorizer.
-A World that starts open sets `allow.everyone.if.no.acl.found`, so the one `DENY` binding closes the one topic, and nothing else changes.
+Both need a World with an authorizer, and they take away writing alone in an [open World](#an-open-world).
 
 ## In front of a real cluster
 
