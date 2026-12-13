@@ -954,9 +954,15 @@ mod tests {
 
         let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
 
+        // `default = ["ring"]` is a fault of its own, with a fix of its own: it pins `ring` for every build that
+        // keeps the defaults, and only `rustls-aws-lc-rs` may be among them.
         assert_eq!(
             violations,
             [
+                ProviderViolation::Pins {
+                    at: at("gmq", "[features]"),
+                    turned_on: "ring".to_owned()
+                },
                 ProviderViolation::Lacks {
                     at: at("gmq", "[features]"),
                     feature: "rustls-aws-lc-rs"
