@@ -15,6 +15,7 @@ and the concepts it owns.
 | [ACLs](acls.md) | Authorizer, Binding, Resource pattern, Principal, Operation, Permission |
 | [Control surfaces](control-surfaces.md) | View, Pad layout, Layer |
 
+ACLs belong to the World district, and have a document of their own.
 Backend, Capability and Overlay belong to [backends](../architecture/backends.md).
 Proxy, Broker and Host belong to the [architecture](../architecture/README.md#instances-and-processes).
 The Clock belongs to the [engine](../architecture/README.md#clock).
