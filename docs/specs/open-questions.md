@@ -83,6 +83,18 @@ The second part lists the decisions that were settled, with the reason and the s
 - **When do transactions come to the fake broker?**
   They bring "producer fenced" to the Simulated backend,
   and incidents for a transaction that hangs or times out.
+- **Does the proxy get a lie about what a client may do?**
+  In front of a real cluster, a refusal with `TOPIC_AUTHORIZATION_FAILED` is one call wide,
+  and the authorized operations that the cluster names in Metadata, `DescribeCluster`, `DescribeTopicPartitions` and the descriptions of a group contradict it.
+  A rewrite of those operations would be a lie kind of its own, with the [remaining lies](architecture/crates.md#build-order).
+  Few clients ask for them: an admin client does, when someone tells it to.
+  A binding of the real cluster is the consistent way there, as a binding of the World is [in front of a broker](domains/acls.md#in-front-of-a-real-cluster), so nothing builds the lie yet.
+- **Can a World say who a client is, without authentication?**
+  Every client is `User:ANONYMOUS`, and a binding [tells clients apart by their host](domains/acls.md#who-a-client-is).
+  The clients of one machine are then one client to the authorizer, as in most tests.
+  A World could give a principal to a `client.id`, which no cluster of Kafka can, and bindings could name it.
+  It would stand in for authentication, and change its meaning once a listener authenticates.
+  Until someone needs two clients of one host told apart by the cluster itself, the principal waits for authentication, and a refusal with a scope covers the one call.
 
 ## Settled
 
@@ -119,6 +131,11 @@ The second part lists the decisions that were settled, with the reason and the s
 | Does the proxy emulate incidents in front of a real cluster? | No. A proxy lies about calls, and its backend rejects every incident. See [capabilities](architecture/backends.md#capabilities). | Incidents are what the broker is for. |
 | Does a session get its own connection to the real cluster? | Yes. The Upstream backend opens one for every connection of a client. See [connections to the cluster](architecture/backends.md#connections-to-the-cluster). | A broker handles the requests of one connection one at a time, so on a shared connection one Fetch that waits holds back every other client. |
 | Does the Upstream backend give up on a broker that does not answer? | No. The call stays in flight until the client gives up. The backend only limits how long it waits for a connection to open. | A Fetch and a `JoinGroup` wait for as long as the client asked, and the client has a timeout of its own. |
+| Where does a permission come from that holds on every call? | From the World: ACL bindings, and an authorizer in the broker that every call and every answer with authorized operations asks. Incidents add and remove a binding. See [ACLs](domains/acls.md). | A lie is one call wide, so a refused Produce left Metadata saying that the client may write. |
+| Does the broker speak the ACL APIs when its World has no authorizer? | Yes. It advertises them always, and answers `SECURITY_DISABLED` without one. See [the ACL APIs](domains/acls.md#the-acl-apis). | A broker of Kafka does both, so `ApiVersions` does not tell whether a cluster checks permissions. |
+| How does a World get an authorizer? | Its definition sets `authorizer.class.name`, the property of a broker of Kafka, to Kafka's standard authorizer. No incident turns one on. See [the authorizer](domains/acls.md#the-authorizer). | The broker has Kafka's own properties, and a broker of Kafka reads this one when it starts. |
+| Who is a client to the authorizer? | `User:ANONYMOUS`, on the host that the proxy saw it connect from. A binding for another principal is kept, and matches nobody. See [who a client is](domains/acls.md#who-a-client-is). | The listeners speak plain Kafka, and a broker of Kafka gives that principal to every client of such a listener. |
+| When do the ACLs come? | First in step 7, after the tests that hold the broker to Kafka and before the transactions. See [build order](architecture/crates.md#build-order). | Those tests hold the table of checks to Kafka, and the transactions then arrive onto an authorizer that is there. |
 | Can a proxy front a fake broker? | Yes. That is how a fake cluster lies: a proxy in front of a [broker](architecture/backends.md#a-broker-never-lies), in one process, without a socket. | A broker never lies, so lies still happen in one place. |
 
 ### Runtime
