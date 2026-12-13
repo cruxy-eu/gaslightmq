@@ -300,6 +300,9 @@ impl Invocation<'_> {
         let mut arguments: Vec<String> = [
             "tree",
             "--locked",
+            // The colours of a terminal, which `CARGO_TERM_COLOR=always` turns on in CI, are no part of the tree.
+            "--color",
+            "never",
             "--package",
             self.root,
             "--target",
@@ -393,7 +396,7 @@ fn check(
     let mut in_a_graph: BTreeSet<String> = BTreeSet::new();
     let mut compiles_no_c: BTreeMap<String, String> = BTreeMap::new();
     for invocation in invocations(workspace)? {
-        let graph = Graph::parse(&tree(&invocation)?);
+        let graph = Graph::parse(&tree(&invocation)?, &invocation)?;
         findings.extend(of(&graph, &invocation, lists, links));
         for (key, name) in &graph.names {
             in_a_graph.insert(name.clone());
@@ -490,7 +493,7 @@ fn tree(root: &Path, invocation: &Invocation<'_>) -> Result<String, NoCError> {
 
 /// The `links` of every package that the lock file pins, from `cargo metadata`.
 fn links(root: &Path) -> Result<Links, NoCError> {
-    let arguments = ["metadata", "--locked", "--format-version", "1"].map(str::to_owned);
+    let arguments = ["metadata", "--locked", "--color", "never", "--format-version", "1"].map(str::to_owned);
     links_of(&cargo(root, &arguments, "the links of the packages")?)
 }
 
@@ -535,51 +538,74 @@ struct Graph {
 }
 
 impl Graph {
-    /// Reads the tree that `cargo tree --charset ascii --format {p}` prints.
+    /// Reads the tree that `cargo tree --charset ascii --format {p} --color never` prints for `invocation`.
     ///
-    /// A line is a package below the one at the indent before it, four signs to a level: `|-- cc v1.2.62`.
-    /// A line `[build-dependencies]` at the indent of a package's name starts its build dependencies.
-    /// A package printed before ends in `(*)`, and its dependencies stand where it was printed first.
+    /// A line is a package below the one at the indent before it, four signs of `|`, `` ` ``, `-` and space to a
+    /// level: `|-- cc v1.2.62`. A line `[build-dependencies]` at the indent of a package's name starts its build
+    /// dependencies. A package printed before ends in `(*)`, and its dependencies stand where it was printed first.
     /// A procedural macro ends in `(proc-macro)`.
-    fn parse(text: &str) -> Graph {
+    ///
+    /// The first line is the crate that ships, and every other line is one of those: a tree that starts with
+    /// another crate, or holds a line of another shape, such as one with the colours of a terminal, stops the
+    /// check, so that it never reads a tree it does not understand as a tree that holds nothing.
+    fn parse(text: &str, invocation: &Invocation<'_>) -> Result<Graph, NoCError> {
         let mut graph = Graph::default();
         // The package at each depth on the way down, and whether its dependencies are build dependencies now.
         let mut above: Vec<(String, bool)> = Vec::new();
-        for line in text.lines() {
-            let Some(start) = line.find(|c: char| c.is_alphanumeric() || c == '[') else {
-                continue;
+        for (index, line) in text.lines().enumerate() {
+            let unreadable = || NoCError::UnreadableTree {
+                graph: invocation.to_string(),
+                line: index + 1,
+                text: line.to_owned(),
             };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let start = line
+                .find(|c: char| !matches!(c, '|' | '`' | '-' | ' '))
+                .ok_or_else(unreadable)?;
+            if start % 4 != 0 {
+                return Err(unreadable());
+            }
             let depth = start / 4;
             let written = &line[start..];
-            if written.starts_with('[') {
-                if let Some(parent) = above.get_mut(depth) {
-                    parent.1 = written == "[build-dependencies]";
-                }
+            if written == "[build-dependencies]" {
+                above.get_mut(depth).ok_or_else(unreadable)?.1 = true;
                 continue;
             }
             let mut words = written.split_whitespace();
             let (Some(name), Some(version)) = (words.next(), words.next()) else {
-                continue;
+                return Err(unreadable());
             };
+            let is_a_name = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if !is_a_name || !version.starts_with('v') || depth > above.len() {
+                return Err(unreadable());
+            }
             let key = format!("{name} {version}");
             if words.any(|word| word == "(proc-macro)") {
                 graph.proc_macros.insert(key.clone());
             }
             above.truncate(depth);
-            if above.is_empty() && graph.root.is_none() {
-                graph.root = Some(key.clone());
-            }
-            if let Some((parent, build)) = above.last() {
-                graph.parents.entry(key.clone()).or_insert_with(|| parent.clone());
-                let children = graph.children.entry(parent.clone()).or_default();
-                if !children.iter().any(|(child, _)| *child == key) {
-                    children.push((key.clone(), *build));
+            match above.last() {
+                Some((parent, build)) => {
+                    graph.parents.entry(key.clone()).or_insert_with(|| parent.clone());
+                    let children = graph.children.entry(parent.clone()).or_default();
+                    if !children.iter().any(|(child, _)| *child == key) {
+                        children.push((key.clone(), *build));
+                    }
                 }
+                None if graph.root.is_none() && name == invocation.root => graph.root = Some(key.clone()),
+                None => return Err(unreadable()),
             }
             graph.names.insert(key.clone(), name.to_owned());
             above.push((key, false));
         }
-        graph
+        if graph.root.is_none() {
+            return Err(NoCError::NoRoot {
+                graph: invocation.to_string(),
+            });
+        }
+        Ok(graph)
     }
 
     /// The packages that the crate that ships reaches only through a build dependency or a procedural macro: they
@@ -781,8 +807,13 @@ fn planted_violations_are_found(lists: &Lists) -> Result<(), NoCError> {
         features: None,
     };
     let links = Links::from([("planted-prebuilt v1.0.0".to_owned(), "planted_prebuilt".to_owned())]);
-    let mut found = of(&Graph::parse(PLANTED), &native, lists, &links);
-    found.extend(of(&Graph::parse(PLANTED_IN_THE_BROWSER), &browser, lists, &links));
+    let mut found = of(&Graph::parse(PLANTED, &native)?, &native, lists, &links);
+    found.extend(of(
+        &Graph::parse(PLANTED_IN_THE_BROWSER, &browser)?,
+        &browser,
+        lists,
+        &links,
+    ));
     let expected = [
         ("planted-compiles-c-sys", Kind::CompilesC),
         ("planted-through-a-helper", Kind::CompilesC),
@@ -960,6 +991,13 @@ pub enum NoCError {
     DuplicateRow { line: usize, name: String, first: usize },
     #[error("{PATH} holds no list of C code under the headers `{COMPILES_C_HEADER}` and `{LINKS_NOTHING_HEADER}`")]
     NoLists,
+    #[error(
+        "`cargo tree` printed, for {graph}, line {line} in a shape that the check cannot read: {text:?}: it reads \
+         the tree of `--charset ascii --format {{p}} --color never`"
+    )]
+    UnreadableTree { graph: String, line: usize, text: String },
+    #[error("`cargo tree` printed, for {graph}, a tree that does not start with the crate that ships")]
+    NoRoot { graph: String },
     #[error("the check did not find what was planted in its own graph: {missed}")]
     BlindToPlanted { missed: String },
 }
@@ -1061,7 +1099,12 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
     fn printed_with<S: ToString>(lists: &str, graph: impl Fn(&Invocation<'_>) -> S) -> Vec<String> {
         let lists = Lists::parse(lists).unwrap();
         check(&workspace(), &lists, &links(), |invocation| {
-            Ok(graph(invocation).to_string())
+            // The graphs of the tests are written for `gmq`, and each crate that ships heads its own.
+            let graph = graph(invocation).to_string();
+            Ok(match graph.strip_prefix("gmq ") {
+                Some(rest) => format!("{} {rest}", invocation.root),
+                None => graph,
+            })
         })
         .unwrap()
         .iter()
@@ -1131,7 +1174,7 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
             features: None,
         };
 
-        let found = of(&Graph::parse(graph), &invocation, &lists, &links);
+        let found = of(&Graph::parse(graph, &invocation).unwrap(), &invocation, &lists, &links);
 
         let kinds: Vec<(&str, &Kind)> = found
             .iter()
@@ -1151,7 +1194,12 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
             features: None,
         };
 
-        let found = of(&Graph::parse(DEFAULT_AS_IT_IS), &on_a_mac, &lists, &links());
+        let found = of(
+            &Graph::parse(DEFAULT_AS_IT_IS, &on_a_mac).unwrap(),
+            &on_a_mac,
+            &lists,
+            &links(),
+        );
 
         let kinds: Vec<(&str, &Kind)> = found
             .iter()
@@ -1234,6 +1282,8 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
             [
                 "tree",
                 "--locked",
+                "--color",
+                "never",
                 "--package",
                 "gmq",
                 "--target",
@@ -1255,6 +1305,8 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
                 [
                     "tree",
                     "--locked",
+                    "--color",
+                    "never",
                     "--package",
                     "gaslightmq_ui",
                     "--target",
@@ -1297,7 +1349,7 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
     /// The kinds that one graph breaks, each with its crate.
     fn kinds_of(graph: &str, invocation: &Invocation<'_>) -> Vec<(String, Kind, bool)> {
         let lists = Lists::parse(LISTS).unwrap();
-        of(&Graph::parse(graph), invocation, &lists, &links())
+        of(&Graph::parse(graph, invocation).unwrap(), invocation, &lists, &links())
             .into_iter()
             .map(|finding| (finding.package, finding.kind, finding.host))
             .collect()
@@ -1423,7 +1475,7 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
         let graph = "gmq v0.3.0\n|-- bridge v0.1.0\n|   [build-dependencies]\n|   `-- cc v1.2.0\n`-- other v0.1.0\n    \
                      `-- bridge v0.1.0 (*)\n";
 
-        let parsed = Graph::parse(graph);
+        let parsed = Graph::parse(graph, &default_build_for(NATIVE_TARGETS[0])).unwrap();
 
         assert!(parsed.compiles_c("bridge v0.1.0"));
         assert_eq!(parsed.path("bridge v0.1.0"), ["gmq", "bridge"]);
@@ -1503,6 +1555,67 @@ gmq v0.3.0
               `mystery-sys` links a library, and no list of C code in crates.md names it for this build and \
               target: add it to the second list with its reason if it compiles nothing, or remove the dependency"
             ]
+        );
+    }
+
+    #[test]
+    fn a_tree_in_the_colours_of_a_terminal_stops_the_check() {
+        // What `cargo tree` prints with `CARGO_TERM_COLOR=always`.
+        let coloured = "gmq v0.3.0\n\u{1b}[2m|--\u{1b}[0m zstd-sys v2.0.16+zstd.1.5.7\n";
+
+        let error = Graph::parse(coloured, &default_build_for(NATIVE_TARGETS[0])).err();
+
+        assert!(
+            matches!(&error, Some(NoCError::UnreadableTree { line: 2, text, .. }) if text.starts_with('\u{1b}')),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_tree_that_does_not_start_with_the_crate_that_ships_stops_the_check() {
+        let invocation = default_build_for(NATIVE_TARGETS[0]);
+
+        let of_another_crate = Graph::parse("gaslightmq v0.3.0\n`-- zstd-sys v2.0.16+zstd.1.5.7\n", &invocation).err();
+        let empty = Graph::parse("", &invocation).err();
+
+        assert!(
+            matches!(of_another_crate, Some(NoCError::UnreadableTree { line: 1, .. })),
+            "{of_another_crate:?}"
+        );
+        assert!(matches!(empty, Some(NoCError::NoRoot { .. })), "{empty:?}");
+    }
+
+    #[test]
+    fn a_graph_that_comes_back_without_the_crate_that_ships_stops_the_check() {
+        let lists = Lists::parse(LISTS).unwrap();
+
+        let error = check(&workspace(), &lists, &links(), |_| Ok(String::new())).err();
+
+        assert!(matches!(error, Some(NoCError::NoRoot { .. })), "{error:?}");
+    }
+
+    #[test]
+    fn a_cargo_tree_that_fails_stops_the_check_with_what_cargo_said() {
+        let lists = Lists::parse(LISTS).unwrap();
+        let said = "error: the lock file needs to be updated but --locked was passed to prevent this";
+
+        let error = check(&workspace(), &lists, &links(), |invocation| {
+            Err(NoCError::CargoFailed {
+                context: invocation.to_string(),
+                reason: said.to_owned(),
+            })
+        })
+        .err();
+
+        assert!(
+            matches!(&error, Some(NoCError::CargoFailed { reason, .. }) if reason == said),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.map(|error| error.to_string()),
+            Some(format!(
+                "`cargo` failed for x86_64-unknown-linux-musl, the default build of `gmq`: {said}"
+            ))
         );
     }
 }
