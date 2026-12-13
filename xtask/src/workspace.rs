@@ -92,7 +92,7 @@ impl Workspace {
             })?;
         if !output.status.success() {
             return Err(WorkspaceError::CargoFailed {
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             });
         }
         Self::from_metadata(&String::from_utf8_lossy(&output.stdout))
@@ -225,8 +225,8 @@ fn on() -> bool {
 pub enum WorkspaceError {
     #[error("`cargo metadata` did not start: {reason}")]
     CargoDidNotStart { reason: String },
-    #[error("`cargo metadata` failed: {stderr}")]
-    CargoFailed { stderr: String },
+    #[error("`cargo metadata` failed: {reason}")]
+    CargoFailed { reason: String },
     #[error("`cargo metadata` printed what the checks cannot read: {reason}")]
     Unreadable { reason: String },
 }

@@ -168,7 +168,7 @@ CI builds the checks once, reads their list from `cargo xtask --list`, and runs 
 | `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 | `test-support` | A crate that is no [test support](#test-support-crates) builds with a test-support crate, through a dependency or a build dependency of its own or of a crate it builds with. Or a crate with the name of test support does not declare itself. |
 | `ci-parity` | The CI workflow leaves a check without a job, because no matrix takes its entries from `cargo xtask --list`, or it has no job that runs a recipe of `just ci`, or the job `ci-success` does not need one of the other jobs, so a failure of that job does not block a merge. |
-| `no-c` | A build of what ships compiles C, or needs a tool beside a C compiler, that the [list of accepted C](#c-code) does not name for that build. |
+| `no-c` | A build of what ships compiles or links C, or needs a tool beside a C compiler, that the [lists of accepted C](#c-code) do not name for that build and target. It reads the graphs that the root `Cargo.lock` pins, and cargo fetches the sources of a package that the machine does not hold. |
 | `crypto-provider` | A crate other than `tls` names a crypto provider in its code or in its manifest, also through a feature of a library that turns one on under another name or a library whose defaults turn one on, as the check lists them with their reasons. `tls` turns one on in a dependency rather than in its features, or a feature of its turns on a provider that is not its own. A crate pins a provider: it turns on the feature of a provider of a crate of the workspace for every build, in a dependency or in a feature that is no feature of a provider, its own or one below; only `default` turns on its own `rustls-aws-lc-rs`. A dev-dependency may pin one, and so may `ui` in its table for the targets that are not `wasm32`, where only its tests build. A crate with the provider features lacks one of them, lacks `rustls-aws-lc-rs` among its default features, or passes one to no crate below. Or a crate depends on a crate with those features and leaves its default features on. |
 | `ui-tokens` | A Rust file of `ui` holds a string that styles without the tokens of its theme: a raw colour such as `#5e6ad2` or `rgb(`, a Tailwind arbitrary value such as `w-[216px]`, a class that names a colour of Tailwind's palette such as `bg-zinc-900` or `text-white`, or a `dark:` variant. |
 | `ui-theme` | The theme of `ui`, `tailwind.css`, holds a colour that is no OKLCH, or a colour token that the dark theme of `@theme` or the light theme of `[data-theme="light"]` lacks. |
@@ -312,16 +312,17 @@ The projects in `examples/` are workspaces of their own and stand for the projec
 Outside `tls`, no file names a module or a feature of a provider.
 The `no-c` check says the same for the graph, without a build: the default build holds the C of `aws-lc` and not that of `ring`, and the `ring` build the other way round.
 
-The `no-c` check is not built yet: `tls`, the features, the two recipes and the `crypto-provider` check are.
-
 ### C code
 
 What ships compiles as little C as it can, and every piece of it is on a list with its reason.
-The `no-c` check reads the dependency graph that `Cargo.lock` gives, without a build and without the network.
+The `no-c` check reads the dependency graph that the root `Cargo.lock` pins, as `cargo tree` gives it for each crate that ships, each build and each target, without a build, and the `links` of each package, as `cargo metadata` gives it.
+Cargo fetches the sources of a package that the machine does not hold yet, because the graph of a build needs the manifest of every package in it: the job of the check in CI keeps them in its cache, and fetches on a run that misses it.
+The check reads the two lists below from this document, so they are the only lists.
+A violation names the target, the build, the crate that ships, the crate that breaks the rule, the path of dependencies from the one to the other, and what to do: put the crate on a list with its reason, or remove the dependency.
 
-A crate compiles C when a build dependency of its own is a C compiler driver or CMake.
-A crate binds a library when its name ends in `-sys`.
-Both are read from the graph, and neither from a name alone: a `-sys` crate that compiles nothing is on the second list below.
+A crate compiles C when a C compiler driver, `cc`, or CMake, `cmake`, is anywhere below its build dependencies: also through a helper of a build, such as `cxx-build`, or a crate of sources that builds a library.
+A crate links a library when its name ends in `-sys` or its manifest names a library in `links`, which also says that it links one built before.
+Both are read from the graph, and neither from a name alone: a crate that links or declares and compiles nothing is on the second list below.
 
 | What ships | The check reads it for | In these builds |
 |---|---|---|
@@ -333,30 +334,37 @@ A dev-dependency does not ship, and neither does a test-support crate or the too
 It fails, with the crate and the path of dependencies that leads to it, when a build of a target holds:
 
 - a crate that compiles C and is not on the first list for that build;
-- a `-sys` crate that is on neither list;
+- a crate that links a library and is on neither list for that build and target;
 - a generator of bindings, or the bindings of OpenSSL, anywhere;
 - CMake or a probe for a library of the system, as a build dependency of a crate that the first list does not allow it for;
-- the C of a provider that the build did not ask for: `ring` in the default build, or `aws-lc-sys` in the `ring` build;
-- for `wasm32`, a crate that compiles C at all.
+- the C of a provider that the build did not ask for: `ring` in the default build, or `aws-lc-sys` and `aws-lc-rs` in the `ring` build;
+- for `wasm32`, a crate of the target that compiles C at all.
 
-The first list: the crates that compile C.
+A crate that only the machine that builds runs, a build dependency or a procedural macro and everything below them, is built for that machine and not for the target, and which such crates a build brings depends on the system of the machine.
+The check judges such a crate by the rows for the native targets of the system of the machine that it runs on, Linux or macOS, in every build, the browser's among them: the first list for that build, or the second list for one of those targets.
+It runs on no other system.
 
-| Crate | Builds | Reason |
-|---|---|---|
-| `aws-lc-sys` | The default, on the four native targets. | The crypto provider of the default build. It has CMake and a probe for libraries among its build dependencies, and runs neither on these targets. |
-| `ring` | With `ring`, on the four native targets. | The crypto provider of that build. |
-| `zstd-sys` | Both, on the four native targets. | Zstandard: the codec of a [recording](recording-storage.md), which `recording_compression` picked, and one of the codecs of Kafka's records, through the Kafka codec. Its build script has a probe for the library of the system, and uses it only when someone tells it to. |
-| `lz4-sys` | Both, on the four native targets. | LZ4: one of the codecs of Kafka's records, through the Kafka codec. A proxy and a broker read whatever a client sends. |
+The first list: the crates that compile C, on the four native targets. A build is `default` or `ring`, and the tools are the build dependencies beside the compiler that the crate may have.
 
-The second list: the `-sys` crates that compile and link nothing of their own.
+| Crate | Builds | Tools | Reason |
+|---|---|---|---|
+| `aws-lc-sys` | `default` | `cmake`, `pkg-config` | The crypto provider of the default build. It has CMake and a probe for libraries among its build dependencies, and runs neither on these targets. |
+| `ring` | `ring` | — | The crypto provider of that build. |
+| `zstd-sys` | `default`, `ring` | `pkg-config` | Zstandard: the codec of a [recording](recording-storage.md), which `recording_compression` picked, and one of the codecs of Kafka's records, through the Kafka codec. Its build script has a probe for the library of the system, and uses it only when someone tells it to. |
+| `lz4-sys` | `default`, `ring` | — | LZ4: one of the codecs of Kafka's records, through the Kafka codec. A proxy and a broker read whatever a client sends. |
+
+The second list: the crates that link or declare a library and compile nothing of their own.
 
 | Crate | Targets | Reason |
 |---|---|---|
-| `linux-raw-sys` | Linux. | The system calls of Linux, declared in Rust. |
-| `core-foundation-sys` | macOS. | Declarations of a framework that every macOS has. It comes with reading the authorities of the machine. |
-| `security-framework-sys` | macOS. | The same, for the framework that holds the authorities of the machine. |
-| `js-sys` | `wasm32`. | Declarations of what a browser has. |
-| `web-sys` | `wasm32`. | The same. |
+| `linux-raw-sys` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu` | The system calls of Linux, declared in Rust. |
+| `core-foundation-sys` | `aarch64-apple-darwin` | Declarations of a framework that every macOS has. It comes with reading the authorities of the machine. |
+| `security-framework-sys` | `aarch64-apple-darwin` | The same, for the framework that holds the authorities of the machine. |
+| `aws-lc-rs` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` | The crypto provider of the default build, over the library that `aws-lc-sys` compiles. Its `links` passes that library on, and it compiles nothing. |
+| `prettyplease` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` | Writes Rust for a procedural macro of the Avro library, while the build compiles, and does not ship in the binary. Its `links` only keeps one version of it in a build, and it links nothing. |
+| `wasm-bindgen-shared` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `wasm32-unknown-unknown` | What the bindings of the browser share, in the browser and in their procedural macro, which the machine that builds runs. Its `links` only keeps one version of it in a build, and it links nothing. |
+| `js-sys` | `wasm32-unknown-unknown` | Declarations of what a browser has. |
+| `web-sys` | `wasm32-unknown-unknown` | The same. |
 
 Today the default graph of what ships holds `aws-lc-sys`, `zstd-sys` and `lz4-sys` and no other C, and the `ring` graph holds `ring`, `zstd-sys` and `lz4-sys`.
 `testcontainers` holds a library of TLS without a provider, through the client of the container runtime that it uses: it compiles no C, and it encrypts nothing, because the crate reaches the runtime on its socket.
