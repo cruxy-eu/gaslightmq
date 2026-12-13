@@ -731,6 +731,10 @@ An [incident by hand](#an-incident-by-hand) belongs to the World too.
 - **Neither is a call, and neither changes anything.**
   No node is asked, the journal records nothing, and both read while a node is down.
 - **Both fail as every operation on a World does**: with `not-running`, `no-broker` and `broker-stopped`.
+- **A question that does not read fails with `does-not-read`**, and the reason names the key and what is wrong with it:
+  a `resource` without a kind that Kafka has, or without a name where its kind needs one, a `may` that is no operation of Kafka, and a `host` that is empty.
+  `get-access` fails the same way for its `host`.
+  An operation that Kafka does not support for the kind of the resource is a question still, and the authorizer answers it.
 - **`world-changed` says when to ask again**, as for the state of the World.
 
 ### The clock

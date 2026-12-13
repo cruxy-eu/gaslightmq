@@ -64,7 +64,7 @@ A binding is what Kafka calls an ACL binding, with the parts and the values that
 | Resource name | The name of the topic, the ID of the group or the transactional ID. The cluster has one name, `kafka-cluster`. |
 | Pattern type | `LITERAL`: the resource of that name, or every resource of the kind when the name is `*`. `PREFIXED`: every resource whose name starts with the name. |
 | Principal | `User:` and a name, or `User:*` for everyone. |
-| Host | `*` for every host, one address, or a range of addresses such as `10.0.4.0/24`. IPv4 or IPv6. |
+| Host | `*` for every host, one address, or a range of addresses such as `10.0.4.0/24`. IPv4 or IPv6. Kafka checks a range and no single address: a host without a slash is text, and it matches the client whose address is written the same. |
 | Operation | One of the operations below, or `ALL`. |
 | Permission | `ALLOW` or `DENY`. |
 
@@ -114,7 +114,7 @@ acls:
 - **The name is everything after the first colon.**
   A group ID may hold a colon itself: `group:billing:eu` is the group `billing:eu`.
 - **An entry that is no binding is a reading error.**
-  A kind that the table does not have, an empty name, an operation that Kafka does not have, a principal without a colon and a host that is no address and no range each fail, with the path of the key.
+  A kind that the table does not have, an empty name, an operation that Kafka does not have, a principal without a colon, an empty host and a host with a slash that is no range each fail, with the path of the key.
 - **The action of a rule may leave the name out.**
   `resource: topic` is then about the topics of the call that fires the rule. See [incidents](#incidents).
 
@@ -131,7 +131,7 @@ A binding **matches** a question when it covers the resource, and each of these 
 | Part | Matches when |
 |---|---|
 | Principal | It is the principal of the client, or `User:*`. |
-| Host | It is `*`, the address of the client, or a range that holds the address. |
+| Host | It is `*`, the address of the client as text, or a range that holds the address. |
 | Operation of a `DENY` binding | It is the operation, or `ALL`. |
 | Operation of an `ALLOW` binding | It is the operation, or `ALL`. For `DESCRIBE`, it may also be `READ`, `WRITE`, `DELETE` or `ALTER`. For `DESCRIBE_CONFIGS`, it may also be `ALTER_CONFIGS`. |
 
@@ -156,7 +156,9 @@ A binding **matches** a question when it covers the resource, and each of these 
   1. A client that may write to a topic of the name `hardcode` may. Kafka asks this first, to find a super user, and it also holds where `allow.everyone.if.no.acl.found` is `true` and no binding covers that name.
   2. A `DENY` binding of `WRITE` or `ALL` on the `LITERAL` topic `*`, whose principal and host match: the client may not.
   3. An `ALLOW` binding of `WRITE` or `ALL` on the `LITERAL` topic `*`, whose principal and host match: the client may.
-  4. An `ALLOW` binding of `WRITE` or `ALL` on a name, whose principal and host match: the client may, unless a `DENY` binding of the same kind stands on the same `LITERAL` name, or on a prefix of the name as a `PREFIXED` binding.
+  4. An `ALLOW` binding of `WRITE` or `ALL` on a name, whose principal and host match: the client may, unless a `DENY` binding of step 2's kind cancels it.
+     A `PREFIXED` deny cancels an allow, `LITERAL` or `PREFIXED`, whose name starts with the name of the deny, or is that name.
+     A `LITERAL` deny cancels the `LITERAL` allow of the same name, and no `PREFIXED` allow.
   5. In every other case the client may not.
 
 ### An open World
@@ -222,6 +224,10 @@ A broker of Kafka asks its authorizer before it does anything else with a reques
   A Fetch that waits for records gets them, also when a binding denied the client `READ` in between, as in Kafka.
   The next Fetch is refused.
 - **A node that is unresponsive answers nothing**, as for every call.
+- **The cluster stands above its topics for creating and deleting them.**
+  `CREATE` on the cluster creates any topic, and `DELETE` on the cluster deletes any topic, whatever the bindings of the topic say.
+  Kafka asks for `DELETE` on the cluster although it lists none among the [operations of the cluster](#bindings):
+  a binding of `ALL` on the cluster allows it, and so does one that names `DELETE` there.
 
 ### The cluster and its topics
 
@@ -312,7 +318,8 @@ The broker speaks `DescribeAcls`, `CreateAcls` and `DeleteAcls`, and it advertis
   A binding that the World has already is a success, and changes nothing.
   A binding that is none is refused with `INVALID_REQUEST`, and the others of the request are made:
   a kind, a pattern type, an operation or a permission that only a filter may have, an empty name,
-  a cluster of another name than `kafka-cluster`, a principal without a colon, and a host that is no address and no range.
+  a cluster of another name than `kafka-cluster`, a principal without a colon, an empty host, and a host with a slash that is no range.
+  Kafka checks nothing else of a host, so any other text is taken.
 - **`DescribeAcls` lists the bindings that its filter matches**, grouped by their resource pattern.
 - **`DeleteAcls` removes the bindings that a filter matches**, and answers each filter with the bindings that it removed.
   A filter that matches nothing is a success with no binding.
@@ -321,6 +328,10 @@ The broker speaks `DescribeAcls`, `CreateAcls` and `DeleteAcls`, and it advertis
   The pattern type `MATCH` matches every binding that [covers](#the-decision) the name of the filter, and `ANY` matches every pattern type of that name.
 - **A change counts from the next request on.**
   The answer comes when the World has changed.
+- **A call and an incident change the bindings in one way.**
+  The World has one way to add a binding and one to remove bindings, and each says what it changed.
+  `CreateAcls`, `DeleteAcls` and the two [incidents](#incidents) all go through them, so a binding is checked and held once in the same way, whoever made it.
+  They differ in what they make of a change that changes nothing: it is a success for a call, as in Kafka, and an incident that [cannot happen](#incidents).
 - **A client that changes the bindings changes the World.**
   The control plane says [`world-changed`](../architecture/control-plane.md#the-state-of-a-world), and whoever shows the World reads it again.
 
