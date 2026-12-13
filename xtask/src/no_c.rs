@@ -1475,6 +1475,25 @@ gaslightmq_ui v0.1.0
 
     #[test]
     fn a_crate_of_the_machine_in_the_browser_build_that_compiles_c_is_judged_by_the_first_list() {
+        // A procedural macro brings `zstd-sys` in for the machine; no build script of the browser build builds with it.
+        let graph = "gaslightmq_ui v0.3.0\n|-- js-sys v0.3.99\n`-- derive v0.1.0 (proc-macro)\n    \
+                     `-- zstd-sys v2.0.16+zstd.1.5.7\n        [build-dependencies]\n        `-- cc v1.2.62\n";
+        let graph = Graph::parse(graph, &UI_IN_THE_BROWSER).unwrap();
+
+        let found = of(
+            &graph,
+            &UI_IN_THE_BROWSER,
+            &Lists::parse(LISTS).unwrap(),
+            &links(),
+            "linux",
+        );
+
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_crate_that_ships_whose_build_script_builds_with_c_compiles_c() {
+        // The build dependencies of the crate itself, at the indent of its name, bring a crate that compiles C.
         let graph = "gaslightmq_ui v0.3.0\n`-- js-sys v0.3.99\n[build-dependencies]\n`-- zstd-sys v2.0.16+zstd.1.5.7\n    \
                      [build-dependencies]\n    `-- cc v1.2.62\n";
         let graph = Graph::parse(graph, &UI_IN_THE_BROWSER).unwrap();
@@ -1487,7 +1506,11 @@ gaslightmq_ui v0.1.0
             "linux",
         );
 
-        assert!(found.is_empty(), "{found:?}");
+        let kinds: Vec<(&str, &Kind, bool)> = found
+            .iter()
+            .map(|finding| (finding.package.as_str(), &finding.kind, finding.host))
+            .collect();
+        assert_eq!(kinds, [("gaslightmq_ui", &Kind::CompilesC, false)]);
     }
 
     #[test]
