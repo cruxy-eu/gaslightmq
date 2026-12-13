@@ -338,7 +338,11 @@ It fails, with the crate and the path of dependencies that leads to it, when a b
 - a generator of bindings, or the bindings of OpenSSL, anywhere;
 - CMake or a probe for a library of the system, as a build dependency of a crate that the first list does not allow it for;
 - the C of a provider that the build did not ask for: `ring` in the default build, or `aws-lc-sys` and `aws-lc-rs` in the `ring` build;
-- for `wasm32`, a crate that compiles C at all.
+- for `wasm32`, a crate of the target that compiles C at all.
+
+A crate that only the machine that builds runs, a build dependency or a procedural macro and everything below them, is built for that machine and not for the target, and which such crates a build brings depends on the system of the machine.
+The check judges such a crate by the rows for the native targets of the system of the machine that it runs on, Linux or macOS, in every build, the browser's among them: the first list for that build, or the second list for one of those targets.
+It runs on no other system.
 
 The first list: the crates that compile C, on the four native targets. A build is `default` or `ring`, and the tools are the build dependencies beside the compiler that the crate may have.
 
