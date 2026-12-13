@@ -17,9 +17,10 @@ A proxy in front of a real cluster has no World: the real cluster holds the trut
 | **Consumer group** | Coordinator, members, assignment, committed offsets. A generation for the classic protocol, group and member epochs for the consumer protocol. |
 | **Producer** | Producer ID, epoch and sequence numbers per partition, for idempotent producers. |
 | **Transaction** | Transactional ID, coordinator, state, partitions in the transaction. Not in the [first version](../README.md#first-version). |
+| **ACL binding** | Resource pattern, principal, host, operation and permission. The [authorizer](acls.md) of the cluster decides from the bindings, when the cluster has one. |
 
 The World is consistent by construction.
-Every call sees the same leaders, offsets and group state.
+Every call sees the same leaders, offsets, group state and permissions.
 
 ## Incidents change the World
 
@@ -27,6 +28,7 @@ Every call sees the same leaders, offsets and group state.
 apart from the clients' own calls.
 A Produce call appends to a log.
 A JoinGroup call changes a group.
+A `CreateAcls` call adds a binding.
 A "leader moves" incident changes a partition's leader.
 
 Clients' own calls follow the Kafka protocol's rules.
@@ -55,8 +57,11 @@ The broker adds such [consequences](lies-and-incidents.md#consequences) to the i
 | Log truncated | The log of the partition ends at the offset that the incident names, and the leader epoch is one higher. | The offset lies before the log start, or behind the end. |
 | Committed offset reset | The group has the offset that the incident names as its committed offset on the partition. | — |
 | Producer fenced | Nothing yet: it arrives with [transactions](../README.md#first-version). | Always. |
+| ACL added | The World has the [binding](acls.md#incidents) that the incident names. | The World has no authorizer, or it has the binding already. |
+| ACL removed | The binding that the incident names is gone. | The World has no authorizer, or it does not have the binding. |
 
 An incident also cannot happen when it names something that the World does not have: a broker, a topic, a partition or a group.
+A binding is the exception: it names a resource by its name, and [does not need it](acls.md#bindings).
 The backend [rejects](../architecture/backends.md#incidents) an incident that cannot happen, and the World stays as it was.
 
 ## The World never lies
@@ -65,6 +70,7 @@ A broker answers truthfully from its World.
 Lies come from the proxy in front of the broker, exactly as they do in front of a real cluster.
 A rule can make that proxy refuse a Produce
 even though the World would accept it.
+A World whose [authorizer](acls.md) refuses the Produce tells no lie: the refusal is its truth.
 
 A broker always stands behind a proxy.
 With no rule armed, that proxy passes every call untouched, and the cluster is a truthful fake Kafka.
@@ -586,6 +592,11 @@ topics:
     partitions: 3
 groups:
   - name: analytics-etl
+configs:
+  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+  allow.everyone.if.no.acl.found: true
+acls:
+  - { deny: WRITE, resource: topic:payments.settled }
 ```
 
 The name and the title of a world definition follow the rules for the [name](rules.md#names) and the [title](rules.md#titles) of a rule.
@@ -607,6 +618,7 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `lists` | None. | The named lists that `{{pick}}` takes from. |
 | `topics` | None. | The topics that are there when the World starts. |
 | `groups` | None. | The consumer groups that are there when the World starts, each with its `name` and without a member. |
+| `acls` | None. | The [ACL bindings](acls.md#writing-a-binding) that are there when the World starts. |
 
 | Key of a topic | Default | Says |
 |---|---|---|
@@ -621,6 +633,8 @@ A topic takes every property of a topic of Kafka, as the broker takes it from a 
 A world reads as the start of a World, or it does not read:
 a template that its file does not hold, a list that nobody names and a schema that a template does not fit are errors of the world,
 each with the path of its key.
+So is a world with `acls` whose cluster names no authorizer: nothing would decide from them, and every client could do what they deny.
+A binding may name a topic or a group that the definition does not have.
 
 ### The start of a World
 
@@ -641,6 +655,8 @@ A World starts as its definition says, and the rest follows from it.
 - **A group of the definition is empty**, and has its coordinator.
 - **No producer has an ID yet.**
   The first producer that asks gets the ID 0, the next one 1, and each starts at the epoch 0.
+- **The cluster has an authorizer when its `configs` name one**, and the bindings of `acls`.
+  A world without `authorizer.class.name` has none, and every client may do everything.
 
 ### The empty World
 
@@ -651,7 +667,7 @@ A broker that names none starts from the empty World: the World of a definition 
 |---|---|
 | Broker nodes | One, with the ID 1. |
 | Topics and groups | None. Clients create them: with `CreateTopics`, or with a Metadata request while `auto.create.topics.enable` is on, as on a broker of Kafka. |
-| Properties | Those of a cluster of Kafka with its defaults: a new topic has one partition and one replica. |
+| Properties | Those of a cluster of Kafka with its defaults: a new topic has one partition and one replica, and the cluster has [no authorizer](acls.md#the-authorizer). |
 | Seed and start | The defaults of a world definition, so two runs are the same. |
 | Name | None. The ID of its cluster follows from the seed and the empty text. |
 
@@ -707,6 +723,9 @@ topics:
 - **The brokers are the ones that an answer to Metadata named**: the nodes of the cluster, and the replicas of its partitions.
   A recording without such an answer gives one broker node, as every world without `brokers` has.
 - **Everything else has its default**: the seed, and the properties of the cluster and of each topic.
+- **A seeded world has no authorizer and no binding.**
+  A recording shows which calls the cluster refused, and not the bindings that refused them.
+  Whoever wants them writes `acls` into the seeded definition.
 - **The records stay in the recording.**
   The topic names the [ID of the recording](../architecture/identity.md#recording-id), and the broker reads its records when the environment starts.
   A seed copies no record and writes no data file.
@@ -742,6 +761,7 @@ topics:
 | The topics that are there, with the partitions that they have now: the ones that clients created, without the ones that someone deleted. | The records that clients produced. |
 | The properties of each topic, and where its records come from. | The state of the nodes, the leaders and their epochs. |
 | The groups that are there, by their names. | The members of a group, and its committed offsets. |
+| The [ACL bindings](acls.md#bindings) that are there, with the ones that clients and incidents added, and without the ones that they removed. | |
 
 A saved world is a starting state, as every world definition is.
 The records that clients produced have [no home in a workspace yet](../open-questions.md#storage).
@@ -753,3 +773,6 @@ The records that clients produced have [no home in a workspace yet](../open-ques
   A topic that a client created under the name of one that someone deleted starts empty.
 - **The broker nodes and the lists are those of the definition**, as it wrote them: the nodes of a World never change, and the templates of its topics pick from the lists.
   The [empty World](#the-empty-world) saves with its one node.
+- **The bindings are written in one order**: by the kind of their resource, its name, the pattern type, the principal, the host and the permission.
+  Bindings that differ in their operation alone are one entry, with the operations in the order of Kafka's codes for them.
+  A World without an authorizer saves no `acls`.
