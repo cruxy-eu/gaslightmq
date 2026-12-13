@@ -358,7 +358,7 @@ The second list: the crates that link or declare a library and compile nothing o
 | `security-framework-sys` | `aarch64-apple-darwin` | The same, for the framework that holds the authorities of the machine. |
 | `aws-lc-rs` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` | The crypto provider of the default build, over the library that `aws-lc-sys` compiles. Its `links` passes that library on, and it compiles nothing. |
 | `prettyplease` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` | Writes Rust for a procedural macro of the Avro library, while the build compiles, and does not ship in the binary. Its `links` only keeps one version of it in a build, and it links nothing. |
-| `wasm-bindgen-shared` | `wasm32-unknown-unknown` | What the bindings of the browser share. Its `links` only keeps one version of it in a build, and it links nothing. |
+| `wasm-bindgen-shared` | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `wasm32-unknown-unknown` | What the bindings of the browser share, in the browser and in their procedural macro, which the machine that builds runs. Its `links` only keeps one version of it in a build, and it links nothing. |
 | `js-sys` | `wasm32-unknown-unknown` | Declarations of what a browser has. |
 | `web-sys` | `wasm32-unknown-unknown` | The same. |
 
