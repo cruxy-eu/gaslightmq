@@ -1691,6 +1691,12 @@ It depends on vocabulary alone, so every crate above `wire` can use it without a
   alias, and every broker has a listener more there, which it advertises under that alias and a port of its own:
   the `withListener` of the Kafka containers of Testcontainers. The container of `testcontainers` reaches the
   brokers there. The cluster creates the network when it is missing, and removes it once it ends, if it created it.
+- **A cluster has an authorizer when its configuration asks for one.**
+  It is Kafka's standard authorizer, which the [broker imitates](../domains/acls.md#the-authorizer).
+  The listeners stay plain, so the brokers of the cluster are `User:ANONYMOUS` themselves, as every client is.
+  The cluster therefore starts with `allow.everyone.if.no.acl.found`: its brokers reach each other before a binding exists.
+  A test that puts a binding on the cluster itself keeps what the brokers need allowed there.
+  The handles create, list and delete bindings, and the World of the same test holds the same ones.
 
 ## Features
 
@@ -1718,7 +1724,7 @@ The crates arrive in the order the [first version](../README.md#first-version) n
 | 4 | `host`, `control_api`, `control_server`, `control_client`, `traffic`, `index`, `surface`, `quick_inject`, `definition_api`, `definition_memory`, `definition_conformance`, `selector_conformance`, `rule_conformance`, `surface_conformance`, `environment_conformance`, `workspace`, `ui` | The UI with live traffic, rules, pads and ⌘K. Definitions live in stores in memory. |
 | 5 | `journal`, `scenario`, `scenario_conformance`, `workspace_fs`, `recording`, `recording_conformance`, `recording_compression`, `recording_segments`, `recording_segments_conformance`, `recording_segments_fs`, `test`, `testcontainers`, `gmq` | Definitions and scenarios in files, the journal, recordings, undo and redo in the UI, and tests in CI. |
 | 6 | `schema`, `schema_registry`, `virtual_log`, `world`, `sim_log`, `sim_group`, `broker`, `world_seed`, `gaslightmq` | The broker behind a proxy, and the facade for library users. |
-| 7 | `lie_topology`, `lie_data`, `lie_progress`, `lie_config`, `sim_txn`, and the client of `schema_registry` for a real registry | The remaining lies, transactions, and a client for a real schema registry. |
+| 7 | `sim_acl`, `lie_topology`, `lie_data`, `lie_progress`, `lie_config`, `sim_txn`, and the client of `schema_registry` for a real registry | Simulated ACLs, the remaining lies, transactions, and a client for a real schema registry. |
 
 `control_api` arrives in step 4 with the operations and the messages of that step:
 the definitions, the environments, the rules of an environment and its live rules, pads, sessions, the backend and ⌘K.
@@ -1757,3 +1763,31 @@ The Journal view is in: it shows what changed in the environment shown, newest f
 `test` needs neither: its workspace is in memory, unless a test hands it another context.
 Until step 6, the instance they start is a proxy in front of a real cluster.
 From step 6 on, they start a proxy in front of a broker too.
+
+`sim_acl` is the first crate of step 7, and it comes once step 6 is closed.
+
+- **It comes after the tests that hold the broker to Kafka.**
+  Step 6 ends with the tests that send the same requests to a broker and to a real cluster, and compare the answers.
+  [What each call needs](../domains/acls.md#what-each-call-needs) is a table of what Kafka does, API by API, and those tests are what holds an implementation to it.
+  The ACLs add a real cluster with an authorizer to them, and build nothing of their own for it.
+- **It comes before `sim_txn`.**
+  Transactions bring calls that ask about a transactional ID, and they arrive onto an authorizer that is there.
+  The other way round, every call of `sim_txn` would be opened again for its checks.
+- **It is no part of step 6.**
+  Step 6 has its result, the broker behind a proxy, and nothing of that result waits for an authorizer.
+- **It needs no lie of step 7**, so it waits for none of them.
+
+It changes what step 6 built, in this order:
+
+| Change | In |
+|---|---|
+| The parts of an ACL binding are value objects, and "ACL added" and "ACL removed" are incidents whose resource a call may name. | `kernel`, `incident`. |
+| A World holds bindings and says whether its cluster has an authorizer, a world definition has `acls` and the two properties of the authorizer, and a saved world keeps them. | `world`, `world_conformance`, and the Simulated support of the two incidents in `broker`. |
+| The authorizer, and the three ACL APIs. The broker advertises them, and the answers of the broker itself ask the authorizer: the calls about the cluster and its topics, and their authorized operations, which were constants. | `sim_acl`, `broker`. |
+| The log and the groups ask the authorizer, with who the client of each call is. | `sim_log`, `sim_group`, `broker`. |
+| A real cluster with an authorizer, and the tests that compare a World with it: the error of every refusal, where it stands, and the authorized operations. | `test_kafka`, and the tests of `broker`. |
+| The control plane shows the bindings of a World, and [what its authorizer answers a host](control-plane.md#access). | `host`, `control_api`, `control_server`, `control_client`. |
+| The World view lists, adds and removes bindings, and the Clients board says what the cluster denies a client. | `ui`. |
+
+The first two changes leave every World as it was: a World without an authorizer checks nothing.
+An example of its own shows the result: a producer that loses its right to write, and reads the same from every call.
