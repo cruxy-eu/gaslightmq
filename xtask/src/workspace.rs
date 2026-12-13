@@ -1,6 +1,6 @@
 //! The crates of the workspace, as `cargo metadata` describes them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -45,6 +45,31 @@ pub struct Member {
     ///
     /// The manifest says `test_support = true` under `[package.metadata.gaslightmq]`.
     pub test_support: bool,
+    /// Its features, each with what it turns on: `ring = ["gaslightmq_tls?/ring"]`.
+    pub features: BTreeMap<String, Vec<String>>,
+    /// Every dependency that its manifest names, of every kind and for every target, as cargo resolves it:
+    /// one that says `workspace = true` has the default features and the features of the workspace too.
+    pub named_dependencies: Vec<NamedDependency>,
+}
+
+/// One dependency that a manifest names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedDependency {
+    /// The package: `rustls`.
+    pub package: String,
+    /// The name that the manifest gives it, by which its `[features]` name it: the package, or the key of a
+    /// dependency that says `package = "rustls"`.
+    pub key: String,
+    /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
+    pub kind: Option<String>,
+    /// The target that its table names, as written: `cfg(not(target_arch = "wasm32"))`. `None` for every target.
+    pub target: Option<String>,
+    /// Whether it turns the default features of the package on.
+    pub default_features: bool,
+    /// The features of the package that it turns on.
+    pub features: Vec<String>,
+    /// Whether it is optional: only a feature of the crate brings it in.
+    pub optional: bool,
 }
 
 impl Member {
@@ -109,6 +134,20 @@ impl Workspace {
                     sans_io_modules: declared.map_or_else(Vec::new, |declared| declared.sans_io_modules.clone()),
                     internal: declared.is_some_and(|declared| declared.internal),
                     test_support: declared.is_some_and(|declared| declared.test_support),
+                    features: package.features.clone(),
+                    named_dependencies: package
+                        .dependencies
+                        .iter()
+                        .map(|dependency| NamedDependency {
+                            package: dependency.name.clone(),
+                            key: dependency.rename.clone().unwrap_or_else(|| dependency.name.clone()),
+                            kind: dependency.kind.clone(),
+                            target: dependency.target.clone(),
+                            default_features: dependency.uses_default_features,
+                            features: dependency.features.clone(),
+                            optional: dependency.optional,
+                        })
+                        .collect(),
                 }
             })
             .collect();
@@ -132,6 +171,8 @@ struct Package {
     manifest_path: PathBuf,
     edition: String,
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
     /// The `[package.metadata]` table of the manifest, which cargo leaves to tools.
     metadata: Option<PackageMetadata>,
 }
@@ -158,8 +199,25 @@ struct Declared {
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
+    /// The key of the dependency in the manifest, when it is not the name of the package.
+    #[serde(default)]
+    rename: Option<String>,
     /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
     kind: Option<String>,
+    /// The target of the table that names it, if the table names one.
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default = "on")]
+    uses_default_features: bool,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    optional: bool,
+}
+
+/// What cargo means when it says nothing of the default features of a dependency: they are on.
+fn on() -> bool {
+    true
 }
 
 /// Why the checks could not learn what the workspace holds.
@@ -187,6 +245,8 @@ impl Member {
             sans_io_modules: Vec::new(),
             internal: false,
             test_support: false,
+            features: BTreeMap::new(),
+            named_dependencies: Vec::new(),
         }
     }
 }
@@ -217,8 +277,18 @@ mod tests {
                     { "name": "gaslightmq_kernel", "kind": null },
                     { "name": "gaslightmq_clock", "kind": "build" },
                     { "name": "gaslightmq_selector", "kind": "dev" },
-                    { "name": "serde", "kind": null }
-                ]
+                    { "name": "serde", "kind": null },
+                    {
+                        "name": "rustls",
+                        "rename": "tls_lib",
+                        "kind": null,
+                        "target": "cfg(unix)",
+                        "uses_default_features": false,
+                        "features": ["std"],
+                        "optional": true
+                    }
+                ],
+                "features": { "default": ["secure"], "secure": ["dep:tls_lib", "tls_lib/tls12"] }
             },
             {
                 "name": "gaslightmq_clock",
@@ -321,6 +391,63 @@ mod tests {
 
         let test_support: Vec<bool> = workspace.members.iter().map(|member| member.test_support).collect();
         assert_eq!(test_support, [false, false, false, false, true]);
+    }
+
+    #[test]
+    fn a_member_has_its_features() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        let field = &workspace.members[1];
+        assert_eq!(
+            field.features,
+            BTreeMap::from([
+                ("default".to_owned(), vec!["secure".to_owned()]),
+                (
+                    "secure".to_owned(),
+                    vec!["dep:tls_lib".to_owned(), "tls_lib/tls12".to_owned()]
+                ),
+            ])
+        );
+        assert_eq!(workspace.members[0].features, BTreeMap::new());
+    }
+
+    #[test]
+    fn a_member_names_each_dependency_with_its_key_target_and_features() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        let field = &workspace.members[1];
+        assert_eq!(
+            field.named_dependencies.last(),
+            Some(&NamedDependency {
+                package: "rustls".to_owned(),
+                key: "tls_lib".to_owned(),
+                kind: None,
+                target: Some("cfg(unix)".to_owned()),
+                default_features: false,
+                features: vec!["std".to_owned()],
+                optional: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_dependency_that_says_nothing_has_its_package_as_key_and_its_defaults_on() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        let kernel = &workspace.members[0];
+        assert_eq!(
+            kernel.named_dependencies[0],
+            NamedDependency {
+                package: "serde".to_owned(),
+                key: "serde".to_owned(),
+                kind: None,
+                target: None,
+                default_features: true,
+                features: Vec::new(),
+                optional: false,
+            }
+        );
+        assert_eq!(kernel.named_dependencies[1].kind.as_deref(), Some("dev"));
     }
 
     #[test]
