@@ -134,7 +134,7 @@ An incident has no stage, so such a rule can fire one.
 
 ### The subject of an incident
 
-An incident changes a subject: a partition, a topic, a broker, a group or a transactional producer.
+An incident changes a subject: a partition, a topic, a broker, a group, a transactional producer or the resource of an ACL binding.
 An action names the subject, or leaves it to the call that fires the rule.
 
 ```yaml
@@ -153,6 +153,7 @@ A subject that the action leaves out comes from the call:
 | Broker | The broker endpoint the call arrived on. |
 | Groups | The `group` field. |
 | Transactional IDs | The `transactional.id` field. |
+| The resource of an [ACL binding](acls.md#incidents) | Its kind says which: `resource: topic` takes the topics of the rule's target, `resource: group` the `group` field, and `resource: transactional.id` the `transactional.id` field. |
 
 Every subject the call offers gives one incident.
 A rule that targets three partitions of a Produce moves three leaders.
