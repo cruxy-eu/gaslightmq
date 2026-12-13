@@ -27,14 +27,33 @@
 //!   `aws-lc-rs` in the other;
 //! - for `wasm32`, a crate that compiles C at all.
 //!
+//! A crate that the crate that ships reaches only through a build dependency or a procedural macro runs on the
+//! machine that builds, and cargo resolves it for that machine, not for the target: so `cargo tree --target T` shows
+//! a different one on a Linux than on a Mac. The check judges such a host crate as a crate of the native targets,
+//! which are the machines that build: it passes when a list names it for the build and any native target, in every
+//! graph, `wasm32` among them. A violation says that the crate is one of the host.
+//!
+//! A crate reported in several graphs is reported once, with the crates that ship, the targets and the builds of the
+//! graphs that hold it, and the path of dependencies in the first one.
+//!
+//! The lists hold the check to them too. It fails when a crate of the first list is in a graph and compiles no C
+//! there, for its row is stale or the check no longer reads the graph that cargo prints; when a row names a crate that
+//! no graph holds; and it stops when a row gives no reason or names a crate that has a row already.
+//!
 //! Before it reads the graphs of what ships, it reads a graph with one planted violation of each kind, and fails
-//! unless it finds every one.
+//! unless it finds every one. The planted crates have made-up names, which no list names, beside the crates that the
+//! check names itself: `cc`, `pkg-config`, `bindgen`, `openssl-sys` and `ring`.
 //!
 //! What the check does not catch:
 //!
 //! - C that a build script compiles by calling a compiler itself, without `cc` or `cmake` below it, in a crate
 //!   without `-sys` in its name and without `links`.
 //! - Whether a build script that may run `cmake` or a probe runs it: a crate on the first list may have them.
+//! - A probe for a library of the system behind a helper, such as `system-deps`, which is no build dependency of
+//!   its own of the crate.
+//! - A feature that no build of the table above turns on, and the C that it would bring in.
+//! - A host crate that only the machines of another system pull in: the check sees what cargo resolves for the
+//!   machine that it runs on, which is a Linux in CI.
 //! - A target or a build other than those of the table above, and the lock files of the examples, which are
 //!   workspaces of their own.
 
@@ -90,7 +109,7 @@ const LINKS_NOTHING_HEADER: &str = "| Crate | Targets | Reason |";
 
 /// A build of what ships, by the crypto provider that it picks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Build {
+pub enum Build {
     /// The default features, with `aws-lc-rs`.
     Default,
     /// `ring` in place of the default provider, with the other default features as they are.
@@ -125,13 +144,33 @@ impl fmt::Display for Build {
     }
 }
 
+/// A row of the first list: a crate that compiles C.
+#[derive(Debug, PartialEq)]
+struct CompilesC {
+    /// Its line in `crates.md`.
+    line: usize,
+    /// The builds that may hold it.
+    builds: Vec<Build>,
+    /// The tools beside the compiler that it may have among its build dependencies.
+    tools: Vec<String>,
+}
+
+/// A row of the second list: a crate that links or declares and compiles nothing.
+#[derive(Debug, PartialEq)]
+struct LinksNothing {
+    /// Its line in `crates.md`.
+    line: usize,
+    /// The targets that may hold it.
+    targets: Vec<String>,
+}
+
 /// The two lists of `crates.md`.
 #[derive(Debug, Default, PartialEq)]
 struct Lists {
-    /// The crates that compile C, with the builds and the tools that each may have.
-    compiles_c: BTreeMap<String, (Vec<Build>, Vec<String>)>,
-    /// The crates that link or declare and compile nothing, with the targets of each.
-    links_nothing: BTreeMap<String, Vec<String>>,
+    /// The crates that compile C, by their name.
+    compiles_c: BTreeMap<String, CompilesC>,
+    /// The crates that link or declare and compile nothing, by their name.
+    links_nothing: BTreeMap<String, LinksNothing>,
 }
 
 impl Lists {
@@ -144,14 +183,22 @@ impl Lists {
 
     fn parse(text: &str) -> Result<Lists, NoCError> {
         let mut lists = Lists::default();
+        // The line of the row of each crate, of either list.
+        let mut rows: BTreeMap<String, usize> = BTreeMap::new();
+        let mut first_row = |name: &str, line: usize| match rows.insert(name.to_owned(), line) {
+            Some(first) => Err(NoCError::DuplicateRow {
+                line,
+                name: name.to_owned(),
+                first,
+            }),
+            None => Ok(()),
+        };
         for row in table::rows(text, COMPILES_C_HEADER) {
             let malformed = || NoCError::MalformedRow { line: row.line };
-            let [name, builds, tools, _reason] = row.cells[..] else {
+            let [name, builds, tools, reason] = row.cells[..] else {
                 return Err(malformed());
             };
-            let Ok([name]) = <[String; 1]>::try_from(names(name).ok_or_else(malformed)?) else {
-                return Err(malformed());
-            };
+            let name = one_name(name).ok_or_else(malformed)?;
             let builds = names(builds)
                 .ok_or_else(malformed)?
                 .iter()
@@ -159,25 +206,56 @@ impl Lists {
                 .collect::<Option<Vec<Build>>>()
                 .ok_or_else(malformed)?;
             let tools = names(tools).ok_or_else(malformed)?;
-            lists.compiles_c.insert(name.clone(), (builds, tools));
+            has_a_reason(reason, row.line, &name)?;
+            first_row(&name, row.line)?;
+            lists.compiles_c.insert(
+                name,
+                CompilesC {
+                    line: row.line,
+                    builds,
+                    tools,
+                },
+            );
         }
         for row in table::rows(text, LINKS_NOTHING_HEADER) {
             let malformed = || NoCError::MalformedRow { line: row.line };
-            let [name, targets, _reason] = row.cells[..] else {
+            let [name, targets, reason] = row.cells[..] else {
                 return Err(malformed());
             };
-            let Ok([name]) = <[String; 1]>::try_from(names(name).ok_or_else(malformed)?) else {
-                return Err(malformed());
-            };
-            lists
-                .links_nothing
-                .insert(name.clone(), names(targets).ok_or_else(malformed)?);
+            let name = one_name(name).ok_or_else(malformed)?;
+            let targets = names(targets).ok_or_else(malformed)?;
+            has_a_reason(reason, row.line, &name)?;
+            first_row(&name, row.line)?;
+            lists.links_nothing.insert(
+                name,
+                LinksNothing {
+                    line: row.line,
+                    targets,
+                },
+            );
         }
         if lists.compiles_c.is_empty() || lists.links_nothing.is_empty() {
             return Err(NoCError::NoLists);
         }
         Ok(lists)
     }
+}
+
+/// The one name in backticks of a cell. `None` when it holds another number of names, or a part not in backticks.
+fn one_name(cell: &str) -> Option<String> {
+    let [name] = <[String; 1]>::try_from(names(cell)?).ok()?;
+    Some(name)
+}
+
+/// Whether the reason of the row of `name` on `line` says something: it is neither empty nor `—`.
+fn has_a_reason(reason: &str, line: usize, name: &str) -> Result<(), NoCError> {
+    if reason.is_empty() || reason == "—" {
+        return Err(NoCError::NoReason {
+            line,
+            name: name.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The names in backticks of a cell, separated by commas, or none for `—`. `None` when a part is not in backticks.
@@ -204,6 +282,12 @@ struct Invocation<'a> {
     target: &'a str,
     build: Build,
     features: Option<Vec<String>>,
+}
+
+impl fmt::Display for Invocation<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {} of `{}`", self.target, self.build, self.root)
+    }
 }
 
 impl Invocation<'_> {
@@ -304,12 +388,79 @@ fn check(
     mut tree: impl FnMut(&Invocation<'_>) -> Result<String, NoCError>,
 ) -> Result<Vec<CViolation>, NoCError> {
     planted_violations_are_found(lists)?;
-    let mut violations = Vec::new();
+    let mut findings = Vec::new();
+    // Every crate in a graph, and the first graph in which each crate of the first list compiles no C.
+    let mut in_a_graph: BTreeSet<String> = BTreeSet::new();
+    let mut compiles_no_c: BTreeMap<String, String> = BTreeMap::new();
     for invocation in invocations(workspace)? {
         let graph = Graph::parse(&tree(&invocation)?);
-        violations.extend(of(&graph, &invocation, lists, links));
+        findings.extend(of(&graph, &invocation, lists, links));
+        for (key, name) in &graph.names {
+            in_a_graph.insert(name.clone());
+            if lists.compiles_c.contains_key(name) && !graph.compiles_c(key) {
+                compiles_no_c
+                    .entry(name.clone())
+                    .or_insert_with(|| invocation.to_string());
+            }
+        }
+    }
+    let mut violations = gathered(findings);
+    for (name, row) in &lists.compiles_c {
+        if let Some(graph) = compiles_no_c.get(name) {
+            violations.push(CViolation::CompilesNoC {
+                line: row.line,
+                name: name.clone(),
+                graph: graph.clone(),
+            });
+        }
+    }
+    let rows = lists
+        .compiles_c
+        .iter()
+        .map(|(name, row)| (name, row.line))
+        .chain(lists.links_nothing.iter().map(|(name, row)| (name, row.line)));
+    for (name, line) in rows {
+        if !in_a_graph.contains(name) {
+            violations.push(CViolation::InNoGraph {
+                line,
+                name: name.clone(),
+            });
+        }
     }
     Ok(violations)
+}
+
+/// The findings of every graph, one for each crate and what it breaks, with every graph that holds it.
+fn gathered(findings: Vec<Finding>) -> Vec<CViolation> {
+    let mut gathered: Vec<Gathered> = Vec::new();
+    for finding in findings {
+        let at = gathered
+            .iter()
+            .position(|seen| seen.kind == finding.kind && seen.package == finding.package && seen.host == finding.host);
+        let at = at.unwrap_or_else(|| {
+            gathered.push(Gathered {
+                kind: finding.kind,
+                package: finding.package,
+                host: finding.host,
+                roots: Vec::new(),
+                targets: Vec::new(),
+                builds: Vec::new(),
+                path: finding.path,
+            });
+            gathered.len() - 1
+        });
+        let seen = &mut gathered[at];
+        if !seen.roots.contains(&finding.root) {
+            seen.roots.push(finding.root);
+        }
+        if !seen.targets.contains(&finding.target) {
+            seen.targets.push(finding.target);
+        }
+        if !seen.builds.contains(&finding.build) {
+            seen.builds.push(finding.build);
+        }
+    }
+    gathered.into_iter().map(CViolation::Found).collect()
 }
 
 /// Runs `cargo` in the workspace with `arguments`, and returns what it printed.
@@ -334,12 +485,17 @@ fn cargo(root: &Path, arguments: &[String], context: &str) -> Result<String, NoC
 
 /// What `cargo tree` prints for an invocation.
 fn tree(root: &Path, invocation: &Invocation<'_>) -> Result<String, NoCError> {
-    let context = format!("{}, {} of `{}`", invocation.target, invocation.build, invocation.root);
-    cargo(root, &invocation.arguments(), &context)
+    cargo(root, &invocation.arguments(), &invocation.to_string())
 }
 
 /// The `links` of every package that the lock file pins, from `cargo metadata`.
 fn links(root: &Path) -> Result<Links, NoCError> {
+    let arguments = ["metadata", "--locked", "--format-version", "1"].map(str::to_owned);
+    links_of(&cargo(root, &arguments, "the links of the packages")?)
+}
+
+/// The `links` of every package in what `cargo metadata --format-version 1` prints.
+fn links_of(json: &str) -> Result<Links, NoCError> {
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
@@ -350,10 +506,7 @@ fn links(root: &Path) -> Result<Links, NoCError> {
         version: String,
         links: Option<String>,
     }
-    let arguments = ["metadata", "--locked", "--format-version", "1"].map(str::to_owned);
-    let json = cargo(root, &arguments, "the links of the packages")?;
-    let metadata: Metadata = serde_json::from_str(&json).map_err(|error| NoCError::CargoFailed {
-        context: "the links of the packages".to_owned(),
+    let metadata: Metadata = serde_json::from_str(json).map_err(|error| NoCError::MetadataUnreadable {
         reason: error.to_string(),
     })?;
     Ok(metadata
@@ -369,8 +522,12 @@ fn links(root: &Path) -> Result<Links, NoCError> {
 /// The graph of one crate, as `cargo tree` prints it.
 #[derive(Default)]
 struct Graph {
+    /// The crate that ships, by its name and version.
+    root: Option<String>,
     /// Every package, by its name and version, with the name alone.
     names: BTreeMap<String, String>,
+    /// The packages that are procedural macros, which cargo builds for the machine that builds.
+    proc_macros: BTreeSet<String>,
     /// The package through which each one first came in. The crate that ships has none.
     parents: BTreeMap<String, String>,
     /// The dependencies of each package, each with whether it is a build dependency.
@@ -383,6 +540,7 @@ impl Graph {
     /// A line is a package below the one at the indent before it, four signs to a level: `|-- cc v1.2.62`.
     /// A line `[build-dependencies]` at the indent of a package's name starts its build dependencies.
     /// A package printed before ends in `(*)`, and its dependencies stand where it was printed first.
+    /// A procedural macro ends in `(proc-macro)`.
     fn parse(text: &str) -> Graph {
         let mut graph = Graph::default();
         // The package at each depth on the way down, and whether its dependencies are build dependencies now.
@@ -404,7 +562,13 @@ impl Graph {
                 continue;
             };
             let key = format!("{name} {version}");
+            if words.any(|word| word == "(proc-macro)") {
+                graph.proc_macros.insert(key.clone());
+            }
             above.truncate(depth);
+            if above.is_empty() && graph.root.is_none() {
+                graph.root = Some(key.clone());
+            }
             if let Some((parent, build)) = above.last() {
                 graph.parents.entry(key.clone()).or_insert_with(|| parent.clone());
                 let children = graph.children.entry(parent.clone()).or_default();
@@ -416,6 +580,31 @@ impl Graph {
             above.push((key, false));
         }
         graph
+    }
+
+    /// The packages that the crate that ships reaches only through a build dependency or a procedural macro: they
+    /// run on the machine that builds, and cargo resolves them for that machine, not for the target.
+    fn host_crates(&self) -> BTreeSet<&str> {
+        let mut for_the_target = BTreeSet::new();
+        let mut waiting: VecDeque<&str> = self.root.as_deref().into_iter().collect();
+        while let Some(at) = waiting.pop_front() {
+            if self.proc_macros.contains(at) || !for_the_target.insert(at) {
+                continue;
+            }
+            waiting.extend(
+                self.children
+                    .get(at)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, build)| !*build)
+                    .map(|(child, _)| child.as_str()),
+            );
+        }
+        self.names
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !for_the_target.contains(key))
+            .collect()
     }
 
     /// The names of the build dependencies of a package of its own.
@@ -475,13 +664,29 @@ impl Graph {
     }
 }
 
-/// The violations of one graph.
-fn of(graph: &Graph, invocation: &Invocation<'_>, lists: &Lists, links: &Links) -> Vec<CViolation> {
+/// A crate in one graph that breaks a rule.
+#[derive(Debug)]
+struct Finding {
+    kind: Kind,
+    package: String,
+    /// Whether it runs on the machine that builds: see [`Graph::host_crates`].
+    host: bool,
+    root: String,
+    target: String,
+    build: Build,
+    path: Vec<String>,
+}
+
+/// What one graph breaks.
+fn of(graph: &Graph, invocation: &Invocation<'_>, lists: &Lists, links: &Links) -> Vec<Finding> {
+    let host_crates = graph.host_crates();
     let mut violations = Vec::new();
     for (key, name) in &graph.names {
-        let found = |kind: Kind| CViolation {
+        let host = host_crates.contains(key.as_str());
+        let found = |kind: Kind| Finding {
             kind,
             package: name.clone(),
+            host,
             root: invocation.root.to_owned(),
             target: invocation.target.to_owned(),
             build: invocation.build,
@@ -495,14 +700,20 @@ fn of(graph: &Graph, invocation: &Invocation<'_>, lists: &Lists, links: &Links) 
             violations.push(found(Kind::OtherProvider));
             continue;
         }
+        // A host crate is judged as a crate of the native targets, which are the machines that build.
         let accepted = lists
             .compiles_c
             .get(name)
-            .filter(|(builds, _)| builds.contains(&invocation.build) && !invocation.is_wasm());
-        let links_nothing = lists
-            .links_nothing
-            .get(name)
-            .is_some_and(|targets| targets.iter().any(|target| target == invocation.target));
+            .filter(|row| row.builds.contains(&invocation.build) && (host || !invocation.is_wasm()));
+        let links_nothing = lists.links_nothing.get(name).is_some_and(|row| {
+            row.targets.iter().any(|target| {
+                if host {
+                    NATIVE_TARGETS.contains(&target.as_str())
+                } else {
+                    target == invocation.target
+                }
+            })
+        });
         if graph.compiles_c(key) && accepted.is_none() {
             violations.push(found(Kind::CompilesC));
         } else if (name.ends_with(BINDS) || links.contains_key(key)) && accepted.is_none() && !links_nothing {
@@ -513,7 +724,7 @@ fn of(graph: &Graph, invocation: &Invocation<'_>, lists: &Lists, links: &Links) 
             .into_iter()
             .filter(|dependency| TOOLS.contains(dependency))
         {
-            if !accepted.is_some_and(|(_, tools)| tools.iter().any(|allowed| allowed == tool)) {
+            if !accepted.is_some_and(|row| row.tools.iter().any(|allowed| allowed == tool)) {
                 violations.push(found(Kind::Tool { tool: tool.to_owned() }));
             }
         }
@@ -521,27 +732,28 @@ fn of(graph: &Graph, invocation: &Invocation<'_>, lists: &Lists, links: &Links) 
     violations
 }
 
-/// The graph with one planted violation of each kind, for the default build of a Linux target.
+/// The graph with one planted violation of each kind, for the default build of a Linux target. Its crates have
+/// made-up names, which no list names, but for those that the check names itself.
 const PLANTED: &str = "\
 planted v0.0.0
-|-- libgit2-sys v0.17.0
+|-- planted-compiles-c-sys v0.1.0
 |   [build-dependencies]
 |   `-- cc v1.2.0
-|-- through-a-helper v0.1.0
+|-- planted-through-a-helper v0.1.0
 |   [build-dependencies]
-|   `-- cxx-build v1.0.0
+|   `-- planted-build-helper v1.0.0
 |       `-- cc v1.2.0 (*)
-|-- prebuilt v1.0.0
-|-- mystery-sys v0.1.0
+|-- planted-prebuilt v1.0.0
+|-- planted-unlisted-sys v0.1.0
 |-- openssl-sys v0.9.0
-|-- lz4-sys v1.11.1+lz4-1.10.0
+|-- planted-probing-sys v0.1.0
 |   [build-dependencies]
 |   |-- cc v1.2.0 (*)
 |   `-- pkg-config v0.3.0
 |-- ring v0.17.14
 |   [build-dependencies]
 |   `-- cc v1.2.0 (*)
-`-- tool v0.1.0
+`-- planted-generating v0.1.0
     [build-dependencies]
     `-- bindgen v0.70.0
 ";
@@ -549,7 +761,7 @@ planted v0.0.0
 /// The graph with C in a build for the browser.
 const PLANTED_IN_THE_BROWSER: &str = "\
 planted v0.0.0
-`-- zstd-sys v2.0.16+zstd.1.5.7
+`-- planted-browser-sys v0.1.0
     [build-dependencies]
     `-- cc v1.2.0
 ";
@@ -568,24 +780,24 @@ fn planted_violations_are_found(lists: &Lists) -> Result<(), NoCError> {
         build: Build::Default,
         features: None,
     };
-    let links = Links::from([("prebuilt v1.0.0".to_owned(), "prebuilt".to_owned())]);
+    let links = Links::from([("planted-prebuilt v1.0.0".to_owned(), "planted_prebuilt".to_owned())]);
     let mut found = of(&Graph::parse(PLANTED), &native, lists, &links);
     found.extend(of(&Graph::parse(PLANTED_IN_THE_BROWSER), &browser, lists, &links));
     let expected = [
-        ("libgit2-sys", Kind::CompilesC),
-        ("through-a-helper", Kind::CompilesC),
-        ("prebuilt", Kind::UnlistedLink),
-        ("mystery-sys", Kind::UnlistedLink),
+        ("planted-compiles-c-sys", Kind::CompilesC),
+        ("planted-through-a-helper", Kind::CompilesC),
+        ("planted-prebuilt", Kind::UnlistedLink),
+        ("planted-unlisted-sys", Kind::UnlistedLink),
         ("openssl-sys", Kind::Forbidden),
         ("bindgen", Kind::Forbidden),
         (
-            "lz4-sys",
+            "planted-probing-sys",
             Kind::Tool {
                 tool: "pkg-config".to_owned(),
             },
         ),
         ("ring", Kind::OtherProvider),
-        ("zstd-sys", Kind::CompilesC),
+        ("planted-browser-sys", Kind::CompilesC),
     ];
     let missed: Vec<String> = expected
         .into_iter()
@@ -607,7 +819,7 @@ fn planted_violations_are_found(lists: &Lists) -> Result<(), NoCError> {
 
 /// What a piece of C in a graph breaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// It compiles C, and the first list does not name it for that build and target.
     CompilesC,
     /// It links a library, and neither list names it for that build and target.
@@ -647,29 +859,83 @@ impl fmt::Display for Kind {
     }
 }
 
-/// A piece of C in what ships that no list names: the crate, the graph that holds it, the way to it, and the fix.
+/// A crate and what it breaks, with every graph that holds it.
 #[derive(Debug)]
-pub struct CViolation {
+pub struct Gathered {
     kind: Kind,
     package: String,
-    root: String,
-    target: String,
-    build: Build,
+    /// Whether it runs on the machine that builds: see [`Graph::host_crates`].
+    host: bool,
+    /// The crates that ship, the targets and the builds of the graphs that hold it, in the order the check read them.
+    roots: Vec<String>,
+    targets: Vec<String>,
+    builds: Vec<Build>,
+    /// The path of dependencies to it in the first graph that holds it.
     path: Vec<String>,
+}
+
+/// Something in what ships, or in the lists, that breaks the rule of C code.
+#[derive(Debug)]
+pub enum CViolation {
+    /// A crate in the graphs of what ships that no list names as it is.
+    Found(Gathered),
+    /// A crate of the first list is in a graph, and compiles no C there.
+    CompilesNoC { line: usize, name: String, graph: String },
+    /// A row names a crate that no graph holds.
+    InNoGraph { line: usize, name: String },
+}
+
+/// The items joined into one phrase: `a`, `a and b`, `a, b and c`.
+fn phrase(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 impl fmt::Display for CViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}, {} of `{}`, through {}: `{}` {}",
-            self.target,
-            self.build,
-            self.root,
-            self.path.join(" > "),
-            self.package,
-            self.kind
-        )
+        match self {
+            CViolation::Found(found) => {
+                let builds: Vec<String> = found.builds.iter().map(ToString::to_string).collect();
+                let roots: Vec<String> = found.roots.iter().map(|root| format!("`{root}`")).collect();
+                write!(
+                    f,
+                    "{}, {} of {}, through {}: `{}`",
+                    phrase(&found.targets),
+                    phrase(&builds),
+                    phrase(&roots),
+                    found.path.join(" > "),
+                    found.package
+                )?;
+                if !found.host {
+                    return write!(f, " {}", found.kind);
+                }
+                f.write_str(
+                    ", which runs on the machine that builds, through a build dependency or a procedural macro, and \
+                     is judged for the native targets,",
+                )?;
+                match found.kind {
+                    Kind::UnlistedLink => f.write_str(
+                        " links a library, and no list of C code in crates.md names it for this build and a native \
+                         target: add it to the second list with its reason if it compiles nothing, or remove the \
+                         dependency",
+                    ),
+                    _ => write!(f, " {}", found.kind),
+                }
+            }
+            CViolation::CompilesNoC { line, name, graph } => write!(
+                f,
+                "{PATH}:{line}: `{name}` is on the first list of C code, and {graph} holds it with no compiler of C \
+                 below its build dependencies: remove its row if it compiles no C any more, or, if it still does, fix \
+                 the check, which no longer reads the graph that cargo prints"
+            ),
+            CViolation::InNoGraph { line, name } => write!(
+                f,
+                "{PATH}:{line}: `{name}` is on a list of C code, and no graph of what ships holds it: remove its row"
+            ),
+        }
     }
 }
 
@@ -680,12 +946,18 @@ pub enum NoCError {
     CargoDidNotStart { reason: String },
     #[error("`cargo` failed for {context}: {reason}")]
     CargoFailed { context: String, reason: String },
+    #[error("`cargo metadata` printed links of the packages that the check cannot read: {reason}")]
+    MetadataUnreadable { reason: String },
     #[error("the workspace has no crate `{name}`, which ships")]
     NoSuchCrate { name: &'static str },
     #[error("the lists of C code in {PATH} cannot be read: {reason}")]
     ListsUnreadable { reason: String },
     #[error("{PATH}:{line}: a row of a list of C code is no crate, its builds or targets and tools, and a reason")]
     MalformedRow { line: usize },
+    #[error("{PATH}:{line}: the row of `{name}` in a list of C code gives no reason: say why what ships needs it")]
+    NoReason { line: usize, name: String },
+    #[error("{PATH}:{line}: `{name}` has a row in a list of C code already, on line {first}: keep one row")]
+    DuplicateRow { line: usize, name: String, first: usize },
     #[error("{PATH} holds no list of C code under the headers `{COMPILES_C_HEADER}` and `{LINKS_NOTHING_HEADER}`")]
     NoLists,
     #[error("the check did not find what was planted in its own graph: {missed}")]
@@ -781,10 +1053,15 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
     }
 
     /// The lines that the check prints when every graph is the one that `graph` gives for its invocation.
-    fn printed(graph: impl Fn(&Invocation<'_>) -> &'static str) -> Vec<String> {
-        let lists = Lists::parse(LISTS).unwrap();
+    fn printed<S: ToString>(graph: impl Fn(&Invocation<'_>) -> S) -> Vec<String> {
+        printed_with(LISTS, graph)
+    }
+
+    /// The lines that the check prints with the lists `lists`, when every graph is the one that `graph` gives.
+    fn printed_with<S: ToString>(lists: &str, graph: impl Fn(&Invocation<'_>) -> S) -> Vec<String> {
+        let lists = Lists::parse(lists).unwrap();
         check(&workspace(), &lists, &links(), |invocation| {
-            Ok(graph(invocation).to_owned())
+            Ok(graph(invocation).to_string())
         })
         .unwrap()
         .iter()
@@ -928,7 +1205,8 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
     fn c_in_the_browser_fails() {
         let printed = printed(|invocation| {
             if invocation.is_wasm() {
-                "gaslightmq_ui v0.3.0\n`-- zstd-sys v2.0.16+zstd.1.5.7\n    [build-dependencies]\n    `-- cc v1.2.0\n"
+                "gaslightmq_ui v0.3.0\n|-- js-sys v0.3.99\n`-- zstd-sys v2.0.16+zstd.1.5.7\n    [build-dependencies]\n    \
+                 `-- cc v1.2.0\n"
             } else {
                 as_it_is_but(DEFAULT_AS_IT_IS)(invocation)
             }
@@ -996,9 +1274,9 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
 
     #[test]
     fn a_check_that_misses_a_planted_violation_fails() {
-        // Lists that accept `libgit2-sys` blind the check to one planted violation.
+        // Lists that accept a planted crate blind the check to one planted violation.
         let blind = format!(
-            "{}| `libgit2-sys` | `default` | — | Planted. |\n",
+            "{}| `planted-compiles-c-sys` | `default` | — | Planted. |\n",
             LISTS.split("\n\n").next().unwrap().to_owned() + "\n"
         ) + "\n"
             + LISTS.split("\n\n").nth(1).unwrap();
@@ -1014,5 +1292,217 @@ gaslightmq_ui v0.3.0 (/repo/crates/gaslightmq_ui)
         let error = Lists::parse(&LISTS.replace("| `ring` | `ring` |", "| ring | `ring` |")).err();
 
         assert!(matches!(error, Some(NoCError::MalformedRow { line: 4 })), "{error:?}");
+    }
+
+    /// The kinds that one graph breaks, each with its crate.
+    fn kinds_of(graph: &str, invocation: &Invocation<'_>) -> Vec<(String, Kind, bool)> {
+        let lists = Lists::parse(LISTS).unwrap();
+        of(&Graph::parse(graph), invocation, &lists, &links())
+            .into_iter()
+            .map(|finding| (finding.package, finding.kind, finding.host))
+            .collect()
+    }
+
+    /// The default build of `gmq` for `target`.
+    fn default_build_for(target: &'static str) -> Invocation<'static> {
+        Invocation {
+            root: "gmq",
+            target,
+            build: Build::Default,
+            features: None,
+        }
+    }
+
+    #[test]
+    fn the_default_provider_in_the_ring_build_fails() {
+        let ring_build = Invocation {
+            build: Build::Ring,
+            ..default_build_for(NATIVE_TARGETS[0])
+        };
+
+        let kinds = kinds_of("gmq v0.3.0\n`-- aws-lc-rs v1.20.0\n", &ring_build);
+
+        assert_eq!(kinds, [("aws-lc-rs".to_owned(), Kind::OtherProvider, false)]);
+    }
+
+    #[test]
+    fn a_text_without_the_lists_has_no_lists() {
+        let error = Lists::parse("| Crate | Holds |\n|---|---|\n| `kernel` | Value objects. |\n").err();
+
+        assert!(matches!(error, Some(NoCError::NoLists)), "{error:?}");
+    }
+
+    #[test]
+    fn a_row_of_the_first_list_with_a_build_that_does_not_exist_is_malformed() {
+        let error = Lists::parse(&LISTS.replace("| `ring` | `ring` |", "| `ring` | `rings` |")).err();
+
+        assert!(matches!(error, Some(NoCError::MalformedRow { line: 4 })), "{error:?}");
+    }
+
+    #[test]
+    fn a_row_without_a_reason_fails() {
+        let error = Lists::parse(&LISTS.replace("The provider of that build.", "")).err();
+
+        assert!(
+            matches!(&error, Some(NoCError::NoReason { line: 4, name }) if name == "ring"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_second_row_for_a_crate_fails() {
+        let error = Lists::parse(&format!("{LISTS}| `ring` | `x86_64-unknown-linux-musl` | Again. |\n")).err();
+
+        assert!(
+            matches!(&error, Some(NoCError::DuplicateRow { line: 12, name, first: 4 }) if name == "ring"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_row_for_a_crate_that_no_graph_holds_fails() {
+        let lists = LISTS.replace(
+            "| `zstd-sys` |",
+            "| `snappy-sys` | `default` | — | Snappy. |\n| `zstd-sys` |",
+        );
+
+        let printed = printed_with(&lists, as_it_is_but(DEFAULT_AS_IT_IS));
+
+        assert_eq!(
+            printed,
+            [format!(
+                "{PATH}:5: `snappy-sys` is on a list of C code, and no graph of what ships holds it: remove its row"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_crate_of_the_first_list_that_compiles_no_c_in_a_graph_fails() {
+        // The parser that no longer sees the build dependencies of `zstd-sys` would read the graph like this.
+        let graph = "gmq v0.3.0\n|-- zstd-sys v2.0.16+zstd.1.5.7\n`-- aws-lc-rs v1.20.0\n    `-- aws-lc-sys v0.48.0\n        \
+                     [build-dependencies]\n        `-- cc v1.2.62\n";
+
+        let printed = printed_for(graph);
+
+        assert_eq!(
+            printed,
+            [format!(
+                "{PATH}:5: `zstd-sys` is on the first list of C code, and x86_64-unknown-linux-musl, the default \
+                 build of `gmq` holds it with no compiler of C below its build dependencies: remove its row if it \
+                 compiles no C any more, or, if it still does, fix the check, which no longer reads the graph that \
+                 cargo prints"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_metadata_that_does_not_read_is_unreadable() {
+        let error = links_of("{ \"packages\": 1 }").err();
+
+        assert!(matches!(error, Some(NoCError::MetadataUnreadable { .. })), "{error:?}");
+    }
+
+    #[test]
+    fn the_links_of_a_package_are_read_by_its_name_and_version() {
+        let json = r#"{ "packages": [
+            { "name": "zstd-sys", "version": "2.0.16+zstd.1.5.7", "links": "zstd" },
+            { "name": "serde", "version": "1.0.0", "links": null }
+        ] }"#;
+
+        let links = links_of(json).unwrap();
+
+        assert_eq!(
+            links,
+            Links::from([("zstd-sys v2.0.16+zstd.1.5.7".to_owned(), "zstd".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_package_printed_before_keeps_the_dependencies_printed_with_it_first() {
+        // `bridge` compiles C; where it comes again, through `other`, cargo prints `(*)` and no dependencies.
+        let graph = "gmq v0.3.0\n|-- bridge v0.1.0\n|   [build-dependencies]\n|   `-- cc v1.2.0\n`-- other v0.1.0\n    \
+                     `-- bridge v0.1.0 (*)\n";
+
+        let parsed = Graph::parse(graph);
+
+        assert!(parsed.compiles_c("bridge v0.1.0"));
+        assert_eq!(parsed.path("bridge v0.1.0"), ["gmq", "bridge"]);
+        assert_eq!(
+            kinds_of(graph, &default_build_for(NATIVE_TARGETS[0])),
+            [("bridge".to_owned(), Kind::CompilesC, false)]
+        );
+    }
+
+    /// A graph for a Mac, in which a build dependency and a procedural macro bring in what cargo resolved for a Linux
+    /// that builds.
+    const HOST_CRATES_OF_A_LINUX: &str = "\
+gmq v0.3.0
+|-- aws-lc-rs v1.20.0
+|   `-- aws-lc-sys v0.48.0
+|       [build-dependencies]
+|       `-- cc v1.2.62
+|-- derive v0.1.0 (proc-macro)
+|   `-- linux-raw-sys v0.11.0
+`-- generated v0.1.0
+    [build-dependencies]
+    `-- tempfile v3.0.0
+        `-- rustix v1.1.2
+            `-- linux-raw-sys v0.11.0 (*)
+";
+
+    #[test]
+    fn a_crate_of_the_machine_that_builds_is_judged_for_the_native_targets() {
+        let kinds = kinds_of(HOST_CRATES_OF_A_LINUX, &default_build_for("aarch64-apple-darwin"));
+
+        assert_eq!(kinds, []);
+    }
+
+    #[test]
+    fn a_crate_of_the_target_is_judged_for_the_target() {
+        let graph = "gmq v0.3.0\n`-- rustix v1.1.2\n    `-- linux-raw-sys v0.11.0\n";
+
+        let kinds = kinds_of(graph, &default_build_for("aarch64-apple-darwin"));
+
+        assert_eq!(kinds, [("linux-raw-sys".to_owned(), Kind::UnlistedLink, false)]);
+    }
+
+    #[test]
+    fn a_crate_of_the_machine_that_builds_that_no_list_names_fails_and_says_so() {
+        let graph = "gmq v0.3.0\n`-- generated v0.1.0\n    [build-dependencies]\n    `-- mystery-sys v0.1.0\n";
+
+        let printed = printed_for(graph);
+
+        assert_eq!(
+            printed,
+            [
+                "x86_64-unknown-linux-musl, the default build of `gmq`, through gmq > generated > mystery-sys: \
+              `mystery-sys`, which runs on the machine that builds, through a build dependency or a procedural \
+              macro, and is judged for the native targets, links a library, and no list of C code in crates.md \
+              names it for this build and a native target: add it to the second list with its reason if it \
+              compiles nothing, or remove the dependency"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crate_in_many_graphs_is_reported_once_with_each_of_them() {
+        let printed = printed(|invocation| {
+            let graph = as_it_is_but(DEFAULT_AS_IT_IS)(invocation);
+            if invocation.is_wasm() || invocation.root != "gmq" {
+                graph.to_owned()
+            } else {
+                format!("{graph}`-- mystery-sys v0.1.0\n")
+            }
+        });
+
+        assert_eq!(
+            printed,
+            [
+                "x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, x86_64-unknown-linux-gnu and \
+              aarch64-apple-darwin, the default build and the `ring` build of `gmq`, through gmq > mystery-sys: \
+              `mystery-sys` links a library, and no list of C code in crates.md names it for this build and \
+              target: add it to the second list with its reason if it compiles nothing, or remove the dependency"
+            ]
+        );
     }
 }
