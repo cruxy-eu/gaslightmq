@@ -6,7 +6,9 @@
 //!
 //! The check reads every Rust file of every crate of the workspace but `gaslightmq_tls`, tests, examples and
 //! benchmarks among them, and every manifest of the workspace as `cargo metadata` resolves it: a dependency that says
-//! `workspace = true` carries the default features and the features of the root manifest. It fails when:
+//! `workspace = true` carries the default features and the features of the root manifest. A feature names a
+//! dependency by its key in the manifest, which a dependency that says `package = "..."` renames: the check reads it
+//! as the package. It fails when:
 //!
 //! - **Code names a provider.** A path names the module of one in any place, as in `rustls::crypto::ring`,
 //!   `aws_lc_rs::digest` or `ring::rand`; a `use` names one, also in a group or under another name, as in
@@ -19,9 +21,10 @@
 //! - **A crate pins a provider.** A crate turns on the feature of a provider of a crate of the workspace for every
 //!   build: in a dependency, or in one of its features that is no feature of a provider, its own or one below it.
 //!   Only `default` turns on its own `rustls-aws-lc-rs`. A dev-dependency may pin one, because it does not ship.
-//!   So may [`PINNED`], each in the table of the target that it names, with its reason.
+//!   So may [`PINNED`], each the one feature in the table of the target that it names, with its reason.
 //! - **`gaslightmq_tls` turns a provider on out of its feature.** Each of its two features turns on its own provider
-//!   in the library of TLS, and nothing else of it turns one on.
+//!   in the library of TLS, and nothing else of it turns one on. It may depend on the package of a provider only as an
+//!   optional dependency, which the feature of that provider alone brings in.
 //! - **A crate takes a library whose defaults turn a provider on**, as [`PROVIDER_BY_DEFAULT`] lists them, with its
 //!   default features on. A dev-dependency may.
 //! - **A crate does not pass the features on.** A crate that has one of the two features lacks the other one, has no
@@ -49,9 +52,15 @@
 //! - A provider that a library turns on in its own default features, which `cargo metadata --no-deps` does not show.
 //!   The `no-c` check reads the graph of what ships for that.
 //! - A module of a provider that a macro writes, or that `include!` brings in from another file.
+//! - A build script that reads the feature of a provider from its environment, as `CARGO_FEATURE_RING`, and acts on
+//!   it.
 //!
-//! What the check refuses although it names no provider: a module of the workspace named `ring`, in a path.
-//! None exists.
+//! What the check refuses although it names no provider, and keeps no exception for:
+//!
+//! - Any path through the name `ring`, before or after `::`, as in `X::ring` or `ring::X`, whatever it names: a
+//!   module, a function, a constant or a variant of the workspace. None exists.
+//! - A feature with the word `ring` in its name that is no provider, such as `ring-buffer` of a library, in a
+//!   dependency, in `[features]` or in a `cfg`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -74,14 +83,21 @@ const DEFAULT_PROVIDER: &str = "rustls-aws-lc-rs";
 /// The modules of the providers, by a name that a path gives them.
 const PROVIDER_MODULES: [&str; 4] = ["ring", "aws_lc_rs", "aws_lc_sys", "aws_lc_fips_sys"];
 
-/// The packages of the providers.
-const PROVIDER_PACKAGES: [&str; 4] = ["ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys"];
+/// The packages of the providers, each with its provider.
+const PROVIDER_PACKAGES: [(&str, Provider); 4] = [
+    ("ring", Provider::Ring),
+    ("aws-lc-rs", Provider::AwsLc),
+    ("aws-lc-sys", Provider::AwsLc),
+    ("aws-lc-fips-sys", Provider::AwsLc),
+];
 
-/// The crates that turn on the feature of a provider of a crate of the workspace for good, each in the table of the
-/// target that it names, with its reason.
-const PINNED: [(&str, &str, &str); 1] = [(
+/// The crates that turn on the feature of a provider of a crate of the workspace for good, each with the table of the
+/// target that it names, the one feature that it may turn on there, and its reason. `crates.md` says that `ui` names
+/// the default provider for every target but `wasm32`.
+const PINNED: [(&str, &str, &str, &str); 1] = [(
     "gaslightmq_ui",
     "cfg(not(target_arch = \"wasm32\"))",
+    DEFAULT_PROVIDER,
     "it ships for wasm32 alone, where the browser encrypts; its build for another target is for its tests",
 )];
 
@@ -228,6 +244,24 @@ fn provider_named(feature: &str) -> Option<Provider> {
     }
 }
 
+/// The provider whose package `package` is, as [`PROVIDER_PACKAGES`] lists them.
+fn provider_package(package: &str) -> Option<Provider> {
+    PROVIDER_PACKAGES
+        .iter()
+        .find(|(name, _)| *name == package)
+        .map(|(_, provider)| *provider)
+}
+
+/// The package that a crate names by `key` in its `[features]`: the package of its dependency with that key, or the
+/// key itself when no dependency has it.
+fn package_of<'a>(member: &'a Member, key: &'a str) -> &'a str {
+    member
+        .named_dependencies
+        .iter()
+        .find(|dependency| dependency.key == key)
+        .map_or(key, |dependency| dependency.package.as_str())
+}
+
 /// The provider that a feature of a library turns on: by its name, or as [`SWITCHES`] knows it.
 fn switches(library: &str, feature: &str) -> Option<Provider> {
     provider_named(feature).or_else(|| {
@@ -261,16 +295,24 @@ fn in_manifests(workspace: &Workspace) -> Vec<ProviderViolation> {
             let at = || place("[features]".to_owned());
             let own_provider = provider_named(feature).filter(|_| PROVIDER_FEATURES.contains(&feature.as_str()));
             for turned_on in turned_on {
-                if let Some(package) = turned_on.strip_prefix("dep:") {
-                    if member.name != TLS && PROVIDER_PACKAGES.contains(&package) {
+                if let Some(key) = turned_on.strip_prefix("dep:") {
+                    let package = package_of(member, key);
+                    let brings_in = provider_package(package);
+                    if member.name != TLS && brings_in.is_some() {
                         violations.push(ProviderViolation::DependsOnAProvider {
                             at: at(),
                             package: package.to_owned(),
                         });
+                    } else if member.name == TLS && brings_in.is_some() && own_provider != brings_in {
+                        violations.push(ProviderViolation::OutOfItsFeature {
+                            at: at(),
+                            feature: feature.clone(),
+                            turned_on: turned_on.clone(),
+                        });
                     }
                     continue;
                 }
-                let Some((package, below)) = turned_on.split_once('/') else {
+                let Some((key, below)) = turned_on.split_once('/') else {
                     // A feature of the crate itself: only `default` turns on the default provider.
                     let pins = own_features
                         && PROVIDER_FEATURES.contains(&turned_on.as_str())
@@ -283,9 +325,12 @@ fn in_manifests(workspace: &Workspace) -> Vec<ProviderViolation> {
                     }
                     continue;
                 };
-                let package = package.trim_end_matches('?');
+                // `key?/feature` turns the feature on only when something else brings the dependency in.
+                let weak = key.ends_with('?');
+                let package = package_of(member, key.trim_end_matches('?'));
                 if !in_the_workspace(package) {
-                    let Some(provider) = switches(package, below) else {
+                    let brings_in = provider_package(package).filter(|_| member.name == TLS && !weak);
+                    let Some(provider) = switches(package, below).or(brings_in) else {
                         continue;
                     };
                     if member.name != TLS {
@@ -335,11 +380,18 @@ fn in_dependencies(
                 dependency: dependency.package.clone(),
             });
         }
-        if member.name != TLS && PROVIDER_PACKAGES.contains(&dependency.package.as_str()) {
-            violations.push(ProviderViolation::DependsOnAProvider {
-                at: at(),
-                package: dependency.package.clone(),
-            });
+        if provider_package(&dependency.package).is_some() {
+            if member.name != TLS {
+                violations.push(ProviderViolation::DependsOnAProvider {
+                    at: at(),
+                    package: dependency.package.clone(),
+                });
+            } else if !dependency.optional && !for_tests {
+                violations.push(ProviderViolation::ProviderInEveryBuild {
+                    at: at(),
+                    package: dependency.package.clone(),
+                });
+            }
         }
         if !in_the_workspace(&dependency.package)
             && !for_tests
@@ -363,7 +415,7 @@ fn in_dependencies(
             } else if with_features(&dependency.package)
                 && PROVIDER_FEATURES.contains(&feature.as_str())
                 && !for_tests
-                && !pinned_on_purpose(&member.name, dependency)
+                && !pinned_on_purpose(&member.name, dependency, feature)
             {
                 violations.push(ProviderViolation::Pins { at: at(), turned_on });
             }
@@ -372,12 +424,12 @@ fn in_dependencies(
     violations
 }
 
-/// Whether a crate pins a provider in a dependency on purpose: [`PINNED`] names the crate and the table.
-fn pinned_on_purpose(crate_name: &str, dependency: &NamedDependency) -> bool {
+/// Whether a crate pins a provider in a dependency on purpose: [`PINNED`] names the crate, the table and the feature.
+fn pinned_on_purpose(crate_name: &str, dependency: &NamedDependency, feature: &str) -> bool {
     let table = dependency.target.as_deref().map(|target| target.replace(' ', ""));
-    PINNED
-        .iter()
-        .any(|(name, target, _)| *name == crate_name && table.as_deref() == Some(&target.replace(' ', "")))
+    PINNED.iter().any(|(name, target, pinned, _)| {
+        *name == crate_name && table.as_deref() == Some(&target.replace(' ', "")) && *pinned == feature
+    })
 }
 
 /// Whether a crate with the features of the providers has both, has the default one among its defaults, and passes
@@ -393,8 +445,8 @@ fn passes_on(member: &Member, at: &Place, with_features: &impl Fn(&str) -> bool)
             continue;
         };
         let passed = turned_on.iter().any(|turned_on| {
-            turned_on.split_once('/').is_some_and(|(package, below)| {
-                let package = package.trim_end_matches('?');
+            turned_on.split_once('/').is_some_and(|(key, below)| {
+                let package = package_of(member, key.trim_end_matches('?'));
                 (member.name == TLS || below == feature && with_features(package)) && provider_named(below).is_some()
             })
         });
@@ -420,8 +472,8 @@ fn table_of(dependency: &NamedDependency) -> String {
         _ => "dependencies",
     };
     match &dependency.target {
-        Some(target) => format!("[target.'{target}'.{table}] {}", dependency.package),
-        None => format!("[{table}] {}", dependency.package),
+        Some(target) => format!("[target.'{target}'.{table}] {}", dependency.key),
+        None => format!("[{table}] {}", dependency.key),
     }
 }
 
@@ -445,6 +497,8 @@ pub enum ProviderViolation {
     InCode { path: PathBuf, line: usize, name: String },
     /// A manifest depends on the package of a provider.
     DependsOnAProvider { at: Place, package: String },
+    /// `gaslightmq_tls` depends on the package of a provider in every build, not as an optional dependency.
+    ProviderInEveryBuild { at: Place, package: String },
     /// A manifest turns on a feature of a provider in a library from outside the workspace.
     TurnsAProviderOn { at: Place, turned_on: String },
     /// A manifest turns on the feature of a provider of a crate of the workspace for every build.
@@ -483,6 +537,11 @@ impl fmt::Display for ProviderViolation {
             ProviderViolation::DependsOnAProvider { at, package } => write!(
                 f,
                 "{at}: depends on the crypto provider `{package}`, which only `{TLS}` names: take what it offers"
+            ),
+            ProviderViolation::ProviderInEveryBuild { at, package } => write!(
+                f,
+                "{at}: depends on the crypto provider `{package}` in every build, so a build that asks for the other \
+                 provider gets both: say `optional = true`, and bring it in from the feature of its provider alone"
             ),
             ProviderViolation::TurnsAProviderOn { at, turned_on } => write!(
                 f,
@@ -599,10 +658,20 @@ mod tests {
     fn on(package: &str, features: &[&str]) -> NamedDependency {
         NamedDependency {
             package: package.to_owned(),
+            key: package.to_owned(),
             kind: None,
             target: None,
             default_features: false,
             features: features.iter().map(|feature| (*feature).to_owned()).collect(),
+            optional: false,
+        }
+    }
+
+    /// A normal dependency on `package` under the key `key`, with its default features off, and `features`.
+    fn renamed(key: &str, package: &str, features: &[&str]) -> NamedDependency {
+        NamedDependency {
+            key: key.to_owned(),
+            ..on(package, features)
         }
     }
 
@@ -1110,6 +1179,202 @@ mod tests {
                     turned_on: "rustls/aws_lc_rs".to_owned()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_provider_turned_on_through_a_renamed_library_fails() {
+        let fixture = Fixture::new();
+        let mut gmq = gmq(&[renamed("http", "reqwest", &[]), renamed("tls_lib", "rustls", &["std"])]);
+        gmq.features.insert("secure".to_owned(), vec!["http/rustls".to_owned()]);
+        gmq.features
+            .insert("pq".to_owned(), vec!["tls_lib/prefer-post-quantum".to_owned()]);
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(
+            violations,
+            [
+                ProviderViolation::TurnsAProviderOn {
+                    at: at("gmq", "[features]"),
+                    turned_on: "tls_lib/prefer-post-quantum".to_owned()
+                },
+                ProviderViolation::TurnsAProviderOn {
+                    at: at("gmq", "[features]"),
+                    turned_on: "http/rustls".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_renamed_crate_of_the_workspace_that_takes_the_features_passes() {
+        let fixture = Fixture::new();
+        let gmq = member(
+            "gmq",
+            &[
+                ("default", &["rustls-aws-lc-rs"]),
+                ("rustls-aws-lc-rs", &["client/rustls-aws-lc-rs"]),
+                ("ring", &["client/ring"]),
+            ],
+            &[renamed("client", "gaslightmq_control_client", &["native"])],
+        );
+
+        let violations = fixture.violations(vec![tls(), client(), gmq], &[]);
+
+        assert_eq!(violations, []);
+    }
+
+    #[test]
+    fn tls_that_depends_on_the_package_of_a_provider_in_every_build_fails() {
+        let fixture = Fixture::new();
+        let mut tls = tls();
+        tls.named_dependencies.push(on("aws-lc-rs", &[]));
+
+        let violations = fixture.violations(vec![tls, client()], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::ProviderInEveryBuild {
+                at: at(TLS, "[dependencies] aws-lc-rs"),
+                package: "aws-lc-rs".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn tls_that_brings_the_package_of_a_provider_in_from_another_feature_fails() {
+        let fixture = Fixture::new();
+        let tls = member(
+            TLS,
+            &[
+                ("default", &["rustls-aws-lc-rs"]),
+                ("rustls-aws-lc-rs", &["rustls/aws_lc_rs", "dep:ring"]),
+                ("ring", &["rustls/ring", "dep:ring"]),
+            ],
+            &[
+                on("rustls", &["std"]),
+                NamedDependency {
+                    optional: true,
+                    ..on("ring", &[])
+                },
+            ],
+        );
+
+        let violations = fixture.violations(vec![tls, client()], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::OutOfItsFeature {
+                at: at(TLS, "[features]"),
+                feature: "rustls-aws-lc-rs".to_owned(),
+                turned_on: "dep:ring".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_provider_in_a_build_dependency_or_in_the_table_of_a_target_fails() {
+        let fixture = Fixture::new();
+        let for_the_build = NamedDependency {
+            kind: Some("build".to_owned()),
+            ..on("ring", &[])
+        };
+        let for_unix = NamedDependency {
+            target: Some("cfg(unix)".to_owned()),
+            ..on("aws-lc-rs", &[])
+        };
+
+        let violations = fixture.violations(vec![tls(), client(), gmq(&[for_the_build, for_unix])], &[]);
+
+        assert_eq!(
+            violations,
+            [
+                ProviderViolation::DependsOnAProvider {
+                    at: at("gmq", "[build-dependencies] ring"),
+                    package: "ring".to_owned()
+                },
+                ProviderViolation::DependsOnAProvider {
+                    at: at("gmq", "[target.'cfg(unix)'.dependencies] aws-lc-rs"),
+                    package: "aws-lc-rs".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_provider_in_a_test_or_in_a_build_script_fails() {
+        let fixture = Fixture::new();
+        let client_dir = PathBuf::from("crates/gaslightmq_control_client");
+
+        let violations = fixture.violations(
+            as_it_is(),
+            &[
+                ("gaslightmq_control_client", "build.rs", "extern crate ring;"),
+                ("gaslightmq_control_client", "tests/remote.rs", "use aws_lc_rs::digest;"),
+            ],
+        );
+
+        assert_eq!(
+            violations,
+            [
+                ProviderViolation::InCode {
+                    path: client_dir.join("build.rs"),
+                    line: 1,
+                    name: "ring".to_owned()
+                },
+                ProviderViolation::InCode {
+                    path: client_dir.join("tests/remote.rs"),
+                    line: 1,
+                    name: "aws_lc_rs".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dev_dependency_that_leaves_the_default_features_on_fails() {
+        let fixture = Fixture::new();
+        let tests_with = NamedDependency {
+            kind: Some("dev".to_owned()),
+            default_features: true,
+            ..on("gaslightmq_control_client", &[])
+        };
+
+        let violations = fixture.violations(vec![tls(), client(), gmq(&[tests_with])], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::DefaultsOn {
+                at: at("gmq", "[dev-dependencies] gaslightmq_control_client"),
+                dependency: "gaslightmq_control_client".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn the_ui_that_pins_the_other_provider_for_its_tests_fails() {
+        let fixture = Fixture::new();
+        let ui = member(
+            "gaslightmq_ui",
+            &[],
+            &[NamedDependency {
+                target: Some("cfg(not(target_arch = \"wasm32\"))".to_owned()),
+                ..on("gaslightmq_control_client", &["native", "ring"])
+            }],
+        );
+
+        let violations = fixture.violations(vec![tls(), client(), ui], &[]);
+
+        assert_eq!(
+            violations,
+            [ProviderViolation::Pins {
+                at: at(
+                    "gaslightmq_ui",
+                    "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies] gaslightmq_control_client"
+                ),
+                turned_on: "gaslightmq_control_client/ring".to_owned()
+            }]
         );
     }
 
