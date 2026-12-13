@@ -156,7 +156,7 @@ A binding **matches** a question when it covers the resource, and each of these 
   1. A client that may write to a topic of the name `hardcode` may. Kafka asks this first, to find a super user, and it also holds where `allow.everyone.if.no.acl.found` is `true` and no binding covers that name.
   2. A `DENY` binding of `WRITE` or `ALL` on the `LITERAL` topic `*`, whose principal and host match: the client may not.
   3. An `ALLOW` binding of `WRITE` or `ALL` on the `LITERAL` topic `*`, whose principal and host match: the client may.
-  4. An `ALLOW` binding of `WRITE` or `ALL` on a name, whose principal and host match: the client may, unless a `DENY` binding of step 2's kind cancels it.
+  4. An `ALLOW` binding of `WRITE` or `ALL` on a name, whose principal and host match: the client may, unless a `DENY` binding of `WRITE` or `ALL`, whose principal and host match, cancels it.
      A `PREFIXED` deny cancels an allow, `LITERAL` or `PREFIXED`, whose name starts with the name of the deny, or is that name.
      A `LITERAL` deny cancels the `LITERAL` allow of the same name, and no `PREFIXED` allow.
   5. In every other case the client may not.
