@@ -15,7 +15,7 @@ and shows what those districts publish.
 | **Clients** | One column per scope. Drag a rule to another column to change its scope. A last column holds the [brokers](#brokers) of the environment. |
 | **Pads** | A grid for playing rules live, by mouse or keyboard. |
 | **Scenarios** | The scenarios in the workspace, their mode and steps, and the active one. |
-| **World** | Only for an environment with a broker: topics, partitions, groups, broker nodes and where each topic's records come from, with the [clock](#world) of the broker. |
+| **World** | Only for an environment with a broker: topics, partitions, groups, broker nodes, [ACL bindings](#acls) and where each topic's records come from, with the [clock](#world) of the broker. |
 | **Quick inject (⌘K)** | Type a sentence such as `delay produce orders.* 750ms 40% order-ingest` and get a live rule. |
 
 The environment switcher lists the [environments](../architecture/storage.md#environments) that run in the process:
@@ -59,6 +59,16 @@ It answers [*who does this apply to?*](targeting.md#scope) for every rule of the
 - **A card arms and disarms its rule**, and a click opens the rule in the Rules view.
 - **A client that left keeps its column while a rule has its scope.**
   The column then shows no connection.
+- **The head of a column says what the cluster denies the client.**
+  In front of a broker with an [authorizer](acls.md), the board asks [what the authorizer lets the host of each client do](../architecture/control-plane.md#access).
+  For the topics and the groups that the client named, the head lists the operations that it may not do, such as `orders.eu`: no `WRITE`.
+  A click leads to the [bindings](#acls) of that topic or group in the World view.
+  The board asks again whenever the control plane says that the World changed.
+  In front of a real cluster, and in front of a broker without an authorizer, the head says nothing about permissions.
+- **A permission belongs to a host, and a column to a `client.id`.**
+  A binding [tells clients apart by their host](acls.md#who-a-client-is), so the clients of one host are denied the same, and their columns say that they share it.
+  The board therefore adds no binding: a card is a rule, and a binding is none.
+  Whoever wants one client refused alone arms a refusal with the scope of its column, and that is a lie.
 
 ### Brokers
 
@@ -80,6 +90,9 @@ The World view shows the same brokers.
   The broker decides whether a switch can happen: one that it rejects, such as *Unresponsive* for a broker that is down, changes nothing, and the UI says why.
 - **In front of a real cluster, there is no switch.**
   Incidents need a broker, so the column shows the brokers of the real cluster as they are, and offers nothing that would change them.
+- **The column says whether the cluster checks permissions.**
+  In front of a broker, it says that the cluster has no authorizer, or how many [bindings](#acls) its authorizer decides from, and leads to them in the World view.
+  A binding belongs to the cluster and to no broker, so no broker shows one.
 - **The rules that fire an incident stand in this column**, because an incident is about the cluster and about no client.
   A rule fires an incident when its action is one, or names a preset that is one.
   Such a rule stands here whatever its scope, so nobody drags its card, and no column of a scope has it.
@@ -126,6 +139,40 @@ It reads the [state of the World](../architecture/control-plane.md#the-world), a
   A workspace that is read-only shows neither.
 - **Nothing here is undone with ⌘Z.**
   Incidents and the clock are what happened.
+
+### ACLs
+
+The World view shows the [authorizer](acls.md) of the cluster and the bindings that it decides from.
+It reads them with the [state of the World](../architecture/control-plane.md#the-state-of-a-world).
+
+- **The header says whether the cluster has an authorizer.**
+  Without one, it says that every client may do everything, and that a world gets its authorizer from its [definition](world.md#the-keys-of-a-world-definition): nothing in the UI turns one on.
+  With one, it says whether `allow.everyone.if.no.acl.found` is on.
+- **Below the topics, one list holds every binding of the World.**
+  A binding shows its resource and how its pattern covers it, its principal, its host, its operation and its permission.
+  A `DENY` stands in the colour of a failure.
+  A binding whose resource the World does not have says that it waits for it.
+  A binding for a principal that no client can be says so: every client is `User:ANONYMOUS`.
+- **A topic and a group each show how many bindings cover them.**
+  A click narrows the list to those, and each says whether it covers by the name, by a prefix or as `*`.
+  The control plane names the bindings of each topic and group, so the view matches no pattern itself.
+- **Adding and removing a binding are incidents by hand.**
+  A form takes the permission, the operations, the resource, the pattern type, the principal and the host, with the defaults of a [written binding](acls.md#writing-a-binding), and applies "ACL added" once for each operation.
+  The menu of a topic and of a group opens the form with its resource filled in.
+  Every binding of the list has a button that applies "ACL removed".
+  The broker decides whether either can happen, and the UI says why one could not.
+  A cluster without an authorizer offers neither.
+- **The view shows the cluster as one client sees it.**
+  A control picks a client of the environment, or takes a host that someone types.
+  Every topic and every group then shows the operations that this client may not do, and the header shows those on the cluster:
+  they are [the authorized operations](../architecture/control-plane.md#access) that the broker would tell that client.
+  A click on a denied operation asks the control plane why, and shows the binding that decided,
+  or says that bindings cover the resource and none allows this client.
+- **A preset that adds or removes a binding plays like every incident.**
+  It is a column of a [pad layout](#pad-layout) and a word of ⌘K, and the rule that fires it stands in the [Brokers](#brokers) column.
+  Disarming that rule leaves the binding where it is: the opposite incident takes it away.
+- **A saved world keeps the bindings.**
+  [*Save world*](world.md#saving-a-world) writes the ones that are there, and a seed from a recording writes none.
 
 ## Quick inject
 
