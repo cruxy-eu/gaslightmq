@@ -969,6 +969,10 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   It reads none for an `http` address, and none when `authorities` is there.
   A client is made without an error, as before, and connects when it first sends.
   When the machine does not hand its authorities out, the client is made all the same and trusts nobody: every operation and every stream ends with `NotTrusted`, without a connection, and the reason is `the authorities of the machine cannot be read: …`, with what the machine said.
+  A client of an `http` address never fails for them, because it never reads them.
+  The authorities of the machine are those that its system holds: the keychain of the system on macOS, and the bundle of certificates of the distribution on Linux.
+  On both, the variable `SSL_CERT_FILE` names a file of certificates in PEM, and `SSL_CERT_DIR` directories of them, that the client reads in place of those of the system, as programs that use OpenSSL do.
+  So a container that trusts a private authority names its file there, or `gmq` names it with `--control-ca`.
 - **The binary carries no authorities.**
   A machine that has none trusts nobody, and every call to an `https` address ends with `NotTrusted` until the configuration names authorities.
   The image is such a machine, and its [health check](#health) needs none.
@@ -981,6 +985,10 @@ A client names its control plane with one URL, a `ControlPlaneAddress`: `http://
   Every other failure of an encrypted connection is `Unreachable`, as it is for a plain one.
   The words of a test hold a `SendError` or a `StreamError`, so they carry the variant as it is.
   It never comes in the browser: a certificate that the browser refuses is an `Unreachable` there.
+- **The client goes to the address, and nowhere else.**
+  It follows no redirect: an answer that sends it to another address is no answer of the control plane, and is an `Unreadable`, so an operation for an `https` address never goes on to an `http` one.
+  It takes no proxy from the variables of its environment, such as `HTTPS_PROXY`, `HTTP_PROXY` or `NO_PROXY`: it connects to the host of the address itself.
+  It sends every request and every message of the stream at once, without waiting to fill a packet.
 - **The client has no property of the protocol.**
   Whoever ends the encryption picks the lowest version and the ciphers, and the client takes what it offers of TLS 1.2 and 1.3.
   The handshake is part of the wait for an answer, so the `request_timeout` covers it.
@@ -1016,7 +1024,8 @@ The tests. Every test that encrypts is in `tls`, in `control_client` or in one t
 - **A real server behind a proxy**, in `control_server`, with the default provider alone, because `control_server` has no provider to pick.
   The test starts the server, and in front of it a proxy that the test file holds: it accepts encrypted connections and carries the bytes to the server and back.
   A `ControlClient` reaches the server through it over `https` and `wss`. It stands in for the reverse proxy of a deployment.
-- **`gmq`**, in its test `control_over_https`. It starts the binary, puts the same kind of proxy in front of its control plane, and runs `gmq health --control https://127.0.0.1:<port> --control-ca <file>`: it prints the environments and exits with success. Without `--control-ca` it exits with a failure that says that the control plane is not trusted. A file without a certificate is an `InvalidAuthorities`, and a file that is not there an `AuthoritiesUnread`.
+- **`gmq`**, in its test `control_over_https`. It starts the binary, puts the same kind of proxy in front of its control plane, and runs `gmq health --control https://127.0.0.1:<port> --control-ca <file>`: it prints the environments and exits with success. Without `--control-ca` it exits with a failure that says that the control plane is not trusted. A file without a certificate is an `InvalidAuthorities`, and a file that is not there an `AuthoritiesUnread`, for an `http` address too.
+  On a machine that does not hand its authorities out, `gmq health` of the `https` address fails with `the authorities of the machine cannot be read`, and `gmq health` of the `http` address of the same control plane succeeds: it reads no authorities.
 - **The test libraries stay plain.** `test`, `testcontainers` and the facade start a control plane that speaks plain HTTP, so their clients need no authorities, and nothing of them changes but the features of the provider that they pass on.
 - **Each test makes its certificate.**
   A test makes a key and a certificate that signs itself when it runs, and builds the server that holds it with the provider that `tls` hands out, so [no test names a provider](crates.md#the-crypto-provider-of-a-build).
@@ -1187,8 +1196,7 @@ A saved world holds no record that a client produced, and a seeded one names its
 It lists no broker in front of a real cluster, whose brokers the host does not tell with their addresses yet.
 [`list-clients`](#clients) is served for every environment.
 
-A native client does not encrypt yet: a call to an `https` address ends with an `Unreachable` that names the address and asks for the `http` address that the control plane listens on, at once and without a connection.
-`authorities`, `CertificateAuthorities`, `NotTrusted`, `--control-ca` and the two variants of `HealthError` and `ReloadError` arrive with its encryption, and so do `tls`, the features of the [crypto provider](crates.md#the-crypto-provider-of-a-build) and their checks.
+A native client encrypts an `https` address itself, as [the address of a control plane](#the-address-of-a-control-plane) says, and the `crypto-provider` and `no-c` checks of [its crypto provider](crates.md#the-crypto-provider-of-a-build) are not there yet.
 The server encrypts nothing itself: a [reverse proxy](#behind-a-reverse-proxy) in front of it does.
 
 No request needs a token yet, and the server allows no request from a page of another origin.

@@ -293,6 +293,12 @@ where
         Err(error @ (SendError::Rejected { .. } | SendError::Unreadable { .. })) => Outcome::Refused {
             reason: error.to_string(),
         },
+        // A native client alone decides whom it trusts, and the UI runs as one in its tests alone. The same
+        // certificate comes back, so the request does not apply when it goes out again.
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(error @ SendError::NotTrusted { .. }) => Outcome::Refused {
+            reason: error.to_string(),
+        },
     }
 }
 

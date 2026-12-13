@@ -1,9 +1,9 @@
 //! `gmq health`: whether every environment that a process was started with runs.
 
-use gaslightmq_control_api::{CheckHealth, Health, RequestSurface};
-use gaslightmq_control_client::{ControlClient, ControlClientConfiguration};
+use gaslightmq_control_api::{CheckHealth, Health};
 
 use crate::cli::ControlFlags;
+use crate::control;
 use crate::error::HealthError;
 
 /// Asks the control plane that the flags name whether every environment that its process was started with runs,
@@ -11,11 +11,15 @@ use crate::error::HealthError;
 ///
 /// # Errors
 ///
-/// [`HealthError`] when no control plane answered, or an environment of the start does not run.
+/// [`HealthError`] when the file of certificate authorities of the flags does not read, no control plane answered,
+/// or an environment of the start does not run.
 pub(crate) async fn health(flags: &ControlFlags) -> Result<Health, HealthError> {
-    let mut configuration = ControlClientConfiguration::new(flags.address());
-    configuration.surface = RequestSurface::Cli;
-    let client = ControlClient::new(configuration);
+    let client = control::client(
+        flags,
+        |path, reason| HealthError::AuthoritiesUnread { path, reason },
+        |path, error| HealthError::InvalidAuthorities { path, error },
+    )
+    .await?;
     client
         .send(CheckHealth {})
         .await

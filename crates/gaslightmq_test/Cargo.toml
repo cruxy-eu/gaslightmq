@@ -11,9 +11,18 @@ workspace = true
 [package.metadata.gaslightmq]
 sans_io_modules = ["configuration", "error"]
 
+# One feature per crypto provider, which the client of the control plane encrypts with: see "The crypto provider of
+# a build" in crates.md. A build needs one of them.
+[features]
+default = ["rustls-aws-lc-rs"]
+# The client of the control plane encrypts with `aws-lc-rs`.
+rustls-aws-lc-rs = ["gaslightmq_control_client/rustls-aws-lc-rs"]
+# The client of the control plane encrypts with `ring`.
+ring = ["gaslightmq_control_client/ring"]
+
 [dependencies]
 gaslightmq_control_api.workspace = true
-gaslightmq_control_client.workspace = true
+gaslightmq_control_client = { workspace = true, features = ["native"] }
 gaslightmq_control_server.workspace = true
 gaslightmq_host = { workspace = true, features = ["upstream", "simulated"] }
 gaslightmq_lie_api.workspace = true

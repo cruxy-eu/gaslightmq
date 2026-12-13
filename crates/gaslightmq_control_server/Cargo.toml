@@ -46,8 +46,15 @@ tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
 anyhow.workspace = true
 # The world of `tests/world`, read from the file of an example as a workspace reads it.
 gaslightmq_definition_text.workspace = true
-# Every test speaks to the server through the client, as the UI, the CLI and tests do.
-gaslightmq_control_client.workspace = true
+# Every test speaks to the server through the client, as the UI, the CLI and tests do. The server encrypts nothing,
+# so the client of its tests has the default provider.
+gaslightmq_control_client = { workspace = true, features = ["native", "rustls-aws-lc-rs"] }
+# The reverse proxy of `tests/behind_a_proxy`, which encrypts with the crypto provider of the build, and with a
+# certificate that the test makes.
+gaslightmq_tls.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 # The workspace of every test: stores in memory, and the files of a workspace in a temporary directory for
 # `tests/workspace_files`.
 gaslightmq_workspace = { workspace = true, features = ["memory"] }

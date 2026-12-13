@@ -14,9 +14,6 @@ sans_io_modules = ["brokers", "call_selector", "clients", "configuration", "filt
 
 [dependencies]
 gaslightmq_control_api.workspace = true
-# Each transport takes effect on its own target: the browser's own fetch and WebSocket on wasm32,
-# and Tokio on a native target, where the tests of the UI run.
-gaslightmq_control_client = { workspace = true, features = ["wasm"] }
 gaslightmq_surface.workspace = true
 dioxus.workspace = true
 futures.workspace = true
@@ -24,7 +21,13 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 # The renderer of the browser, the address of the page and its timers exist in the browser alone.
+# So do the browser's own fetch and WebSocket, which need no crypto provider: the browser encrypts.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+gaslightmq_control_client = { workspace = true, features = ["wasm"] }
 dioxus = { workspace = true, features = ["web"] }
 gloo-timers.workspace = true
 web-sys.workspace = true
+
+# On a native target, where the tests of the UI run, the client is on Tokio, with the default crypto provider.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gaslightmq_control_client = { workspace = true, features = ["native", "rustls-aws-lc-rs"] }

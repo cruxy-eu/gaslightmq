@@ -4,6 +4,8 @@ use gaslightmq_control_api::RequestSurface;
 use gaslightmq_control_api::clock::TimeSpan;
 
 use crate::address::ControlPlaneAddress;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+use crate::authorities::CertificateAuthorities;
 
 /// What a [`ControlClient`](crate::ControlClient) is configured with.
 ///
@@ -50,6 +52,14 @@ pub struct ControlClientConfiguration {
     /// How long a caller [waits for the calls](crate::FollowedCalls::wait_for) that it follows, at most.
     /// A test that waits for calls that never come fails after it, and waits on no clock otherwise.
     pub follow_timeout: TimeSpan,
+    /// Ours. Default: none, so the client trusts the certificate authorities of its machine.
+    ///
+    /// The certificate authorities that the client trusts for an `https` address, in place of those of its machine.
+    /// The client takes a certificate that one of them signed, that is valid now, and that names the host of the
+    /// [address](Self::address), and nothing else. It is there on a native target alone: in a browser, the browser
+    /// decides whom it trusts.
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    pub authorities: Option<CertificateAuthorities>,
 }
 
 impl ControlClientConfiguration {
@@ -60,6 +70,8 @@ impl ControlClientConfiguration {
             surface: RequestSurface::Api,
             request_timeout: TimeSpan::from_secs(30),
             follow_timeout: TimeSpan::from_secs(30),
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            authorities: None,
         }
     }
 }

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gaslightmq_control_api::{ReloadWorkspaceError, Unhealthy};
-use gaslightmq_control_client::SendError;
+use gaslightmq_control_client::{CertificateAuthoritiesError, SendError};
 use gaslightmq_control_server::ControlServerError;
 use gaslightmq_environment::{
     AdvertisedListenersError, EnvironmentError, EnvironmentName, EnvironmentSetError, ListenersError,
@@ -132,6 +132,15 @@ pub(crate) enum ReloadError {
     /// read or do not fit each other, or a live rule stands in the way.
     #[error("{error}")]
     Refused { error: ReloadWorkspaceError },
+    /// The file of certificate authorities that `--control-ca` names does not read. `reason` is what the system said.
+    #[error("the file of certificate authorities {} cannot be read: {reason}", path.display())]
+    AuthoritiesUnread { path: PathBuf, reason: String },
+    /// The file of certificate authorities that `--control-ca` names reads, and holds none.
+    #[error("the file of certificate authorities {}: {error}", path.display())]
+    InvalidAuthorities {
+        path: PathBuf,
+        error: CertificateAuthoritiesError,
+    },
 }
 
 /// Why `gmq health` found the process not healthy.
@@ -144,4 +153,13 @@ pub(crate) enum HealthError {
     /// with whether it runs, which the command prints.
     #[error("{error}")]
     Unhealthy { error: Unhealthy },
+    /// The file of certificate authorities that `--control-ca` names does not read. `reason` is what the system said.
+    #[error("the file of certificate authorities {} cannot be read: {reason}", path.display())]
+    AuthoritiesUnread { path: PathBuf, reason: String },
+    /// The file of certificate authorities that `--control-ca` names reads, and holds none.
+    #[error("the file of certificate authorities {}: {error}", path.display())]
+    InvalidAuthorities {
+        path: PathBuf,
+        error: CertificateAuthoritiesError,
+    },
 }

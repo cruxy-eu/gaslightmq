@@ -6,6 +6,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gaslightmq_control_api::clock::Speed;
 use gaslightmq_control_api::scenario::ScenarioName;
@@ -393,12 +394,21 @@ pub(crate) struct ControlPlaneFlags {
 /// The control plane of a process that runs, which a command asks.
 #[derive(Debug, Args)]
 pub(crate) struct ControlFlags {
-    /// The address of the control plane of the process. Default: `http://127.0.0.1:7092`, where a process listens
-    /// unless it names another address. The command speaks `http` alone yet: with an `https` address, such as the
-    /// one of a reverse proxy, it reaches nothing and says so, so name the `http` address that the process listens
-    /// on.
+    /// The address of the control plane of the process, `http` or `https`. Default: `http://127.0.0.1:7092`, where
+    /// a process listens unless it names another address. An `https` address is the one of a reverse proxy in front
+    /// of the process, which the command trusts as `--control-ca` says.
     #[arg(long, env = "GMQ_CONTROL", value_name = "URL")]
     pub(crate) control: Option<ControlPlaneAddress>,
+    /// A file of certificates in PEM: the certificate authorities that the command trusts for an `https` address,
+    /// in place of those of the machine. A relative path is below the directory that the command runs in.
+    /// Default: none, so the command trusts the authorities of the machine. An empty value names no file.
+    #[arg(
+        long,
+        env = "GMQ_CONTROL_CA",
+        value_name = "FILE",
+        value_parser = OsStringValueParser::new().map(PathBuf::from)
+    )]
+    pub(crate) control_ca: Option<PathBuf>,
 }
 
 /// The flags of `gmq init`.
@@ -427,6 +437,11 @@ impl ControlFlags {
         self.control
             .clone()
             .unwrap_or_else(|| ControlServerConfiguration::default().listen.into())
+    }
+
+    /// The file of the certificate authorities that the command trusts, when the flags name one.
+    pub(crate) fn authorities_file(&self) -> Option<&Path> {
+        self.control_ca.as_deref().filter(|path| !path.as_os_str().is_empty())
     }
 }
 
@@ -721,6 +736,35 @@ mod tests {
             panic!("gmq health is the health check");
         };
         assert_eq!(flags.address(), "http://127.0.0.1:7093".parse().unwrap());
+    }
+
+    #[test]
+    fn a_health_check_of_an_https_address_trusts_the_file_that_the_flags_name() {
+        let gmq = Gmq::try_parse_from([
+            "gmq",
+            "health",
+            "--control",
+            "https://gaslight.example.com",
+            "--control-ca",
+            "proxy-ca.pem",
+        ])
+        .unwrap();
+
+        let Command::Health(flags) = gmq.command else {
+            panic!("gmq health is the health check");
+        };
+        assert_eq!(flags.address(), "https://gaslight.example.com".parse().unwrap());
+        assert_eq!(flags.authorities_file(), Some(Path::new("proxy-ca.pem")));
+    }
+
+    #[test]
+    fn an_empty_file_of_certificate_authorities_names_no_file() {
+        let gmq = Gmq::try_parse_from(["gmq", "reload", "--control-ca", ""]).unwrap();
+
+        let Command::Reload(flags) = gmq.command else {
+            panic!("gmq reload is the reload");
+        };
+        assert_eq!(flags.control.authorities_file(), None);
     }
 
     #[test]

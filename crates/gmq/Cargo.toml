@@ -13,14 +13,20 @@ sans_io_modules = ["advertised", "brokers", "cli", "clock", "configuration", "er
 
 # One feature per crate of a lie kind, so a build can leave a kind out.
 # The one backend, in front of a real cluster, comes with the host, so it has no feature yet.
+# And one per crypto provider, which the client of `gmq health` and `gmq reload` encrypts with: see "The crypto
+# provider of a build" in crates.md. A build needs one of them.
 [features]
-default = ["refusal"]
+default = ["refusal", "rustls-aws-lc-rs"]
 # The refusal: a rule answers a call with an error code.
 refusal = ["dep:gaslightmq_lie_refusal"]
+# The client encrypts with `aws-lc-rs`. The released binary and the image have it.
+rustls-aws-lc-rs = ["gaslightmq_control_client/rustls-aws-lc-rs"]
+# The client encrypts with `ring`.
+ring = ["gaslightmq_control_client/ring"]
 
 [dependencies]
 gaslightmq_control_api.workspace = true
-gaslightmq_control_client.workspace = true
+gaslightmq_control_client = { workspace = true, features = ["native"] }
 gaslightmq_control_server.workspace = true
 # The store contract, to read the environments of the workspace, and to ask whether it holds one of the name of the
 # proxy of the flags. Also when an edit of the UI reaches the files.
@@ -44,7 +50,7 @@ clap.workspace = true
 # The ID of the run.
 getrandom.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "fs"] }
 # The log output: what the engine, the listener and the backend log, on the standard error.
 tracing-subscriber.workspace = true
 
@@ -60,7 +66,13 @@ gaslightmq_test_kafka.workspace = true
 gaslightmq_wire.workspace = true
 # A client of the built-in schema registry of a test, over HTTP.
 reqwest.workspace = true
-# The workspaces of the tests that write their own files.
+# The workspaces of the tests that write their own files, and the file of certificate authorities of a test.
 tempfile.workspace = true
+# The reverse proxy of `tests/control_over_https`, which encrypts with the crypto provider of the build, and with a
+# certificate that the test makes.
+gaslightmq_tls.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 # The binary runs as a process of its own, and the test reads what it prints and waits for its end.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "io-util", "time"] }
