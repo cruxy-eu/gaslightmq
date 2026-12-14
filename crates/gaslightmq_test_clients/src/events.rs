@@ -150,6 +150,12 @@ impl ConsumerEvents {
             .collect()
     }
 
+    /// The offset of the last record of `partition` that the consumer read, or `None` while it read none of it.
+    pub fn read_up_to(&self, partition: &TopicPartition) -> Option<i64> {
+        let polls = self.consumed_of(partition);
+        polls.iter().map(|records| records.max_offset).max()
+    }
+
     /// The offset that the consumer committed last for each partition, of the commits that the coordinator took.
     pub fn committed(&self) -> BTreeMap<TopicPartition, i64> {
         let mut committed = BTreeMap::new();
@@ -276,6 +282,13 @@ impl ProducerEvents {
         offsets
     }
 
+    /// How many records of `partition` the cluster acknowledged.
+    pub fn acknowledged_on(&self, partition: &TopicPartition) -> usize {
+        let on_the_partition =
+            |record: &&AcknowledgedRecord| record.topic == partition.topic && record.partition == partition.partition;
+        self.acknowledged().into_iter().filter(on_the_partition).count()
+    }
+
     /// How many records the producer sent and how many of them the cluster acknowledged, as the producer says last,
     /// or `None` while it runs.
     pub fn totals(&self) -> Option<(u64, u64)> {
@@ -372,6 +385,8 @@ mod tests {
         let of_the_first = events.consumed_of(&TopicPartition::new(ORDERS, 0));
         assert_eq!(of_the_first.len(), 1);
         assert_eq!((of_the_first[0].min_offset, of_the_first[0].max_offset), (0, 2));
+        assert_eq!(events.read_up_to(&TopicPartition::new(ORDERS, 0)), Some(2));
+        assert_eq!(events.read_up_to(&TopicPartition::new(ORDERS, 2)), None);
         assert_eq!(
             events.committed(),
             BTreeMap::from([(TopicPartition::new(ORDERS, 0), 3), (TopicPartition::new(ORDERS, 1), 2)])
@@ -397,6 +412,8 @@ mod tests {
             events.offsets(),
             BTreeMap::from([(TopicPartition::new(ORDERS, 2), vec![41])])
         );
+        assert_eq!(events.acknowledged_on(&TopicPartition::new(ORDERS, 2)), 1);
+        assert_eq!(events.acknowledged_on(&TopicPartition::new(ORDERS, 0)), 0);
         let failed = events.failed();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].message.as_deref(), Some("Expiring 1 record(s)"));

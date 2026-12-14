@@ -116,10 +116,11 @@ test-image *args: image
 # the verifiable consumer and producer of Kafka, which are its Java clients. And the examples that run, each as its
 # README runs it: `gmq` from the image, and the `kcat` and `curl` of its lines next to it.
 # The crate pins the images of the clients by their digests, and the machine pulls them on the first run.
+# A run goes on after a test that failed, so one run names every client and every example that fails.
 # The step of the CI file of example 11 names its container `gaslightmq` and publishes the ports of its runner: 9092,
 # 19092-19094, 8081 and 7092. Its test needs that name and those ports free on the machine.
 test-clients *args: image
-    GASLIGHTMQ_IMAGE={{gmq_image}} cargo test -p gaslightmq_test_clients {{args}}
+    GASLIGHTMQ_IMAGE={{gmq_image}} cargo test -p gaslightmq_test_clients --no-fail-fast {{args}}
 
 # Only the tests against real Kafka brokers, which `just test` runs too. They need Docker.
 test-kafka *args:

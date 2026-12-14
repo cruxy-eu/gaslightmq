@@ -375,9 +375,6 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         .await?;
     let every_partition = TopicPartition::every(ORDERS, PARTITIONS);
     let moved = TopicPartition::new(ORDERS, LED_BY_THE_SECOND_NODE);
-    let acknowledged_on = |events: &gaslightmq_test_clients::ProducerEvents, partition: &TopicPartition| {
-        events.offsets().get(partition).map_or(0, Vec::len)
-    };
     let (max_age, a_second) = METADATA_MAX_AGE;
 
     // A producer that writes on, and a consumer that reads what it writes, both with metadata that they refresh
@@ -397,14 +394,27 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         .with_property(max_age, a_second)
         .start()
         .await?;
-    let before = producer
+    producer
         .until(
             "acknowledgements of every partition",
             |events| events.offsets().keys().eq(&every_partition),
             WITHIN,
         )
         .await?;
-    let before_on_the_moved = acknowledged_on(&before, &moved);
+    // The consumer has joined its group and reads every partition before a node goes down: a consumer that is
+    // still joining then is another case.
+    consumer
+        .until(
+            "records of every partition while every node is up",
+            |events| {
+                every_partition
+                    .iter()
+                    .all(|partition| events.read_up_to(partition).is_some())
+            },
+            WITHIN,
+        )
+        .await?;
+    let before_on_the_moved = producer.events()?.acknowledged_on(&moved);
     // The second node goes down, and each partition that it led gets another leader.
     gaslight
         .world()
@@ -413,7 +423,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
     producer
         .until(
             "acknowledgements of the partition whose leader moved",
-            |events| acknowledged_on(events, &moved) >= before_on_the_moved + RECORDS_AFTER_THE_FAILOVER,
+            |events| events.acknowledged_on(&moved) >= before_on_the_moved + RECORDS_AFTER_THE_FAILOVER,
             WITHIN,
         )
         .await?;
@@ -424,17 +434,13 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         .into_iter()
         .filter_map(|(partition, offsets)| Some((partition, offsets.into_iter().max()?)))
         .collect();
-    let read_up_to = |events: &gaslightmq_test_clients::ConsumerEvents, partition: &TopicPartition| {
-        let polls = events.consumed_of(partition);
-        polls.iter().map(|records| records.max_offset).max()
-    };
     consumer
         .until(
             "the last record that each partition acknowledged",
             |events| {
                 last_offsets
                     .iter()
-                    .all(|(partition, last)| read_up_to(events, partition) == Some(*last))
+                    .all(|(partition, last)| events.read_up_to(partition) == Some(*last))
             },
             WITHIN,
         )
