@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gaslightmq_clock::TimeSpan;
 use gaslightmq_test_clients::{Kcat, VerifiableProducer};
 use gaslightmq_test_kafka::ContainerNetwork;
-use gaslightmq_testcontainers::{GaslightMqContainer, world};
+use gaslightmq_testcontainers::{GaslightMqContainer, incident, world};
 
 /// What the name of the network of a test starts with, and what the hostname of the proxy on that network does.
 const CLIENTS_TEST: &str = "clients-test";
@@ -17,9 +17,8 @@ const BROKER_NODES: u16 = 3;
 const ORDERS: &str = "orders";
 const PARTITIONS: u16 = 3;
 
-/// How kcat lists a broker: `broker 1 at gaslight:19092`, with a note after it for the one that is the controller.
-const BROKER_LISTED: &str = "broker ";
-const AT: &str = " at ";
+/// The node that a test takes down.
+const SECOND_NODE: u16 = 2;
 
 /// The records that the producer of a test writes, and the keys that it gives them in turn, so that they spread
 /// over the partitions.
@@ -59,16 +58,7 @@ async fn kcat_lists_every_broker_node_under_the_hostname_of_the_proxy_and_the_le
     );
     // Each node has a listener of its own in the proxy, which names it under its hostname on the network, on a port
     // that no other node has and that is not the one of the bootstrap listener.
-    let mut listeners = BTreeMap::new();
-    for line in &lines {
-        if let Some((node, address)) = line
-            .strip_prefix(BROKER_LISTED)
-            .and_then(|broker| broker.split_once(AT))
-        {
-            let address = address.split_whitespace().next().unwrap_or_default();
-            listeners.insert(node.parse::<u16>()?, address.to_owned());
-        }
-    }
+    let listeners = listed.listed_brokers();
     assert_eq!(
         listeners.keys().copied().collect::<Vec<_>>(),
         (1..=BROKER_NODES).collect::<Vec<_>>()
@@ -88,6 +78,37 @@ async fn kcat_lists_every_broker_node_under_the_hostname_of_the_proxy_and_the_le
         let led = format!("partition {partition}, leader {},", partition + 1);
         assert!(lines.iter().any(|line| line.starts_with(&led)), "{led}: {lines:?}");
     }
+    gaslight.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_nodes_that_stay_up_keep_their_addresses_when_another_one_goes_down() -> anyhow::Result<()> {
+    let network = ContainerNetwork::unique(CLIENTS_TEST);
+    let hostname = format!("{GASLIGHT}-{}", network.name());
+    let gaslight = GaslightMqContainer::broker()
+        .with_world(world! {
+            brokers: (BROKER_NODES),
+            topics: [{ name: (ORDERS), partitions: (PARTITIONS), replication: (BROKER_NODES) }],
+        })
+        .reached_on_network(network.name(), &hostname)
+        .start()
+        .await?;
+    let kcat = Kcat::on_network(network.name());
+
+    let before = kcat.run(["-b", &gaslight.bootstrap_servers(), "-L"]).await?;
+    gaslight
+        .world()
+        .apply(incident! { incident: broker-goes-down, broker: (SECOND_NODE), failover: true })
+        .await?;
+    let after = kcat.run(["-b", &gaslight.bootstrap_servers(), "-L"]).await?;
+
+    // A broker of Kafka has one address for as long as it is a broker of its cluster: the node that went down is
+    // gone from the metadata, and every other node is where it was, so no client loses a broker that is up.
+    let mut still_up = before.listed_brokers();
+    assert_eq!(still_up.len(), usize::from(BROKER_NODES), "{before:?}");
+    still_up.remove(&SECOND_NODE);
+    assert_eq!(after.listed_brokers(), still_up, "{after:?}");
     gaslight.stop().await;
     Ok(())
 }

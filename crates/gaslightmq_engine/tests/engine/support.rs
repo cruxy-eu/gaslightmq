@@ -92,6 +92,20 @@ impl ScriptedBackend {
         }
     }
 
+    /// A cluster whose first broker has not joined it yet: the two brokers behind it, of [`brokers`](Self::brokers).
+    pub fn before_its_first_broker_joined() -> Self {
+        let [first, _, _] = Self::brokers();
+        let cluster = Self::with_three_brokers();
+        // An endpoint that never opened is one that the cluster never had.
+        cluster.endpoints.send_modify(|endpoints| {
+            *endpoints = endpoints
+                .iter()
+                .filter(|endpoint| *endpoint != Endpoint::Broker(first))
+                .collect();
+        });
+        cluster
+    }
+
     /// The brokers of the cluster.
     pub fn brokers() -> [BrokerId; 3] {
         [1u16, 2, 3].map(BrokerId::from)
@@ -354,17 +368,26 @@ impl EngineUnderTest {
     /// Starts an engine in front of a cluster of three brokers, which listen on three ports in a row,
     /// and returns the first of those ports.
     ///
-    /// A range gives its ports in the order of the broker IDs, so a test knows which broker gets which port,
-    /// and a broker that leaves gives the brokers behind it another one.
+    /// A range gives its ports in the order of the broker IDs, so a test knows which broker gets which port.
     /// The ports are free when the test looks, and another test can take one before the engine does.
     /// The engine then says that an address is unavailable, and the test looks for other ports.
     pub async fn start_on_a_range_of_ports() -> anyhow::Result<(Self, u16)> {
+        Self::start_on_a_range_of_ports_in_front_of(ScriptedBackend::with_three_brokers).await
+    }
+
+    /// Starts an engine in front of the cluster that `cluster` makes, with three ports in a row for its brokers,
+    /// and returns the first of those ports.
+    ///
+    /// A range gives its ports in the order of the IDs of the brokers that the cluster ever had, so a broker that
+    /// joins a cluster that never had it gives the brokers behind it another port.
+    pub async fn start_on_a_range_of_ports_in_front_of(
+        cluster: fn() -> ScriptedBackend,
+    ) -> anyhow::Result<(Self, u16)> {
         for _ in 0..RANGES_TO_TRY {
             let Some((configuration, first_port)) = Self::free_ports_in_a_row()? else {
                 continue;
             };
-            let backend = ScriptedBackend::with_three_brokers();
-            match Self::start_telling(Self::lies()?, configuration, backend).await {
+            match Self::start_telling(Self::lies()?, configuration, cluster()).await {
                 Ok(started) => return Ok((started, first_port)),
                 Err(EngineStartError::EndpointNotOpened {
                     error: EndpointOpenError::AddressUnavailable { .. },

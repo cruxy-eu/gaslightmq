@@ -127,8 +127,11 @@ impl BrokerListeners {
 
     /// The address that each of these brokers listens on.
     ///
+    /// The brokers are every broker of the cluster, also the ones that are down: a broker keeps its address while
+    /// it is down, as a broker of Kafka does, so whoever opens the listeners asks for all of them, and opens those
+    /// of the brokers that are up.
     /// A range gives its ports in the order of the broker IDs,
-    /// so a broker keeps its port for as long as the set of brokers stays the same.
+    /// so a broker keeps its port for as long as the cluster has the same brokers, whichever of them are down.
     /// Any port gives every broker port 0 of its IP address, whatever the set is: the port is the one that the
     /// listener gets when it opens.
     /// Pinned brokers keep their address whatever the set is, and a pin for a broker that is not there is left out.
@@ -531,6 +534,24 @@ mod tests {
         // A broker that is named twice is one broker.
         assert_eq!(listeners.assign(brokers([1, 1, 1, 1])).unwrap().len(), 1);
         assert!(listeners.assign([]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_broker_that_is_down_keeps_its_port_and_the_brokers_behind_it_keep_theirs() {
+        let listeners = range("0.0.0.0:19092-19094");
+        let (first, second, third) = (BrokerId::from(1), BrokerId::from(2), BrokerId::from(3));
+
+        // Broker 2 goes down, and comes back. It is a broker of the cluster all along, so the listeners are asked
+        // for the same three brokers before, while and after, and whoever opens them leaves out the one of broker 2
+        // while it is down.
+        let of_the_cluster = listeners.assign(brokers([1, 2, 3])).unwrap();
+        assert_eq!(of_the_cluster[&first], address("0.0.0.0:19092"));
+        assert_eq!(of_the_cluster[&second], address("0.0.0.0:19093"));
+        assert_eq!(of_the_cluster[&third], address("0.0.0.0:19094"));
+        // Asked for the brokers that are up alone, a range gives broker 3 the port of broker 2: a client would
+        // lose a broker that never went down. That is why nobody asks for those alone.
+        let of_the_live_ones = listeners.assign(brokers([1, 3])).unwrap();
+        assert_eq!(of_the_live_ones[&third], of_the_cluster[&second]);
     }
 
     #[test]

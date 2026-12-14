@@ -661,8 +661,11 @@ with Docker Compose, Kubernetes and CI files around it.
 Nobody lists the brokers of a real cluster.
 The proxy asks the bootstrap address for Metadata,
 discovers the brokers and opens one listener per broker from the port range.
-It assigns ports in the order of the broker IDs,
-so a broker keeps its port for as long as the set of brokers stays the same.
+It assigns ports in the order of the broker IDs, over every broker that it has seen since it started.
+A broker that goes down keeps its port, as a broker of Kafka keeps its address:
+the port refuses connections, no other broker gets it, and the broker has it again once it is back.
+The brokers behind it keep their ports, and their clients keep their connections.
+A broker with an ID that the cluster never had, and that joins it, moves the brokers behind it to the next port.
 A cluster with more brokers than the range has ports is an error.
 
 An environment that names port 0 instead of a range gives each broker a free port that the system picks:
@@ -707,7 +710,8 @@ Every broker of the cluster then needs a pin.
 
 The brokers of a simulated cluster come from the [world definition](../domains/world.md#seeding).
 Every node of the World gets a listener, with the ports of a range in the order of the node IDs, a free port each, or its pin.
-The nodes of a World never change, so a range or the pins that do not hold them all are an error at the start.
+The nodes of a World never change, so a range or the pins that do not hold them all are an error at the start,
+and a node has one address for the life of its World: while it is down, its port refuses connections and stays its own.
 See [the nodes of a simulated cluster](backends.md#the-nodes-of-a-simulated-cluster).
 
 ### Several environments in one process
