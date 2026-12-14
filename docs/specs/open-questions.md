@@ -89,12 +89,16 @@ The second part lists the decisions that were settled, with the reason and the s
   A rewrite of those operations would be a lie kind of its own, with the [remaining lies](architecture/crates.md#build-order).
   Few clients ask for them: an admin client does, when someone tells it to.
   A binding of the real cluster is the consistent way there, as a binding of the World is [in front of a broker](domains/acls.md#in-front-of-a-real-cluster), so nothing builds the lie yet.
-- **Can a World say who a client is, without authentication?**
-  Every client is `User:ANONYMOUS`, and a binding [tells clients apart by their host](domains/acls.md#who-a-client-is).
-  The clients of one machine are then one client to the authorizer, as in most tests.
-  A World could give a principal to a `client.id`, which no cluster of Kafka can, and bindings could name it.
-  It would stand in for authentication, and change its meaning once a listener authenticates.
-  Until someone needs two clients of one host told apart by the cluster itself, the principal waits for authentication, and a refusal with a scope covers the one call.
+- **Does `super.users` come for a World with principals?**
+  A World [gives a principal to a `client.id`](domains/acls.md#the-principals-of-a-world), so the property of Kafka could name some clients and not all of them.
+  A super user may do everything, also what a `DENY` for `User:*` takes away: a tool that watches a cluster keeps seeing it while a pad denies everyone else.
+  It is one property of the cluster, one step in front of [the decision](domains/acls.md#the-decision), and one more thing that `explain-access` says decided.
+  Until someone needs a client that no binding reaches, bindings that allow its principal everything cover it, for as long as no `DENY` matches it.
+- **Does an ACL incident take its principal from the call?**
+  The name of a resource can [come from the call](domains/acls.md#names-from-the-call) that fires a rule, and a principal never does.
+  A preset such as "this client may only read" would then serve every layer of a pad grid, as `resource: topic` serves every row.
+  The proxy fires the rule, and it does not know whom the World takes a client for: the broker would have to fill the principal in when it applies the incident.
+  Until someone plays permissions per client from the pads, an action writes its principal, and a preset is about one principal.
 
 ## Settled
 
@@ -134,7 +138,12 @@ The second part lists the decisions that were settled, with the reason and the s
 | Where does a permission come from that holds on every call? | From the World: ACL bindings, and an authorizer in the broker that every call and every answer with authorized operations asks. Incidents add and remove a binding. See [ACLs](domains/acls.md). | A lie is one call wide, so a refused Produce left Metadata saying that the client may write. |
 | Does the broker speak the ACL APIs when its World has no authorizer? | Yes. It advertises them always, and answers `SECURITY_DISABLED` without one. See [the ACL APIs](domains/acls.md#the-acl-apis). | A broker of Kafka does both, so `ApiVersions` does not tell whether a cluster checks permissions. |
 | How does a World get an authorizer? | Its definition sets `authorizer.class.name`, the property of a broker of Kafka, to Kafka's standard authorizer. No incident turns one on. See [the authorizer](domains/acls.md#the-authorizer). | The broker has Kafka's own properties, and a broker of Kafka reads this one when it starts. |
-| Who is a client to the authorizer? | `User:ANONYMOUS`, on the host that the proxy saw it connect from. A binding for another principal is kept, and matches nobody. See [who a client is](domains/acls.md#who-a-client-is). | The listeners speak plain Kafka, and a broker of Kafka gives that principal to every client of such a listener. |
+| Who is a client to the authorizer? | `User:ANONYMOUS`, on the host that the proxy saw it connect from, unless its World gives its `client.id` a principal. A binding for a principal that no client is stays, and matches nobody. See [who a client is](domains/acls.md#who-a-client-is). | The listeners speak plain Kafka, and a broker of Kafka gives that principal to every client of such a listener. |
+| Can a World say who a client is, without authentication? | Yes. A world definition lists its `principals`: each gives a principal to a `client.id`, to several, or to a pattern, and the first entry that holds a `client.id` decides. A client that no entry holds is `User:ANONYMOUS`. Kafka has no such list, and it authenticates nobody. See [the principals of a World](domains/acls.md#the-principals-of-a-world). | The clients of one machine were one client to the authorizer, as in most tests, and only a lie could refuse one of them alone. |
+| What happens to the principals of a World when a listener authenticates? | Authentication says who the clients of that listener are, and `principals` is not asked about them. A world definition reads as before. | A binding names a principal and never a `client.id`, so the bindings of a definition are about the user of the same name once a client proves to be it. |
+| Can one incident change several bindings? | Yes. "ACLs added", "ACLs removed" and "ACLs replaced" each hold a set of bindings, and each is one change and one entry of the journal. A replacement puts a set in the place of the bindings of a principal or of a resource. See [incidents](domains/acls.md#incidents). | A step that turns full access into reading alone is one change. As an incident for each binding, a client saw the World in between, and each could be rejected by itself. |
+| How many incidents does a call fire that offers several names for a set of bindings? | One. Every name that the call offers goes into the set. See [names from the call](domains/acls.md#names-from-the-call). | A firing is one change of the bindings, whatever the call names. A set with entries of several kinds has no one subject to happen once for. |
+| Which bindings does a replacement replace? | The ones that say what its scope says: that principal, that resource pattern. A binding for `User:*` and a pattern that only covers the resource stay. See [the scope of a replacement](domains/acls.md#the-scope-of-a-replacement). | The bindings afterwards are the set, which whoever lists them can check. A scope of everything that matches a client would take away what the World allows everyone. |
 | When do the ACLs come? | First in step 7, after the tests that hold the broker to Kafka and before the transactions. See [build order](architecture/crates.md#build-order). | Those tests hold the table of checks to Kafka, and the transactions then arrive onto an authorizer that is there. |
 | Can a proxy front a fake broker? | Yes. That is how a fake cluster lies: a proxy in front of a [broker](architecture/backends.md#a-broker-never-lies), in one process, without a socket. | A broker never lies, so lies still happen in one place. |
 

@@ -161,8 +161,9 @@ After an incident, every call and every client sees the same new world.
 | Log truncated | A partition's end offset moves back, as after an unclean leader election. |
 | Committed offset reset | A group's committed offset on a partition changes. |
 | Producer fenced | A transactional producer's epoch is bumped. |
-| ACL added | The cluster gets an [ACL binding](acls.md#incidents), and its authorizer decides with it. |
-| ACL removed | An ACL binding of the cluster is gone. |
+| ACLs added | The cluster gets a set of [ACL bindings](acls.md#incidents), and its authorizer decides with them. |
+| ACLs removed | A set of ACL bindings of the cluster is gone. |
+| ACLs replaced | The ACL bindings of a principal or of a resource are another set, in one step. |
 
 Incidents describe the cluster, not one call.
 A rule can still fire an incident in reaction to a call:
@@ -185,6 +186,7 @@ The expansion is one rule, so the same incident gives the same list for the same
 | Broker goes down, with `failover: true` | Every partition the broker led gets a "leader moves" incident. Every coordinator it hosted gets a "coordinator moves" incident. |
 | Broker comes back | The broker is a replica again. Leaders and coordinators stay where they are. |
 | Leader moves | None. |
+| ACLs replaced | An "ACLs removed" incident with the bindings of its [scope](acls.md#the-scope-of-a-replacement) that its set does not have, and an "ACLs added" incident with the bindings of its set that the cluster does not have. Either is left out when it holds no binding. |
 
 A backend that cannot apply one of the consequences rejects the incident.
 
@@ -213,7 +215,7 @@ seeks to it and receives the same lie again, forever.
 A permission is another example.
 A refusal that answers a Produce with `TOPIC_AUTHORIZATION_FAILED` leaves every other answer as it was:
 Metadata and `DescribeTopicPartitions` still say that the client may write.
-An "ACL added" incident that denies `WRITE` changes the [authorizer's](acls.md) answer for every call,
+An "ACLs added" incident that denies `WRITE` changes the [authorizer's](acls.md) answer for every call,
 and for the authorized operations that those answers name.
 
 Use a lie for what a client sees once: an error, a delay, a corrupted batch.
@@ -252,9 +254,17 @@ incident: leader-moves
 
 ```yaml
 name: revoke-write
-incident: acl-added
+incident: acls-added
 deny: WRITE
 resource: topic
+```
+
+```yaml
+name: orders-producer-read-only
+incident: acls-replaced
+of: { principal: User:orders-producer }
+acls:
+  - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED }
 ```
 
 Pad grid columns, ⌘K suggestions and rule editors all offer presets.

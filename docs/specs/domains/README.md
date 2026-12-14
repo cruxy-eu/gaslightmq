@@ -12,7 +12,7 @@ and the concepts it owns.
 | [Scenarios](scenarios.md) | Scenario, Mode, Step, Live set, Capture |
 | [Observation](observation.md) | Call, Verdict, Explanation, Recording, Journal, Index, Facet |
 | [World](world.md) | Cluster, Broker node, Topic, Partition, Group, Producer, Transaction, Record source, Virtual record, Template, Seeding |
-| [ACLs](acls.md) | Authorizer, Binding, Resource pattern, Principal, Operation, Permission |
+| [ACLs](acls.md) | Authorizer, Binding, Resource pattern, Principal, Principal mapping, Operation, Permission |
 | [Control surfaces](control-surfaces.md) | View, Pad layout, Layer |
 
 ACLs belong to the World district, and have a document of their own.
@@ -61,7 +61,8 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 | **Presence** | One client of the control plane that is there, such as a tab of the UI. It outlives a connection that drops while the client comes back, and ends when the client stays away. The holds of its pads end with it. |
 | **Proxy** | The instance that stands in front of a cluster or a broker. It runs sessions, rules and scenarios, and it is the only place where lies happen. |
 | **Preset** | A named, reusable lie or incident with its parameters, such as `delay-1s`. |
-| **Principal** | Who a client is to an authorizer. Every client is `User:ANONYMOUS` until a listener authenticates. |
+| **Principal** | Who a client is to an authorizer. A client is `User:ANONYMOUS`, unless its World gives its `client.id` a principal. |
+| **Principal mapping** | Which `client.id` makes a client which principal, in a World. Kafka has none, and it stands in for authentication until a listener authenticates. |
 | **Priority** | Where a rule stands among the armed rules. When two lies conflict, the lie of the rule with the higher priority wins. |
 | **Recording** | A captured stretch of calls across sessions. |
 | **Reload** | Reading the files of the workspace again while the process runs, and taking in what changed as one change. Someone asks for it: the engine does not watch the files. |

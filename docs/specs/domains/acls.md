@@ -5,6 +5,8 @@ The authorizer decides what each client may do, from the ACL bindings that the [
 Every call asks it, and so does every answer that tells a client what it may do.
 A permission therefore holds on every call and on every API.
 
+The authorizer is Kafka's, and a few things around it are not: [what Kafka does not have](#what-kafka-does-not-have) lists them.
+
 A proxy in front of a real cluster has no ACLs of its own.
 The real cluster has its authorizer, and holds that truth.
 
@@ -17,6 +19,7 @@ The real cluster has its authorizer, and holds that truth.
 | **Resource** | What an operation is done on: a topic, a group, the cluster or a transactional ID. |
 | **Resource pattern** | The resources that a binding covers: one name, every name that starts with a prefix, or every name. |
 | **Principal** | Who a client is to the authorizer, such as `User:ANONYMOUS`. |
+| **Principal mapping** | Which `client.id` makes a client which principal, in a World. Kafka has none: it is [GaslightMQ's own](#what-kafka-does-not-have). |
 | **Operation** | What a client does to a resource, by the name that Kafka gives it: `READ`, `WRITE`, `DESCRIBE`. |
 | **Permission** | `ALLOW` or `DENY`. |
 
@@ -91,7 +94,7 @@ Each kind of resource supports the operations that Kafka supports for it.
 
 ### Writing a binding
 
-A binding has one written form: in a [world definition](world.md#the-keys-of-a-world-definition), in the action of a rule, in a preset and on the control plane.
+A binding has one written form: in a [world definition](world.md#the-keys-of-a-world-definition), in the [set](#the-set-of-an-incident) of an incident, whether a rule, a preset or the control plane writes it, and in the state that the control plane answers with.
 
 ```yaml
 acls:
@@ -116,7 +119,9 @@ acls:
 - **An entry that is no binding is a reading error.**
   A kind that the table does not have, an empty name, an operation that Kafka does not have, a principal without a colon, an empty host and a host with a slash that is no range each fail, with the path of the key.
 - **The action of a rule may leave the name out.**
-  `resource: topic` is then about the topics of the call that fires the rule. See [incidents](#incidents).
+  `resource: topic` is then about the topics of the call that fires the rule. See [names from the call](#names-from-the-call).
+- **An entry under the scope of a replacement takes what the scope names.**
+  It then leaves its `principal` or its `resource` out. See [the scope of a replacement](#the-scope-of-a-replacement).
 
 ## The decision
 
@@ -183,30 +188,98 @@ and every other topic stays as it was.
 
 A binding of Kafka tells clients apart by their principal and by their host.
 
-- **Every client is `User:ANONYMOUS`.**
+- **A client is `User:ANONYMOUS`, unless its World says otherwise.**
   The listeners of a proxy speak plain Kafka, and nothing authenticates a client.
-  A broker of Kafka gives that principal to every client of a listener without authentication, and so does the broker.
-  A binding for `User:ANONYMOUS` and one for `User:*` both match every client.
-- **A binding for any other principal matches nobody.**
-  The World keeps it, as Kafka keeps it, and the UI says that no client can be that principal.
+  A broker of Kafka gives that principal to every client of a listener without authentication, and so does the broker of a World without [principals](#the-principals-of-a-world).
+  In such a World, a binding for `User:ANONYMOUS` and one for `User:*` both match every client.
+- **A World can give a principal to a `client.id`.**
+  Its definition says which `client.id` makes a client which principal, and a binding names that principal as it names any other.
+  This is GaslightMQ's own, and [the principals of a World](#the-principals-of-a-world) says what it does.
+- **A binding for a principal that no client is matches nobody.**
+  The World keeps it, as Kafka keeps it, and the UI says that the World gives that principal to no client.
 - **The host is the address that the proxy saw the connection come from.**
   It is the `host` of the [identity](session.md#identity) of the session.
   The broker hears it when the connection opens.
   A connection whose host the broker never heard matches the bindings with the host `*`, and no other.
-- **Two clients on one host are one client to the authorizer.**
-  A binding knows no `client.id`, because Kafka's has none.
-  Clients in containers of their own have addresses of their own, and a binding tells them apart.
-  Clients of one machine, as in most tests, share the permissions of that machine.
-  Whoever wants one of them refused alone uses a [refusal](lies-and-incidents.md#kinds-of-lies) with a [scope](targeting.md#scope), which is a lie and one call wide.
+- **Two clients on one host are one client to a binding of Kafka.**
+  Such a binding knows no `client.id`.
+  Clients in containers of their own have addresses of their own, and the host of a binding tells them apart.
+  Clients of one machine, as in most tests, share the permissions of that machine, until the World gives each a principal of its own.
+
+### The principals of a World
+
+A world definition can say who its clients are, by the `client.id` that each sends.
+No cluster of Kafka can: it is one of the things that [Kafka does not have](#what-kafka-does-not-have).
+
+```yaml
+principals:
+  - { principal: User:orders-producer, client.id: orders-producer }
+  - { principal: User:analytics, client.id: "analytics-*" }
+  - { principal: User:billing, client.id: [billing-writer, billing-reader] }
+```
+
+| Key | Default | Says |
+|---|---|---|
+| `principal` | Required. | The principal that these clients are: `User:` and a name. |
+| `client.id` | Required. | The `client.id` of these clients: a value, a list of values, or a [pattern](targeting.md#patterns). They are the forms of `is`, `is any of` and `matches` in the `match` of a [selector](targeting.md#selectors), plain or with the operator named, and there is no `is-not`. |
+
+- **The first entry that holds the `client.id` of a client gives its principal.**
+  The entries are asked in the order of the definition.
+- **A value that can never give its principal is a reading error.**
+  A value that an entry above it holds, as a value or by a pattern, is never reached, and neither is a pattern that an entry above it has as the same text.
+  Each fails with the path of its key, and the reason names the entry that holds it.
+  Whoever wants one client out of a pattern writes its `client.id` above the pattern.
+  A pattern is held against no other pattern: of two patterns that overlap, the upper one decides where both hold.
+- **A client that no entry holds is `User:ANONYMOUS`**, as on a plain listener of Kafka.
+  So is a client that sends no `client.id`: no value and no pattern holds what is not there.
+  A binding for `User:ANONYMOUS` is then about the clients that the World does not know, and one for `User:*` about every client.
+- **A connection has one principal.**
+  It follows from the `client.id` of the first request of the connection that the broker takes, and it stays for as long as the connection does.
+  A connection whose first request carries no `client.id` is `User:ANONYMOUS`, and stays it when a later request carries one.
+  A later request with another `client.id` changes nothing either.
+  A principal of Kafka belongs to its connection in the same way, and a [session](session.md#lifecycle) keeps the `client.id` of its first request too.
+  A request of a connection that the broker never heard open has its principal, and [no host](#who-a-client-is).
+- **Several clients can be one principal, and a client has one.**
+  A pattern, a list and two entries of one principal each give it to several clients, as the replicas of a service share one user.
+- **From the principal on, everything is Kafka's.**
+  [The decision](#the-decision), the [authorized operations](#authorized-operations) and the [ACL APIs](#the-acl-apis) take the principal as they would take one that authentication gave.
+  `DescribeAcls` lists a binding with the principal that it names, and no answer of Kafka's protocol says which `client.id` a World takes for it.
+- **The principals are there for the whole life of a World.**
+  No incident and no call changes who a client is.
+  What a client may do changes with the bindings that name its principal.
+- **A `client.id` proves nothing.**
+  A client sends whatever `client.id` it likes, and nothing checks it.
+  The principals of a World tell the clients of a test apart, and they keep nobody out.
+- **An entry that gives no principal is a reading error.**
+  A `principal` that is not `User:` and a name, the principal `User:*`, an entry without a `client.id` and a list without a value each fail, with the path of the key.
+  Authentication gives a client a `User:` principal, so a principal of another kind is one that it could never take over.
+  `User:*` is every client in a binding, and no client is it.
+  The principal of an entry is therefore a value of its own, with an error of its own: the principal that a client can be.
+  The principal of a binding stays what Kafka takes there: any kind, and `User:*`.
+  A definition with `principals` whose cluster names no authorizer fails too: nothing would ask who a client is.
+- **An entry may name `User:ANONYMOUS`.**
+  It keeps a `client.id` out of a pattern that stands below it.
+
+The principals stand in for authentication, and they give way to it.
+
+- **A listener that authenticates says who its clients are.**
+  The principal of such a client is the one that its authentication gives, as in Kafka, and `principals` is not asked about it.
+- **A world definition reads as before.**
+  Its bindings name principals, and not `client.id`s.
+  A client that authenticates as the user `orders-producer` is `User:orders-producer`, and the bindings of the definition are about it without a change.
+- **`principals` stays for the listeners that authenticate nobody.**
+  Nothing in it is a credential, so it holds nothing that authentication has to take over.
 
 These wait until a listener authenticates its clients:
 
 | Waits | Because |
 |---|---|
-| A principal of its own for each client | It comes from authentication, and there is none. |
-| `super.users` | With one principal, it names everyone or nobody. |
-| A `principal` field for selectors, and the principal of a client on the Clients board | Every client has the same one. |
+| A principal that a client has proven | It comes from authentication, and there is none. |
+| A `principal` field for selectors | The proxy does not know whom a World takes a client for. A selector tests the `client.id` itself. |
 | Bindings for delegation tokens and for users | They are about authentication itself. `CreateAcls` takes them, the World keeps them, and nothing asks about them. |
+
+`super.users` is no property of the broker yet.
+With the principals of a World it can name some clients and not all of them: see the [open question](../open-questions.md#backends).
 
 ## What each call needs
 
@@ -300,6 +373,9 @@ Some answers tell a client what it may do with a resource, as a field of bits wi
   For each operation that Kafka [supports for the kind](#bindings) of the resource, the broker asks the authorizer the question that a call would ask.
   The bit is set when the client may.
   A client that may not write to `orders.eu` reads that here, and hears it from Produce.
+- **The bits are those of the client that asks.**
+  The authorizer answers for the principal and the host of its connection.
+  Two clients of one host read different bits where their World gives them [principals of their own](#the-principals-of-a-world).
 - **An operation that is implied is there.**
   A client with an `ALLOW` binding for `WRITE` alone has the bits of `WRITE` and of `DESCRIBE`.
 - **Without an authorizer, every bit of the kind is set.**
@@ -329,80 +405,191 @@ The broker speaks `DescribeAcls`, `CreateAcls` and `DeleteAcls`, and it advertis
 - **A change counts from the next request on.**
   The answer comes when the World has changed.
 - **A call and an incident change the bindings in one way.**
-  The World has one way to add a binding and one to remove bindings, and each says what it changed.
-  `CreateAcls`, `DeleteAcls` and the two [incidents](#incidents) all go through them, so a binding is checked and held once in the same way, whoever made it.
-  They differ in what they make of a change that changes nothing: it is a success for a call, as in Kafka, and an incident that [cannot happen](#incidents).
+  The World has one way to change its bindings: it takes the bindings that go and the bindings that come, changes both in one step, and says what it changed.
+  `CreateAcls`, `DeleteAcls` and the three [incidents](#incidents) all go through it, so a binding is checked and held once in the same way, whoever made it.
+  A call answers for each binding and each filter of its request by itself, as in Kafka, and an incident happens or is rejected with its whole [set](#the-set-of-an-incident).
+  They also differ in what they make of a change that changes nothing: it is a success for a call, as in Kafka, and an incident that [cannot happen](#incidents).
 - **A client that changes the bindings changes the World.**
   The control plane says [`world-changed`](../architecture/control-plane.md#the-state-of-a-world), and whoever shows the World reads it again.
 
 ## Incidents
 
-Two [incidents](lies-and-incidents.md#incidents) change the bindings of a World.
+Three [incidents](lies-and-incidents.md#incidents) change the bindings of a World.
+Each holds a set of bindings, and changes the World once.
 
 | Incident | Name | The World afterwards | Cannot happen when |
 |---|---|---|---|
-| ACL added | `acl-added` | The World has the binding. | The World has no authorizer, or it has the binding already. |
-| ACL removed | `acl-removed` | The binding is gone. | The World has no authorizer, or it does not have the binding. |
+| ACLs added | `acls-added` | The World has every binding of the set. | The World has no authorizer, or it has every binding of the set already. |
+| ACLs removed | `acls-removed` | Every binding of the set is gone. | The World has no authorizer, or it has no binding of the set. |
+| ACLs replaced | `acls-replaced` | The bindings of its [scope](#the-scope-of-a-replacement) are the bindings of the set, and no other. | The World has no authorizer, or the bindings of the scope are those of the set already. |
 
 ```yaml
-action: { incident: acl-added, deny: WRITE, resource: topic:orders.eu }
+action: { incident: acls-added, deny: WRITE, resource: topic:orders.eu }
 ```
 
 ```yaml
-action: { incident: acl-removed, allow: READ, resource: group:analytics-etl, host: 10.0.4.27 }
+action:
+  incident: acls-removed
+  acls:
+    - { allow: [READ, DESCRIBE], resource: topic:orders.eu, principal: User:analytics }
+    - { allow: READ, resource: group:analytics-etl, principal: User:analytics }
 ```
 
-- **An incident names a binding as [every binding is written](#writing-a-binding).**
-  `acl-removed` names the binding itself, part by part, and no filter.
-- **Several operations are several incidents**, one for each binding.
-  Each happens or is rejected by itself.
-- **The name of the resource can come from the call.**
+```yaml
+action:
+  incident: acls-replaced
+  of: { principal: User:orders-producer }
+  acls:
+    - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED }
+```
+
+- **An incident is one change, however many bindings it holds.**
+  The broker applies the whole set before it takes its next request, so no call is decided on a half of it.
+  The journal records one entry, and the control plane says once that the World changed.
+- **None of them ends a session or starts a rebalance.**
+  Each client learns of the change from the answer to its next call.
+- **Nothing undoes an incident.**
+  The way back from "ACLs added" is "ACLs removed" with the bindings that it added, and the other way round.
+  Those are the bindings of the incident [as the broker applied it](#the-set-of-an-incident), and not always the set that someone wrote:
+  "ACLs removed" with the written set also takes away a binding that was there before.
+  The way back from a replacement is another replacement, with the bindings that its scope held before, which its [consequences](#the-scope-of-a-replacement) tell.
+  Disarming the rule that fired an incident leaves the bindings where they are.
+
+Kafka has no call that does what an incident does: see [what Kafka does not have](#what-kafka-does-not-have).
+
+### The set of an incident
+
+- **An incident writes its bindings [as every binding is written](#writing-a-binding).**
+  One entry stands beside the name of the incident, or a list of entries under `acls`, and never both.
+  "ACLs replaced" always writes `acls`, also for one entry and for none.
+- **An entry with several operations is several bindings of the one set**, and not an incident for each.
+- **The set is taken as bindings.**
+  A binding that two entries give is in the set once, as the World [holds it once](#bindings).
+- **An incident happens when it changes something.**
+  "ACLs added" whose set the World has in part adds the rest, and "ACLs removed" removes the ones that are there.
+  Either cannot happen only when nothing would change.
+- **An incident as applied holds what it changed.**
+  When the broker applies "ACLs added", it narrows the set to the bindings that the World did not have, and the set of "ACLs removed" to the ones that it had.
+  The journal and the answer to an [incident by hand](../architecture/control-plane.md#an-incident-by-hand) hold that set, so both say what the incident did, and "ACLs removed" with it takes back exactly that.
+  The set of a replacement is not narrowed: it says what its scope holds afterwards, and its [consequences](#the-scope-of-a-replacement) say what changed.
+- **"ACLs removed" names its bindings part by part, and no filter.**
+  Whoever wants every binding of a principal or of a resource gone replaces them with none.
+- **A set without a binding is a reading error** for "ACLs added" and "ACLs removed".
+  "ACLs replaced" takes one: `acls: []` leaves its scope without a binding.
+
+### The scope of a replacement
+
+"ACLs replaced" names the bindings that it replaces under `of`: those of a principal, those of a resource pattern, or those of both.
+
+| `of` | The bindings of the scope |
+|---|---|
+| `{ principal: User:orders-producer }` | Every binding that names this principal. |
+| `{ resource: topic:orders.eu }` | Every binding of this resource pattern. Its pattern type is `LITERAL`, or what `pattern` says beside it. |
+| `{ principal: User:orders-producer, resource: topic:orders.eu }` | Every binding that names both. |
+
+- **`of` is required, and names a principal, a resource or both.**
+  No incident replaces every binding of a World at once.
+- **A scope holds the bindings that say what it says, and not the ones that match.**
+  The scope of `User:orders-producer` holds no binding for `User:*`, although such a binding matches that client.
+  The scope of `topic:orders.eu` holds no binding of the `PREFIXED` pattern `topic:orders.` and none of `topic:*`, although both cover the topic.
+  A replacement therefore leaves what the World allows or denies everyone:
+  a client that is to lose what a binding for `User:*` allows gets a `DENY` in the set of its principal.
+- **An entry takes what its scope names.**
+  Under a scope with a principal, an entry has that principal, and not the default.
+  Under a scope with a resource, an entry leaves `resource` and `pattern` out, and has those of the scope.
+  An entry that names another principal or another resource is a reading error: the bindings of the scope would not be the set afterwards.
+- **A scope is written in full.**
+  Nothing of it [comes from the call](#names-from-the-call): `of: { resource: topic }` is a reading error.
+  An entry of its set may still leave its name to the call.
+- **A replacement has its two halves as [consequences](lies-and-incidents.md#consequences).**
+  "ACLs removed" holds the bindings of the scope that the set does not have, and "ACLs added" the bindings of the set that the World does not have.
+  A half without a binding is left out, and a replacement without a half cannot happen.
+  The journal and the answer to an [incident by hand](../architecture/control-plane.md#an-incident-by-hand) hold them, so both say what a client lost and what it got.
+- **A replacement is expanded when it is applied, and both happen in one step.**
+  The broker reads the bindings of the scope as the World holds them at that instant, and applies the two halves before it takes anything else: [an incident happens as a whole](../architecture/crates.md#the-broker-is-a-state-machine-too).
+  Whoever wrote or fired the replacement never worked the halves out, so they are never those of an older World.
+  A `CreateAcls` or a `DeleteAcls` of a client is a request, and the broker takes one thing at a time:
+  it comes before the replacement, which then replaces what it left, or after it, and never between what the replacement read and what it changed.
+
+### Names from the call
+
+- **The name of a resource can come from the call.**
   It is the [subject](rules.md#the-subject-of-an-incident) of the incident.
-  `resource: topic` is about the topics of the rule's target on the call that fires it,
-  `resource: group` about its `group` field, and `resource: transactional.id` about its `transactional.id` field.
-  Each of them gives one incident.
+  An entry with `resource: topic` is about the topics of the rule's target on the call that fires it,
+  one with `resource: group` about its `group` field, and one with `resource: transactional.id` about its `transactional.id` field.
   `resource: cluster` needs no name.
-  An incident [by hand](../architecture/control-plane.md#an-incident-by-hand) has no call, and names its resource.
+- **Every name that the call offers goes into the one set.**
+  A Produce to three topics that fires `deny: WRITE, resource: topic` is one incident with three bindings.
+  Every other incident happens once for each subject that its call offers, and an ACL incident happens once for each firing.
+- **An entry that finds no name leaves the rule unfired.**
+  A set is applied whole or not at all, so one entry with `resource: group` on a call of a client without a group keeps back every other entry too.
+  The call counts as a match, and the explanation names the subject that was missing, [as for every incident](rules.md#the-subject-of-an-incident).
 - **A pattern, a principal and a host never come from the call.**
   They are what the action writes, or their defaults.
-- **Neither has a consequence.**
-  No session ends and no group rebalances.
-  Each client learns of the change from the answer to its next call.
-- **The opposite incident is the way back.**
-  Nothing undoes an incident, and disarming the rule that fired it leaves the binding where it is.
+  A rule about one client names the principal of that client in its action.
+- **An incident [by hand](../architecture/control-plane.md#an-incident-by-hand) has no call**, and names every resource of its set.
 
-A permission that a client loses in the middle of its work is a rule or a step:
+### A permission that changes
+
+A permission that a client loses in the middle of its work is a rule or a step.
+The world of this scenario gives the producer a [principal of its own](#the-principals-of-a-world):
 
 ```yaml
-name: write-access-revoked
+name: orders-by-client
+configs:
+  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+principals:
+  - { principal: User:orders-producer, client.id: orders-producer }
+  - { principal: User:analytics, client.id: "analytics-*" }
+acls:
+  - { allow: ALL, resource: topic:orders., pattern: PREFIXED, principal: User:orders-producer }
+  - { allow: IDEMPOTENT_WRITE, resource: cluster, principal: User:orders-producer }
+  - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED, principal: User:analytics }
+  - { allow: READ, resource: group:analytics-, pattern: PREFIXED, principal: User:analytics }
+```
+
+```yaml
+name: producer-read-only
 title: The producer loses its right to write
 mode: sequence
 seed: 7
 steps:
   - name: healthy
     until: { calls: 20, selector: { api: Produce, topic: orders.eu } }
-  - name: revoked
+  - name: read-only
     arm:
       - selector: { api: Produce, topic: orders.eu }
-        action: { incident: acl-added, deny: WRITE, resource: topic }
+        action:
+          incident: acls-replaced
+          of: { principal: User:orders-producer }
+          acls:
+            - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED }
         trigger: { nth: 1 }
     until: { after: 30s }
   - name: restored
     arm:
       - selector: { api: Produce, topic: orders.eu }
-        action: { incident: acl-removed, deny: WRITE, resource: topic }
+        action:
+          incident: acls-replaced
+          of: { principal: User:orders-producer }
+          acls:
+            - { allow: ALL, resource: topic:orders., pattern: PREFIXED }
+            - { allow: IDEMPOTENT_WRITE, resource: cluster }
         trigger: { nth: 1 }
 ```
 
-The Produce that fires the first rule still passes, because an incident takes effect after its call.
-Every Produce after it is refused, and the producer reads the same from Metadata.
+The step `read-only` changes the World once, and the journal holds one entry for it.
+Its consequences say what changed: `ALL` on the topics and `IDEMPOTENT_WRITE` on the cluster went, and `READ` and `DESCRIBE` on the topics came.
+The Produce that fires the rule still passes, because an incident takes effect after its call.
+Every Produce of the producer after it is refused, and the producer reads the same from Metadata.
+The consumers that are `User:analytics` read on, although they share a machine with the producer.
 
 A [preset](lies-and-incidents.md#presets) leaves the name to the call, so one column of a pad grid serves every row:
 
 ```yaml
 name: revoke-write
 title: Deny writing to the topic
-incident: acl-added
+incident: acls-added
 deny: WRITE
 resource: topic
 ```
@@ -410,17 +597,64 @@ resource: topic
 ```yaml
 name: restore-write
 title: Allow writing to the topic again
-incident: acl-removed
+incident: acls-removed
 deny: WRITE
 resource: topic
 ```
 
 Both need a World with an authorizer, and they take away writing alone in an [open World](#an-open-world).
+Their bindings are for `User:*`, so they are about every client.
+
+A preset that replaces is one position of a switch.
+It leaves the same bindings whatever stood there before, so what a press leaves does not depend on the press before it.
+A press on the position that the switch already stands in changes nothing:
+its incident cannot happen, as every incident that would change nothing, and the World stays as it is.
+
+```yaml
+name: orders-producer-read-only
+title: The orders producer may only read
+incident: acls-replaced
+of: { principal: User:orders-producer }
+acls:
+  - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED }
+```
+
+```yaml
+name: orders-producer-full-access
+title: The orders producer may do everything with its topics
+incident: acls-replaced
+of: { principal: User:orders-producer }
+acls:
+  - { allow: ALL, resource: topic:orders., pattern: PREFIXED }
+  - { allow: IDEMPOTENT_WRITE, resource: cluster }
+```
+
+## What Kafka does not have
+
+The authorizer decides as Kafka's standard authorizer does, and every call is refused as a broker of Kafka refuses it.
+Three things here are GaslightMQ's own.
+
+| GaslightMQ's own | A cluster of Kafka |
+|---|---|
+| [The principals of a World](#the-principals-of-a-world): a principal that follows from a `client.id`. | Gives `User:ANONYMOUS` to every client of a listener that authenticates nobody, whatever its `client.id`. |
+| The three [incidents](#incidents): a set of bindings that changes in one step, and a replacement. | Changes its bindings through `CreateAcls` and `DeleteAcls` alone. Each answers for every binding and every filter by itself, and neither replaces. |
+| [What the authorizer answers a client](../architecture/control-plane.md#access) that is not there, and what decided it. | Tells each client its own authorized operations, and nothing about another client. |
+
+- **They change who a client is and when the bindings change, and never how the authorizer decides.**
+  A principal of a World is decided on as every principal is.
+  The World after an incident is one that `DeleteAcls` and `CreateAcls` could have left: what Kafka cannot do is get there in one step.
+- **A World without them is a cluster of Kafka with the same bindings.**
+  A World without `principals`, whose bindings came from its definition and from `CreateAcls` and `DeleteAcls`, answers every call as that cluster does.
+- **The comparison with a real cluster is about such a World.**
+  The [check that holds the authorizer to Kafka's](../architecture/backends.md#staying-faithful) puts the same bindings into a World and into a real cluster with plain listeners, where every client is `User:ANONYMOUS`.
+  It has nothing to compare a principal of a World with, and no incident to send to the real cluster.
+  The tests of the authorizer itself hold the principals of a World and the three incidents to this document.
 
 ## In front of a real cluster
 
-The Upstream backend rejects both incidents, as it [rejects every incident](../architecture/backends.md#capabilities).
+The Upstream backend rejects the three incidents, as it [rejects every incident](../architecture/backends.md#capabilities).
 A real cluster has its own authorizer, and whoever wants a permission to change there changes a binding of that cluster.
+It also says itself who its clients are: no proxy gives a client a principal.
 
 A proxy still refuses a call with `TOPIC_AUTHORIZATION_FAILED`, as a [refusal](lies-and-incidents.md#kinds-of-lies) with any error.
 That lie is one call wide, and the authorized operations in the answers of the real cluster contradict it.

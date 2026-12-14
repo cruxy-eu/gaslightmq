@@ -59,16 +59,18 @@ It answers [*who does this apply to?*](targeting.md#scope) for every rule of the
 - **A card arms and disarms its rule**, and a click opens the rule in the Rules view.
 - **A client that left keeps its column while a rule has its scope.**
   The column then shows no connection.
-- **The head of a column says what the cluster denies the client.**
-  In front of a broker with an [authorizer](acls.md), the board asks [what the authorizer lets the host of each client do](../architecture/control-plane.md#access).
+- **The head of a column says who the cluster takes the client for, and what it denies it.**
+  In front of a broker with an [authorizer](acls.md), the board asks [what the authorizer lets each client do](../architecture/control-plane.md#access), by its `client.id` and its host.
+  The head shows the principal of the answer: the one that [the World gives the `client.id`](acls.md#the-principals-of-a-world), or `User:ANONYMOUS`.
   For the topics and the groups that the client named, the head lists the operations that it may not do, such as `orders.eu`: no `WRITE`.
-  A click leads to the [bindings](#acls) of that topic or group in the World view.
+  A click leads to the [bindings](#acls) of that topic or group in the World view, and a click on the principal to the bindings that name it.
   The board asks again whenever the control plane says that the World changed.
   In front of a real cluster, and in front of a broker without an authorizer, the head says nothing about permissions.
-- **A permission belongs to a host, and a column to a `client.id`.**
-  A binding [tells clients apart by their host](acls.md#who-a-client-is), so the clients of one host are denied the same, and their columns say that they share it.
-  The board therefore adds no binding: a card is a rule, and a binding is none.
-  Whoever wants one client refused alone arms a refusal with the scope of its column, and that is a lie.
+- **A permission belongs to a principal and a host, and a column to a `client.id`.**
+  Columns whose clients are one principal on one host are denied the same, and they say that they share it.
+  In a World without principals, those are all the clients of one host.
+  The board adds no binding: a card is a rule, and a binding is none.
+  Whoever wants one client refused alone gives it a principal of its own in the world definition, or arms a refusal with the scope of its column, which is a lie.
 
 ### Brokers
 
@@ -152,27 +154,40 @@ It reads them with the [state of the World](../architecture/control-plane.md#the
   A binding shows its resource and how its pattern covers it, its principal, its host, its operation and its permission.
   A `DENY` stands in the colour of a failure.
   A binding whose resource the World does not have says that it waits for it.
-  A binding for a principal that no client can be says so: every client is `User:ANONYMOUS`.
+  A binding for a principal that the World gives to no client says so: its principal is neither `User:*` nor `User:ANONYMOUS`, and no entry of the [principals](acls.md#the-principals-of-a-world) names it.
+- **Beside the bindings, the view says who is who.**
+  It lists the principals of the World in the order of its definition, each with the `client.id` that makes a client it, and with the clients of the environment that are it now.
+  The clients that no entry holds stand under `User:ANONYMOUS`.
+  The view asks the control plane [who each client is](../architecture/control-plane.md#access), and holds no `client.id` against a pattern itself.
+  A World without principals says that every client is `User:ANONYMOUS`, and that a world gets its principals from its [definition](world.md#the-keys-of-a-world-definition): nothing in the UI adds one.
+  The list says that a `client.id` proves nothing, and that no cluster of Kafka has such a list.
 - **A topic and a group each show how many bindings cover them.**
   A click narrows the list to those, and each says whether it covers by the name, by a prefix or as `*`.
   The control plane names the bindings of each topic and group, so the view matches no pattern itself.
-- **Adding and removing a binding are incidents by hand.**
-  A form takes the permission, the operations, the resource, the pattern type, the principal and the host, with the defaults of a [written binding](acls.md#writing-a-binding), and applies "ACL added" once for each operation.
-  The menu of a topic and of a group opens the form with its resource filled in.
-  Every binding of the list has a button that applies "ACL removed".
+- **Adding and removing bindings are incidents by hand, and each is one incident.**
+  A form takes entries, each with the permission, the operations, the resource, the pattern type, the principal and the host, with the defaults of a [written binding](acls.md#writing-a-binding).
+  It applies one "ACLs added" with the set of all its entries, whatever the number of its operations.
+  The menu of a topic and of a group opens the form with its resource filled in, and the menu of a principal with its principal.
+  Every binding of the list has a button that applies "ACLs removed", and a selection of several bindings applies one for all of them.
   The broker decides whether either can happen, and the UI says why one could not.
   A cluster without an authorizer offers neither.
+- **Replacing the bindings of a principal or of a resource is one incident too.**
+  The menu of a principal, of a topic and of a group opens the bindings of that [scope](acls.md#the-scope-of-a-replacement) as one list that someone edits.
+  The view applies one "ACLs replaced" with the list as it then stands, and an empty list takes every binding of the scope away.
+  The answer says which bindings went and which came, and the view shows both.
+  The form says what its scope does not hold: the bindings for `User:*` under a principal, and the patterns that cover a topic without being its own.
 - **The view shows the cluster as one client sees it.**
-  A control picks a client of the environment, or takes a host that someone types.
+  A control picks a client of the environment, or a principal of the World with a host that someone types.
   Every topic and every group then shows the operations that this client may not do, and the header shows those on the cluster:
   they are [the authorized operations](../architecture/control-plane.md#access) that the broker would tell that client.
   A click on a denied operation asks the control plane why, and shows the binding that decided,
   or says that bindings cover the resource and none allows this client.
-- **A preset that adds or removes a binding plays like every incident.**
+- **A preset that adds, removes or replaces bindings plays like every incident.**
   It is a column of a [pad layout](#pad-layout) and a word of ⌘K, and the rule that fires it stands in the [Brokers](#brokers) column.
-  Disarming that rule leaves the binding where it is: the opposite incident takes it away.
-- **A saved world keeps the bindings.**
-  [*Save world*](world.md#saving-a-world) writes the ones that are there, and a seed from a recording writes none.
+  Disarming that rule leaves the bindings where they are: the opposite incident takes them away, or another replacement.
+  The editor of a preset and of a rule takes the set as a list of entries, and the scope of a replacement beside it.
+- **A saved world keeps the bindings and the principals.**
+  [*Save world*](world.md#saving-a-world) writes the bindings that are there and the principals of the definition, and a seed from a recording writes neither.
 
 ## Quick inject
 

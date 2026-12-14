@@ -18,6 +18,7 @@ A proxy in front of a real cluster has no World: the real cluster holds the trut
 | **Producer** | Producer ID, epoch and sequence numbers per partition, for idempotent producers. |
 | **Transaction** | Transactional ID, coordinator, state, partitions in the transaction. Not in the [first version](../README.md#first-version). |
 | **ACL binding** | Resource pattern, principal, host, operation and permission. The [authorizer](acls.md) of the cluster decides from the bindings, when the cluster has one. |
+| **Principal mapping** | Which `client.id` makes a client which [principal](acls.md#the-principals-of-a-world). It is GaslightMQ's own, and it stays as the definition wrote it. |
 
 The World is consistent by construction.
 Every call sees the same leaders, offsets, group state and permissions.
@@ -57,8 +58,9 @@ The broker adds such [consequences](lies-and-incidents.md#consequences) to the i
 | Log truncated | The log of the partition ends at the offset that the incident names, and the leader epoch is one higher. | The offset lies before the log start, or behind the end. |
 | Committed offset reset | The group has the offset that the incident names as its committed offset on the partition. | — |
 | Producer fenced | Nothing yet: it arrives with [transactions](../README.md#first-version). | Always. |
-| ACL added | The World has the [binding](acls.md#incidents) that the incident names. | The World has no authorizer, or it has the binding already. |
-| ACL removed | The binding that the incident names is gone. | The World has no authorizer, or it does not have the binding. |
+| ACLs added | The World has every [binding](acls.md#incidents) of the set that the incident holds. | The World has no authorizer, or it has every binding of the set already. |
+| ACLs removed | Every binding of the set is gone. | The World has no authorizer, or it has no binding of the set. |
+| ACLs replaced | The bindings of the [scope](acls.md#the-scope-of-a-replacement) that the incident names are the bindings of its set, and no other. | The World has no authorizer, or the bindings of the scope are those of the set already. |
 
 An incident also cannot happen when it names something that the World does not have: a broker, a topic, a partition or a group.
 A binding is the exception: it names a resource by its name, and [does not need it](acls.md#bindings).
@@ -613,6 +615,7 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `lists` | None. | The named lists that `{{pick}}` takes from. |
 | `topics` | None. | The topics that are there when the World starts. |
 | `groups` | None. | The consumer groups that are there when the World starts, each with its `name` and without a member. |
+| `principals` | None: every client is `User:ANONYMOUS`. | [Who the clients are](acls.md#the-principals-of-a-world) to the authorizer, by the `client.id` that each sends. |
 | `acls` | None. | The [ACL bindings](acls.md#writing-a-binding) that are there when the World starts. |
 
 | Key of a topic | Default | Says |
@@ -629,7 +632,8 @@ A world reads as the start of a World, or it does not read:
 a template that its file does not hold, a list that nobody names and a schema that a template does not fit are errors of the world,
 each with the path of its key.
 So is a world with `acls` whose cluster names no authorizer: nothing would decide from them, and every client could do what they deny.
-A binding may name a topic or a group that the definition does not have.
+A world with `principals` and no authorizer is one too: nothing would ask who a client is.
+A binding may name a topic or a group that the definition does not have, and a principal that `principals` gives to no client.
 
 A world whose cluster has an [authorizer](acls.md#the-authorizer) names it in its `configs`, and lists its bindings:
 
@@ -652,6 +656,26 @@ acls:
 
 The first three bindings [open the World](acls.md#an-open-world) to every client, and the last one takes writing to `payments.settled` away from all of them.
 
+A world that tells its clients apart says who they are, and its bindings name them:
+
+```yaml
+name: orders-by-client
+configs:
+  authorizer.class.name: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+principals:
+  - { principal: User:orders-producer, client.id: orders-producer }
+  - { principal: User:analytics, client.id: "analytics-*" }
+acls:
+  - { allow: ALL, resource: topic:orders., pattern: PREFIXED, principal: User:orders-producer }
+  - { allow: IDEMPOTENT_WRITE, resource: cluster, principal: User:orders-producer }
+  - { allow: [READ, DESCRIBE], resource: topic:orders., pattern: PREFIXED, principal: User:analytics }
+  - { allow: READ, resource: group:analytics-, pattern: PREFIXED, principal: User:analytics }
+```
+
+The client with the `client.id` `orders-producer` writes to the topics of `orders.`, and every client whose `client.id` starts with `analytics-` reads them.
+Every other client is `User:ANONYMOUS`, and no binding allows it anything.
+A cluster of Kafka has no `principals`: see [what Kafka does not have](acls.md#what-kafka-does-not-have).
+
 ### The start of a World
 
 A World starts as its definition says, and the rest follows from it.
@@ -671,7 +695,7 @@ A World starts as its definition says, and the rest follows from it.
 - **A group of the definition is empty**, and has its coordinator.
 - **No producer has an ID yet.**
   The first producer that asks gets the ID 0, the next one 1, and each starts at the epoch 0.
-- **The cluster has an authorizer when its `configs` name one**, and the bindings of `acls`.
+- **The cluster has an authorizer when its `configs` name one**, the bindings of `acls` and the principals of `principals`.
   A world without `authorizer.class.name` has none, and every client may do everything.
 
 ### The empty World
@@ -739,9 +763,9 @@ topics:
 - **The brokers are the ones that an answer to Metadata named**: the nodes of the cluster, and the replicas of its partitions.
   A recording without such an answer gives one broker node, as every world without `brokers` has.
 - **Everything else has its default**: the seed, and the properties of the cluster and of each topic.
-- **A seeded world has no authorizer and no binding.**
-  A recording shows which calls the cluster refused, and not the bindings that refused them.
-  Whoever wants them writes `acls` into the seeded definition.
+- **A seeded world has no authorizer, no binding and no principal.**
+  A recording shows which calls the cluster refused, and not the bindings that refused them, nor whom the cluster took each client for.
+  Whoever wants them writes them into the seeded definition.
 - **The records stay in the recording.**
   The topic names the [ID of the recording](../architecture/identity.md#recording-id), and the broker reads its records when the environment starts.
   A seed copies no record and writes no data file.
@@ -778,6 +802,7 @@ topics:
 | The properties of each topic, and where its records come from. | The state of the nodes, the leaders and their epochs. |
 | The groups that are there, by their names. | The members of a group, and its committed offsets. |
 | The [ACL bindings](acls.md#bindings) that are there, with the ones that clients and incidents added, and without the ones that they removed. | |
+| The [principals](acls.md#the-principals-of-a-world), as the definition wrote them. | |
 
 A saved world is a starting state, as every world definition is.
 The records that clients produced have [no home in a workspace yet](../open-questions.md#storage).
@@ -787,7 +812,7 @@ The records that clients produced have [no home in a workspace yet](../open-ques
 - **Every topic is written with its partitions and its replication**, as they are now, also where they are those of the cluster.
 - **A topic keeps where its records come from** while it is the topic of the definition.
   A topic that a client created under the name of one that someone deleted starts empty.
-- **The broker nodes and the lists are those of the definition**, as it wrote them: the nodes of a World never change, and the templates of its topics pick from the lists.
+- **The broker nodes, the lists and the principals are those of the definition**, as it wrote them: the nodes of a World never change, the templates of its topics pick from the lists, and nothing changes who a client is.
   The [empty World](#the-empty-world) saves with its one node.
 - **The bindings are written in one order**: by the kind of their resource, its name, the pattern type, the principal, the host and the permission.
   Bindings that differ in their operation alone are one entry, with the operations in the order of Kafka's codes for them.
