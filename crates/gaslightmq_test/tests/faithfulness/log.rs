@@ -425,6 +425,12 @@ async fn list_offsets_is_what_kafka_answers_at_every_version() -> anyhow::Result
         if version >= ListOffsets::ASKS_FOR_THE_LATEST_TIERED {
             timestamps.push(ListOffsets::LATEST_TIERED);
         }
+        // A timestamp that asks for something that the version does not know yet, and one that asks for nothing that
+        // any version knows.
+        if version < ListOffsets::ASKS_FOR_THE_MAX_TIMESTAMP {
+            timestamps.push(ListOffsets::MAX_TIMESTAMP);
+        }
+        timestamps.push(ListOffsets::NO_SUCH_SPECIAL_TIMESTAMP);
         for timestamp in timestamps {
             // A partition with records, and an empty one.
             for partition in [FIRST_PARTITION, SECOND_PARTITION] {
