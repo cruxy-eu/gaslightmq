@@ -159,7 +159,9 @@ impl Broker {
                     .with_config_source(entry.source)
             })
             .collect();
+        // A topic that was created has no error message at all, and not an empty one.
         Ok(CreatableTopicResult::default()
+            .with_error_message(None)
             .with_name(wire_name(&wanted.name))
             .with_topic_id(wire_topic_id(id).to_vec().try_into().unwrap_or_default())
             .with_num_partitions(i32::try_from(partitions).unwrap_or(i32::MAX))

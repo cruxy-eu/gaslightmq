@@ -10,12 +10,14 @@ use gaslightmq_control_api::clock::TimeSpan;
 use gaslightmq_test_kafka::{Answer, BrokerRequests, KafkaClusterError};
 use gaslightmq_wire::messages::api_versions_response::ApiVersion;
 use gaslightmq_wire::messages::{
-    ApiVersionsRequest, ApiVersionsResponse, FetchRequest, FetchResponse, MetadataRequest, MetadataResponse,
+    ApiVersionsRequest, ApiVersionsResponse, ConsumerGroupDescribeResponse, DeleteGroupsResponse, DeleteTopicsResponse,
+    DescribeConfigsResponse, DescribeGroupsResponse, FetchRequest, FetchResponse, ListGroupsResponse, MetadataRequest,
+    MetadataResponse, OffsetFetchResponse, ProduceResponse,
 };
 use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, StrBytes};
 use gaslightmq_wire::{Api, RecordBatches, ResponseError};
 
-use crate::requests::{Fetch, FindCoordinator, KnownTopic, Metadata};
+use crate::requests::{DescribeGroups, Fetch, FindCoordinator, InitProducerId, KnownTopic, Metadata};
 
 /// The version of `ApiVersions` at which a test learns what Kafka advertises: the first one that every client of
 /// Kafka 4 sends.
@@ -26,6 +28,18 @@ const METADATA_TO_LEARN_FROM: i16 = 12;
 
 /// The version of `FindCoordinator` at which a test learns whether a cluster has a coordinator for a group.
 const FIND_COORDINATOR_TO_LEARN_FROM: i16 = 4;
+
+/// The versions of `DescribeGroups` and of `InitProducerId` at which a test learns whether a cluster is ready for a
+/// group, and for a producer.
+const DESCRIBE_GROUPS_TO_LEARN_FROM: i16 = 5;
+const INIT_PRODUCER_ID_TO_LEARN_FROM: i16 = 4;
+
+/// What a coordinator answers while it is not ready for a group yet.
+const NOT_READY_YET: [ResponseError; 3] = [
+    ResponseError::NotCoordinator,
+    ResponseError::CoordinatorLoadInProgress,
+    ResponseError::CoordinatorNotAvailable,
+];
 
 /// How long a cluster gets until each of its brokers knows a topic that it just created, or forgot one that it just
 /// deleted: Kafka's `default.api.timeout.ms`.
@@ -246,7 +260,7 @@ impl Both {
     pub async fn ask<R>(&mut self, version: i16, request: &R) -> Each<Option<R::Response>>
     where
         R: KafkaRequest + Debug,
-        R::Response: Debug + 'static,
+        R::Response: Debug + Clone + 'static,
     {
         self.ask_each(
             version,
@@ -265,7 +279,7 @@ impl Both {
     pub async fn ask_each<R>(&mut self, version: i16, requests: Each<&R>) -> Each<Option<R::Response>>
     where
         R: KafkaRequest + Debug,
-        R::Response: Debug + 'static,
+        R::Response: Debug + Clone + 'static,
     {
         let (kafka, gaslight) = tokio::join!(
             self.kafka.asked.ask(version, requests.kafka),
@@ -284,7 +298,7 @@ impl Both {
     ) -> Each<Option<R::Response>>
     where
         R: KafkaRequest + Debug,
-        R::Response: Debug + 'static,
+        R::Response: Debug + Clone + 'static,
     {
         let requests = each.as_ref().map(write);
         self.ask_each(version, requests.as_ref()).await
@@ -304,7 +318,7 @@ impl Both {
     ) -> Each<Option<R::Response>>
     where
         R: KafkaRequest + Debug,
-        R::Response: Debug + 'static,
+        R::Response: Debug + Clone + 'static,
     {
         let requests = each.as_ref().map(write);
         let (mut kafka, mut gaslight) = tokio::join!(
@@ -419,7 +433,7 @@ impl Both {
     pub async fn ask_at_unknown_version<R>(&mut self, version: i16, request: &R) -> Each<Option<R::Response>>
     where
         R: KafkaRequest + Debug,
-        R::Response: Debug + 'static,
+        R::Response: Debug + Clone + 'static,
     {
         let (kafka, gaslight) = tokio::join!(
             self.kafka.asked.ask_at_unknown_version(version, request),
@@ -452,7 +466,7 @@ impl Both {
     /// Hold what the broker told against what Kafka told, about `what`.
     ///
     /// For a test that compares a part of two answers, such as the versions of the APIs that the broker speaks.
-    pub fn compare<T: Debug + 'static>(&mut self, what: &str, told: Each<&T>) {
+    pub fn compare<T: Debug + Clone + 'static>(&mut self, what: &str, told: Each<&T>) {
         let kafka = self.kafka.told(told.kafka);
         let gaslight = self.gaslight.told(told.gaslight);
         self.note(what, &kafka, &gaslight);
@@ -557,6 +571,25 @@ impl Both {
         Ok(())
     }
 
+    /// Wait until the real cluster hands out producer IDs.
+    ///
+    /// A broker of a real cluster gets its first block of producer IDs from the controller when the first producer
+    /// asks for one, and answers that it still loads until it has the block. The broker of GaslightMQ hands them
+    /// out at once, and one that does not is a deviation.
+    ///
+    /// # Errors
+    ///
+    /// When the real cluster does not get there within Kafka's `default.api.timeout.ms`.
+    pub async fn wait_for_producer_ids(&mut self) -> anyhow::Result<()> {
+        self.kafka.wait_for_producer_ids(DEFAULT_API_TIMEOUT).await?;
+        if let Err(unsettled) = self.gaslight.wait_for_producer_ids(NO_WAIT).await {
+            self.deviations.push(format!(
+                "Kafka hands out producer IDs, and the broker does not: {unsettled}"
+            ));
+        }
+        Ok(())
+    }
+
     /// The test passes when the broker answered everything as Kafka did.
     ///
     /// # Errors
@@ -590,7 +623,7 @@ impl Both {
     ) -> Each<Option<T>>
     where
         R: Debug,
-        T: Debug + 'static,
+        T: Debug + Clone + 'static,
     {
         let mut request = format!("{request:?}");
         if let Some((end, _)) = request.char_indices().nth(SHOWN_OF_A_REQUEST) {
@@ -683,15 +716,32 @@ impl Cluster {
 
     /// Wait until the cluster names a coordinator for `group`.
     async fn wait_for_coordinator(&self, group: &str, within: TimeSpan) -> anyhow::Result<()> {
-        let asked = FindCoordinator::of_groups(FIND_COORDINATOR_TO_LEARN_FROM, &[group]);
+        let find = FindCoordinator::of_groups(FIND_COORDINATOR_TO_LEARN_FROM, &[group]);
+        let describe = DescribeGroups::of(&[group]);
         let deadline = tokio::time::Instant::now() + within.duration();
         loop {
-            let answer = self.asked.ask(FIND_COORDINATOR_TO_LEARN_FROM, &asked).await?;
-            let found = answer
-                .response()
-                .is_some_and(|found| found.coordinators.iter().all(|coordinator| coordinator.error_code == 0));
-            if found {
-                return Ok(());
+            // The cluster names a coordinator once the topic of the coordinators exists, and that node takes the
+            // group a moment later: until then it answers that it does not coordinate it, or that it still loads.
+            let found = self.asked.ask(FIND_COORDINATOR_TO_LEARN_FROM, &find).await?.response();
+            let coordinator = found
+                .as_ref()
+                .and_then(|found| found.coordinators.first())
+                .filter(|coordinator| coordinator.error_code == 0)
+                .and_then(|coordinator| self.brokers.get(&coordinator.node_id.0));
+            if let Some(coordinator) = coordinator {
+                let described = BrokerRequests::to(*coordinator)
+                    .ask(DESCRIBE_GROUPS_TO_LEARN_FROM, &describe)
+                    .await?
+                    .response();
+                let ready = described.is_some_and(|described| {
+                    described
+                        .groups
+                        .iter()
+                        .all(|group| !NOT_READY_YET.map(|error| error.code()).contains(&group.error_code))
+                });
+                if ready {
+                    return Ok(());
+                }
             }
             anyhow::ensure!(
                 tokio::time::Instant::now() < deadline,
@@ -703,8 +753,27 @@ impl Cluster {
         }
     }
 
+    /// Wait until the cluster hands out producer IDs.
+    async fn wait_for_producer_ids(&self, within: TimeSpan) -> anyhow::Result<()> {
+        let asked = InitProducerId::of_a_new_producer();
+        let deadline = tokio::time::Instant::now() + within.duration();
+        loop {
+            let answer = self.asked.ask(INIT_PRODUCER_ID_TO_LEARN_FROM, &asked).await?;
+            if answer.response().is_some_and(|told| told.error_code == 0) {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the cluster of {} hands out no producer ID after {} ms",
+                self.asked.address(),
+                within.as_millis()
+            );
+            tokio::time::sleep(RETRY_BACKOFF.duration()).await;
+        }
+    }
+
     /// What the cluster did with a request, as text, without what [`DIFFERS`].
-    fn outcome<T: Debug + 'static>(&mut self, outcome: &Result<Answer<T>, KafkaClusterError>) -> String {
+    fn outcome<T: Debug + Clone + 'static>(&mut self, outcome: &Result<Answer<T>, KafkaClusterError>) -> String {
         match outcome {
             Ok(Answer::Response(response)) => self.told(response),
             Ok(Answer::ConnectionClosed) => "the connection closed without an answer".to_owned(),
@@ -718,7 +787,8 @@ impl Cluster {
     ///
     /// The record batches of a Fetch follow the answer, decoded: every record with its offset, its timestamp, its
     /// producer and its sequence number.
-    fn told<T: Debug + 'static>(&mut self, answer: &T) -> String {
+    fn told<T: Debug + Clone + 'static>(&mut self, answer: &T) -> String {
+        let answer = &in_one_order(answer);
         let mut text = format!("{answer:#?}\n");
         let any: &dyn Any = answer;
         if let Some(fetched) = any.downcast_ref::<FetchResponse>() {
@@ -825,6 +895,49 @@ impl Cluster {
         let next = self.made_up.keys().filter(|(known, _)| *known == kind).count() + 1;
         *self.made_up.entry((kind, id.to_owned())).or_insert(next)
     }
+}
+
+/// `answer` with what a broker of Kafka answers in no order put in one.
+///
+/// A broker keeps its topics, its groups and its properties in tables without an order, and answers some requests in
+/// the order of those tables: no client reads anything from it. They come by their names here, the brokers of a
+/// cluster by their IDs, the features of a cluster by their names, and the partitions that a Produce wrote by their
+/// numbers.
+fn in_one_order<T: Clone + 'static>(answer: &T) -> T {
+    let mut ordered = answer.clone();
+    let any: &mut dyn Any = &mut ordered;
+    if let Some(told) = any.downcast_mut::<MetadataResponse>() {
+        told.brokers.sort_by_key(|broker| broker.node_id.0);
+        told.topics.sort_by(|a, b| a.name.as_deref().cmp(&b.name.as_deref()));
+    } else if let Some(told) = any.downcast_mut::<ApiVersionsResponse>() {
+        told.supported_features
+            .sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+        told.finalized_features
+            .sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+    } else if let Some(told) = any.downcast_mut::<ProduceResponse>() {
+        told.responses.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+        for topic in &mut told.responses {
+            topic.partition_responses.sort_by_key(|partition| partition.index);
+        }
+    } else if let Some(told) = any.downcast_mut::<DeleteTopicsResponse>() {
+        told.responses.sort_by(|a, b| a.name.as_deref().cmp(&b.name.as_deref()));
+    } else if let Some(told) = any.downcast_mut::<DeleteGroupsResponse>() {
+        told.results
+            .sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str()));
+    } else if let Some(told) = any.downcast_mut::<DescribeGroupsResponse>() {
+        told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str()));
+    } else if let Some(told) = any.downcast_mut::<ConsumerGroupDescribeResponse>() {
+        told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str()));
+    } else if let Some(told) = any.downcast_mut::<ListGroupsResponse>() {
+        told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str()));
+    } else if let Some(told) = any.downcast_mut::<OffsetFetchResponse>() {
+        told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str()));
+    } else if let Some(told) = any.downcast_mut::<DescribeConfigsResponse>() {
+        for resource in &mut told.results {
+            resource.configs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+        }
+    }
+    ordered
 }
 
 /// The length of a UUID as text: `01234567-89ab-cdef-0123-456789abcdef`.

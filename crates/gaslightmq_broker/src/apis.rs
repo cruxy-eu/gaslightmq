@@ -1,6 +1,6 @@
 //! The APIs that the broker speaks, with the versions it advertises, and its answer to `ApiVersions`.
 
-use gaslightmq_wire::messages::api_versions_response::ApiVersion;
+use gaslightmq_wire::messages::api_versions_response::{ApiVersion, FinalizedFeatureKey, SupportedFeatureKey};
 use gaslightmq_wire::messages::{self, ApiKey, ApiVersionsRequest, ApiVersionsResponse};
 use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, VersionRange};
 use gaslightmq_wire::{Api, Request, Response, ResponseError};
@@ -194,10 +194,86 @@ pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
     };
     let invalid = api.version >= 3 && !(valid(&asked.client_software_name) && valid(&asked.client_software_version));
     let body = if invalid {
-        ApiVersionsResponse::default().with_error_code(ResponseError::InvalidRequest.code())
+        ApiVersionsResponse::default()
+            .with_error_code(ResponseError::InvalidRequest.code())
+            .with_finalized_features_epoch(NO_FEATURES_EPOCH)
     } else {
-        ApiVersionsResponse::default().with_api_keys(advertised())
-    }
-    .with_finalized_features_epoch(-1);
+        with_features(ApiVersionsResponse::default().with_api_keys(advertised()), api.version)
+    };
     request.response(&body).map_err(Unanswered::not_built)
+}
+
+/// A feature of a cluster of Kafka 4.4, as each of its brokers tells it in `ApiVersions`.
+struct Feature {
+    name: &'static str,
+    /// The lowest and the highest level that a broker supports.
+    supported: (i16, i16),
+    /// The level that a cluster finalizes when it is formatted with the defaults of that Kafka, or `None` for a
+    /// feature that such a cluster leaves at level 0, which no answer names.
+    finalized: Option<i16>,
+}
+
+/// The features of a cluster of Kafka 4.4 that was formatted with its defaults, as the real cluster of the tests
+/// tells them.
+///
+/// A client reads from them what the cluster can do beyond the versions of its APIs. The broker names them all, as
+/// a broker of Kafka does whatever its cluster is used for.
+const FEATURES: [Feature; 7] = [
+    feature("eligible.leader.replicas.version", (0, 1), Some(1)),
+    feature("group.version", (0, 1), Some(1)),
+    feature("kraft.version", (0, 1), None),
+    feature("metadata.version", (7, 33), Some(33)),
+    feature("share.version", (0, 2), Some(2)),
+    feature("streams.version", (0, 1), Some(1)),
+    feature("transaction.version", (0, 2), Some(2)),
+];
+
+const fn feature(name: &'static str, supported: (i16, i16), finalized: Option<i16>) -> Feature {
+    Feature {
+        name,
+        supported,
+        finalized,
+    }
+}
+
+/// The first version of `ApiVersions` that tells the features of the cluster, and the first that tells a feature
+/// whose lowest supported level is 0: an older client reads such a level as "not supported".
+const FEATURES_FROM: i16 = 3;
+const FEATURES_FROM_LEVEL_ZERO_FROM: i16 = 4;
+
+/// The epoch of the finalized features in an answer that tells none, and in the answer of the broker: a real cluster
+/// names the offset in its metadata log at which it finalized them, and a World starts with them.
+const NO_FEATURES_EPOCH: i64 = -1;
+const FEATURES_EPOCH: i64 = 0;
+
+/// `body` with the features of the cluster, as `version` of `ApiVersions` tells them.
+fn with_features(body: ApiVersionsResponse, version: i16) -> ApiVersionsResponse {
+    if version < FEATURES_FROM {
+        return body.with_finalized_features_epoch(NO_FEATURES_EPOCH);
+    }
+    let supported = FEATURES
+        .iter()
+        .filter(|feature| version >= FEATURES_FROM_LEVEL_ZERO_FROM || feature.supported.0 > 0)
+        .map(|feature| {
+            SupportedFeatureKey::default()
+                .with_name(feature.name.into())
+                .with_min_version(feature.supported.0)
+                .with_max_version(feature.supported.1)
+        })
+        .collect();
+    let finalized = FEATURES
+        .iter()
+        .filter_map(|feature| {
+            let level = feature.finalized?;
+            Some(
+                FinalizedFeatureKey::default()
+                    .with_name(feature.name.into())
+                    .with_min_version_level(level)
+                    .with_max_version_level(level),
+            )
+        })
+        .collect();
+    body.with_supported_features(supported)
+        .with_finalized_features(finalized)
+        .with_finalized_features_epoch(FEATURES_EPOCH)
 }
