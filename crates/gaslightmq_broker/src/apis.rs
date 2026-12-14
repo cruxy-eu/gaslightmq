@@ -5,6 +5,8 @@ use gaslightmq_wire::messages::{self, ApiKey, ApiVersionsRequest, ApiVersionsRes
 use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, VersionRange};
 use gaslightmq_wire::{Api, Request, Response, ResponseError};
 
+use gaslightmq_kernel::prelude::*;
+
 use crate::answer::Unanswered;
 
 /// The part of the broker that answers an API.
@@ -34,10 +36,14 @@ struct Spoken {
 /// connection, as every request at a version that the broker does not speak.
 const PRODUCE_ADVERTISED_FROM: i16 = 0;
 
+/// The first version of `ApiVersions` in which a client names the cluster and the node that it expects (KIP-1242),
+/// and the node ID of a client that names none.
+const EXPECTS_A_NODE_FROM: i16 = 5;
+const NO_NODE: i32 = -1;
+
 /// What a broker of Kafka 4.4 speaks for each API that the broker speaks.
 ///
-/// The broker speaks the versions that both Kafka and its codec have: Kafka 4.4 speaks some that the codec cannot
-/// write yet, such as `ApiVersions` v5.
+/// The broker speaks the versions that both Kafka and its codec have.
 const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::ApiVersions, 0, 5, Part::Cluster),
     spoken(ApiKey::Metadata, 0, 13, Part::Cluster),
@@ -165,7 +171,7 @@ pub(crate) fn part_of(api: Api) -> Option<Part> {
 /// A version that the broker does not know is answered with `UNSUPPORTED_VERSION` and the versions of `ApiVersions`
 /// that it knows, at version 0, which every client reads. A client that names its software in a way that Kafka does not take is
 /// answered with `INVALID_REQUEST`.
-pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
+pub(crate) fn api_versions(request: &Request, cluster_id: &str, node: BrokerId) -> Result<Response, Unanswered> {
     let api = request.api();
     let own = SPOKEN.iter().find(|spoken| spoken.key == ApiKey::ApiVersions);
     let Some((min, max)) = own.and_then(Spoken::answered) else {
@@ -192,13 +198,24 @@ pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
         let inner = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'.';
         bytes.first().is_some_and(edge) && bytes.last().is_some_and(edge) && bytes.iter().all(inner)
     };
-    let invalid = api.version >= 3 && !(valid(&asked.client_software_name) && valid(&asked.client_software_version));
-    let body = if invalid {
-        ApiVersionsResponse::default()
-            .with_error_code(ResponseError::InvalidRequest.code())
-            .with_finalized_features_epoch(NO_FEATURES_EPOCH)
+    let names_its_software =
+        api.version < 3 || (valid(&asked.client_software_name) && valid(&asked.client_software_version));
+    let expects_a_node = api.version >= EXPECTS_A_NODE_FROM && asked.cluster_id.is_some();
+    let names_a_node = api.version >= EXPECTS_A_NODE_FROM && asked.node_id != NO_NODE;
+    let error = if expects_a_node != names_a_node || !names_its_software {
+        Some(ResponseError::InvalidRequest)
+    } else if expects_a_node
+        && (asked.cluster_id.as_deref() != Some(cluster_id) || asked.node_id != BrokerId::to_wire(Some(node)))
+    {
+        Some(ResponseError::RebootstrapRequired)
     } else {
-        with_features(ApiVersionsResponse::default().with_api_keys(advertised()), api.version)
+        None
+    };
+    let body = match error {
+        Some(error) => ApiVersionsResponse::default()
+            .with_error_code(error.code())
+            .with_finalized_features_epoch(NO_FEATURES_EPOCH),
+        None => with_features(ApiVersionsResponse::default().with_api_keys(advertised()), api.version),
     };
     request.response(&body).map_err(Unanswered::not_built)
 }

@@ -500,7 +500,8 @@ impl Broker {
     fn answer(&mut self, node: BrokerId, holder: Holder, request: &Request) -> Result<Reply, Unanswered> {
         let api = request.api();
         if api.known() == Some(ApiKey::ApiVersions) {
-            return apis::api_versions(request).map(Reply::Now);
+            let cluster_id = self.world().cluster_id().to_string();
+            return apis::api_versions(request, &cluster_id, node).map(Reply::Now);
         }
         match apis::part_of(api) {
             Some(Part::Cluster) => self.answer_about_the_cluster(node, request).map(Reply::Now),
