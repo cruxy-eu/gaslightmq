@@ -498,7 +498,7 @@ A broker is only useful when clients cannot tell it from a real cluster.
 The tests of `test` hold a broker against a [real cluster](crates.md#a-real-cluster-in-a-test).
 The same requests go to both, for every API that the broker speaks, at every version that Kafka advertises and the codec writes, with the requests that Kafka refuses among them.
 The answers match, apart from what two real clusters would answer differently too: addresses, the IDs that a cluster makes up, and times.
-Both sides of that comparison share the codec, so [a check of its own](crates.md#the-definitions-of-kafka) holds the codec, and the versions that the broker advertises, to the definitions that Kafka generates its code from.
+Both sides of that comparison share the codec, so a fault that the codec makes the same way in both directions stays hidden from it.
 
 Two more checks keep it honest behind a proxy:
 
