@@ -144,7 +144,7 @@ See [the backend seam](crates.md#the-backend-seam).
 | Log truncated | ❌ | ✅ |
 | Partition added | ❌ | ✅ |
 | Topic deleted | ❌ | ✅ |
-| ACL added, ACL removed | ❌ | ✅ |
+| ACLs added, ACLs removed, ACLs replaced | ❌ | ✅ |
 | Records appended, virtual records | ❌ | ✅ |
 | Editable world state | ❌, read-only observation | ✅ |
 | Virtual clock | ❌, wall clock | ✅ |
@@ -371,6 +371,8 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   The broker has no TLS and no SASL, so a client that is configured for either does not connect.
   Every client is therefore the principal `User:ANONYMOUS`, as on a plain listener of Kafka,
   and a binding tells clients apart [by their host](../domains/acls.md#who-a-client-is).
+  A World can also give a principal to a `client.id`, which no cluster of Kafka does:
+  [the principals of a World](../domains/acls.md#the-principals-of-a-world) tell the clients of one host apart, and authenticate nobody.
 - **A request is answered by the node whose endpoint it arrived on.**
   A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
   and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
@@ -452,7 +454,11 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
 
 `super.users` is no property of the broker yet.
-Every client is the same principal, so it would name everyone or nobody: it [waits for authentication](../domains/acls.md#who-a-client-is).
+In a World without [principals](../domains/acls.md#the-principals-of-a-world), every client is the same principal, so it would name everyone or nobody.
+Whether it comes for the Worlds that have them is an [open question](../open-questions.md#backends).
+
+Who a client is has no property either.
+The [principals of a World](../domains/acls.md#the-principals-of-a-world) are a key of the world definition and no property of a broker, because Kafka has no such property: `DescribeConfigs` never names them.
 
 Nothing retains or compacts by itself.
 Records leave a log through a "records expired" incident or a `DeleteRecords` call, and in no other way.
@@ -499,6 +505,7 @@ Two checks keep it honest:
 A third check holds the authorizer to Kafka's.
 The same bindings go into a World and into a [real cluster with an authorizer](crates.md#a-real-cluster-in-a-test),
 the same requests go to both, and the answers agree: the error of every refusal, where it stands, and the authorized operations.
+That World has no principals, and no incident changes its bindings: both are [GaslightMQ's own](../domains/acls.md#what-kafka-does-not-have), and a real cluster has nothing to hold them against.
 
 ## Schema registry
 

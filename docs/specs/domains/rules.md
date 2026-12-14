@@ -153,16 +153,18 @@ A subject that the action leaves out comes from the call:
 | Broker | The broker endpoint the call arrived on. |
 | Groups | The `group` field. |
 | Transactional IDs | The `transactional.id` field. |
-| The resource of an [ACL binding](acls.md#incidents) | Its kind says which: `resource: topic` takes the topics of the rule's target, `resource: group` the `group` field, and `resource: transactional.id` the `transactional.id` field. |
+| The resource of an [ACL binding](acls.md#names-from-the-call) | Its kind says which: `resource: topic` takes the topics of the rule's target, `resource: group` the `group` field, and `resource: transactional.id` the `transactional.id` field. |
 
 Every subject the call offers gives one incident.
 A rule that targets three partitions of a Produce moves three leaders.
+An ACL incident is the exception: it holds a set of bindings, every name that the call offers goes into that set, and the firing is one incident.
 
 A call can offer no subject at all: a `Heartbeat` names no partition.
 The rule's trigger still agrees, but the rule does not fire, and no incident happens.
 The call counts as a match, the firing goes back to the [budget](#budgets),
 and the explanation names the missing subject.
 It does not say that the rule fired.
+An ACL incident does not fire either when one entry of its set finds no name on the call: its set is applied whole.
 
 ## Trigger
 
