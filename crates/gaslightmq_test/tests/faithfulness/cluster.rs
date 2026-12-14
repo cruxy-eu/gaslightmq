@@ -48,8 +48,53 @@ const TOPIC_PROPERTIES: [&str; 5] = [
     "retention.ms",
 ];
 
-/// A property of a topic that Kafka does not have.
+/// A property of a topic that Kafka does not have, and another one. Kafka keeps the properties of a request in a
+/// hash map, and so meets the other one first.
 const NO_SUCH_PROPERTY: &str = "no.such.property";
+const ANOTHER_UNKNOWN_PROPERTY: &str = "another.unknown.property";
+
+/// A topic that sets properties as a person writes them, and not as Kafka writes them back.
+const AUDIT: &str = "audit";
+
+/// Properties of a topic written otherwise than Kafka writes them back: a boolean in capitals, a number with zeros
+/// before it, a ratio without its fraction, a list with spaces, a list that names a word twice, replicas with a space
+/// between them, and the property that Kafka keeps to itself.
+const WRITTEN_OTHERWISE: [(&str, Option<&str>); 7] = [
+    ("preallocate", Some("TRUE")),
+    ("segment.index.bytes", Some("0010485760")),
+    ("min.cleanable.dirty.ratio", Some("1")),
+    ("cleanup.policy", Some("compact , delete")),
+    ("compression.type", Some(" gzip ")),
+    ("leader.replication.throttled.replicas", Some("0:1, 1:1")),
+    ("internal.segment.bytes", Some("1048576")),
+];
+
+/// The names of [`WRITTEN_OTHERWISE`].
+const WRITTEN_OTHERWISE_NAMES: [&str; 7] = [
+    "preallocate",
+    "segment.index.bytes",
+    "min.cleanable.dirty.ratio",
+    "cleanup.policy",
+    "compression.type",
+    "leader.replication.throttled.replicas",
+    "internal.segment.bytes",
+];
+
+/// Lists that Kafka takes although nobody would write them: the same word twice, and no word at all.
+const A_WORD_TWICE: &str = "delete,delete";
+const NO_WORD: &str = "";
+
+/// One unit more than the longest value that Kafka stores for a property.
+const TOO_LONG_A_VALUE: usize = 32_768;
+
+/// Text that is no ID of a broker.
+const NOT_A_BROKER_ID: &str = "one";
+
+/// A subscription to the metrics of clients that nobody made.
+const NO_SUCH_SUBSCRIPTION: &str = "no-such-subscription";
+
+/// The name that no group and no subscription has.
+const NO_NAME: &str = "";
 
 /// The properties of a broker that the broker of GaslightMQ has.
 const BROKER_PROPERTIES: [&str; 12] = [
@@ -236,10 +281,13 @@ async fn find_coordinator_is_what_kafka_answers_at_every_version() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "configs PR: from v5 Kafka lists every property of the created topic"]
 async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
-    let gaslight = GaslightMq::broker().start().await?;
+    let gaslight = GaslightMq::broker()
+        // The cluster of the test sets the delay and the retention itself, in the properties of its brokers.
+        .with_world(world! { configs: { group.initial.rebalance.delay.ms: 0, log.retention.ms: -1 } })
+        .start()
+        .await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     let latest_metadata = *both.versions_of::<MetadataRequest>()?.end();
 
@@ -249,6 +297,8 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
         let with_a_property = format!("with-a-property-by-v{version}");
         let placed = format!("placed-by-v{version}");
         let checked = format!("checked-by-v{version}");
+        let written_otherwise = format!("written-otherwise-by-v{version}");
+        let with_odd_lists = format!("with-odd-lists-by-v{version}");
 
         both.ask(version, &CreateTopics::of(vec![CreateTopics::topic(&created, 3, 1)]))
             .await;
@@ -267,6 +317,28 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
                 &with_a_property,
                 "retention.ms",
                 "60000",
+            )]),
+        )
+        .await;
+        // The answer tells a value as the client wrote it, and not as Kafka read it.
+        both.ask(
+            version,
+            &CreateTopics::of(vec![CreateTopics::topic_with_configs(
+                &written_otherwise,
+                1,
+                &WRITTEN_OTHERWISE,
+            )]),
+        )
+        .await;
+        both.ask(
+            version,
+            &CreateTopics::of(vec![CreateTopics::topic_with_configs(
+                &with_odd_lists,
+                1,
+                &[
+                    ("cleanup.policy", Some(A_WORD_TWICE)),
+                    ("follower.replication.throttled.replicas", Some(NO_WORD)),
+                ],
             )]),
         )
         .await;
@@ -290,11 +362,21 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
 
         both.wait_for_topic(&with_defaults, 1).await?;
         both.wait_for_topic(&with_a_property, 1).await?;
+        both.wait_for_topic(&written_otherwise, 1).await?;
+        both.wait_for_topic(&with_odd_lists, 1).await?;
         both.ask(
             latest_metadata,
             &Metadata::of_topics(
                 latest_metadata,
-                &[&created, &with_defaults, &with_a_property, &placed, &checked],
+                &[
+                    &created,
+                    &with_defaults,
+                    &with_a_property,
+                    &written_otherwise,
+                    &with_odd_lists,
+                    &placed,
+                    &checked,
+                ],
             ),
         )
         .await;
@@ -311,6 +393,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     let latest_metadata = *both.versions_of::<MetadataRequest>()?.end();
 
+    let too_long = "1".repeat(TOO_LONG_A_VALUE);
     for version in both.versions_of::<CreateTopicsRequest>()? {
         // What a cluster refuses, each for a reason of its own.
         let refused = format!("refused-by-v{version}");
@@ -323,6 +406,63 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
             CreateTopics::topic_with_config(&refused, "max.message.bytes", "many"),
             CreateTopics::topic_with_config(&refused, "min.insync.replicas", "0"),
             CreateTopics::topic_with_config(&refused, "message.timestamp.type", "SomeTime"),
+            // A value that does not read is shown as it was written, and one outside its bounds as Kafka read it.
+            CreateTopics::topic_with_config(&refused, "retention.ms", " soon "),
+            CreateTopics::topic_with_config(&refused, "segment.bytes", "0010"),
+            CreateTopics::topic_with_config(&refused, "min.cleanable.dirty.ratio", "2"),
+            CreateTopics::topic_with_config(&refused, "min.cleanable.dirty.ratio", "-1"),
+            CreateTopics::topic_with_config(&refused, "compression.gzip.level", "0"),
+            CreateTopics::topic_with_config(&refused, "preallocate", "yes"),
+            // The lists.
+            CreateTopics::topic_with_config(&refused, "cleanup.policy", "delete,shred"),
+            CreateTopics::topic_with_config(&refused, "cleanup.policy", "delete,,compact"),
+            CreateTopics::topic_with_config(&refused, "leader.replication.throttled.replicas", "0:1,two"),
+            // What the properties say together, and what the cluster cannot do.
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[
+                    ("min.compaction.lag.ms", Some("9")),
+                    ("max.compaction.lag.ms", Some("3")),
+                ],
+            ),
+            CreateTopics::topic_with_config(&refused, "remote.storage.enable", "true"),
+            // A property without a value, alone and beside others, and a value that is too long to store.
+            CreateTopics::topic_with_configs(&refused, 1, &[("retention.ms", None)]),
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[
+                    ("retention.ms", None),
+                    (NO_SUCH_PROPERTY, Some("1")),
+                    ("cleanup.policy", None),
+                ],
+            ),
+            CreateTopics::topic_with_config(&refused, "retention.ms", &too_long),
+            // The order of the checks: a value that is too long before a name, every name before any value, the
+            // names in the order of Kafka's hash map, the values in the order in which Kafka defines the properties,
+            // and the properties before the partitions.
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[(NO_SUCH_PROPERTY, Some("1")), ("retention.ms", Some(&too_long))],
+            ),
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[("retention.ms", Some("soon")), (NO_SUCH_PROPERTY, Some("1"))],
+            ),
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[(NO_SUCH_PROPERTY, Some("1")), (ANOTHER_UNKNOWN_PROPERTY, Some("1"))],
+            ),
+            CreateTopics::topic_with_configs(
+                &refused,
+                1,
+                &[("retention.ms", Some("soon")), ("segment.bytes", Some("soon"))],
+            ),
+            CreateTopics::topic_with_configs(&refused, 0, &[("retention.ms", Some("soon"))]),
             CreateTopics::topic_on(&refused, &[&[NO_SUCH_BROKER]]),
             CreateTopics::topic_on(&refused, &[&[ONLY_BROKER, ONLY_BROKER]]),
             CreateTopics::topic_on(&refused, &[&[]]),
@@ -462,7 +602,6 @@ async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::R
 }
 
 #[tokio::test]
-#[ignore = "configs PR: Kafka lists every property with its source, its synonyms and its documentation, and has other errors and texts"]
 async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -483,8 +622,12 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
         .await?;
     let gaslight = GaslightMq::broker()
         .with_world(world! {
-            // The cluster of the test sets the delay itself, in the properties of its brokers.
-            configs: { auto.create.topics.enable: false, group.initial.rebalance.delay.ms: 0 },
+            // The cluster of the test sets the delay and the retention itself, in the properties of its brokers.
+            configs: {
+                auto.create.topics.enable: false,
+                group.initial.rebalance.delay.ms: 0,
+                log.retention.ms: -1,
+            },
             topics: [
                 { name: (ORDERS), partitions: (ORDERS_PARTITIONS) },
                 {
@@ -500,6 +643,13 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
         .start()
         .await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    let latest_create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    both.hear(
+        latest_create,
+        &CreateTopics::of(vec![CreateTopics::topic_with_configs(AUDIT, 1, &WRITTEN_OTHERWISE)]),
+    )
+    .await?;
+    both.wait_for_topic(AUDIT, 1).await?;
 
     for version in both.versions_of::<DescribeConfigsRequest>()? {
         let mut asked = Vec::new();
@@ -508,13 +658,32 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
             asked.push(DescribeConfigs::of_topic_in_detail(version, topic, &TOPIC_PROPERTIES));
             asked.push(DescribeConfigs::of_every_property_of_topic(topic));
         }
+        // Kafka writes a value back as it read it, and not as the client wrote it.
+        asked.push(DescribeConfigs::of_topic_in_detail(
+            version,
+            AUDIT,
+            &WRITTEN_OTHERWISE_NAMES,
+        ));
+        asked.push(DescribeConfigs::of_every_property_of_topic(AUDIT));
         asked.push(DescribeConfigs::of_topic(ORDERS, &[NO_SUCH_PROPERTY]));
         asked.push(DescribeConfigs::of_topic(ORDERS, &[]));
         asked.push(DescribeConfigs::of_topic(NO_SUCH_TOPIC, &TOPIC_PROPERTIES));
         asked.push(DescribeConfigs::of_topic(NOT_A_TOPIC_NAME, &TOPIC_PROPERTIES));
         asked.push(DescribeConfigs::of_broker(ONLY_BROKER, &BROKER_PROPERTIES));
         asked.push(DescribeConfigs::of_broker(NO_SUCH_BROKER, &BROKER_PROPERTIES));
+        asked.push(DescribeConfigs::of_broker_named(NOT_A_BROKER_ID));
+        asked.push(DescribeConfigs::of_what_the_cluster_sets_for_every_broker());
+        // The resources that hold no property of a topic or of a broker: what Kafka refuses of them, and a
+        // subscription that nobody made, which has the defaults.
+        asked.push(DescribeConfigs::of_loggers_of_broker_named(NO_NAME));
+        asked.push(DescribeConfigs::of_loggers_of_broker_named(NOT_A_BROKER_ID));
+        asked.push(DescribeConfigs::of_loggers_of_broker_named(&NO_SUCH_BROKER.to_string()));
+        asked.push(DescribeConfigs::of_client_metrics(NO_NAME));
+        asked.push(DescribeConfigs::of_client_metrics(NO_SUCH_SUBSCRIPTION));
+        asked.push(DescribeConfigs::of_group(NO_NAME));
         asked.push(DescribeConfigs::of_no_such_resource(ORDERS));
+        // One resource of a type that Kafka does not have fails every resource of the request.
+        asked.push(DescribeConfigs::of_topic_and_no_such_resource(ORDERS));
         // A broker lists the properties of a resource in no order: they come by their names here. The properties
         // that one falls back to keep the order that the broker gives them, which is the order it falls back in.
         for request in asked {
