@@ -1,12 +1,19 @@
 //! Connections and listeners side by side, each with its own number.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use gaslightmq_field::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_listener::prelude::*;
+use tokio::net::TcpListener;
 
 use crate::support::{Client, Echo, WhoAmI, listen, on_a_free_port};
+
+/// Every address of the machine, on a free port, and how the address of a client on its own machine starts when
+/// it came over IPv4.
+const EVERY_ADDRESS: &str = "0.0.0.0:0";
+const IPV4_LOOPBACK: &str = "127.0.0.1:";
 
 #[tokio::test]
 async fn a_listener_on_port_zero_names_the_port_it_got() {
@@ -102,6 +109,35 @@ async fn listeners_with_numbers_of_their_own_count_apart() {
 
     assert!(client_of_one.ask(b"who am I").await.starts_with("#1 "));
     assert!(client_of_other.ask(b"who am I").await.starts_with("#1 "));
+}
+
+#[tokio::test]
+async fn a_listener_on_every_address_takes_a_client_of_either_family_and_names_the_one_of_ipv4_by_its_ipv4_address() {
+    let every_address = ListenerConfiguration::new(EVERY_ADDRESS.parse().expect("an address"), Endpoint::Bootstrap);
+    let listener = Listener::bind(every_address, ConnectionNumbers::new(), WhoAmI)
+        .await
+        .expect("a free port takes a listener");
+    let port = listener.address().port();
+    let mut over_ipv4 = Client::connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)).await;
+
+    let facts = over_ipv4.ask(b"who am I").await;
+
+    // The listener says what it was asked for, with the port that it got.
+    assert_eq!(listener.address().ip(), IpAddr::from(Ipv4Addr::UNSPECIFIED));
+    assert_eq!(facts, format!("#1 from {} to bootstrap", over_ipv4.address()));
+    assert!(over_ipv4.address().to_string().starts_with(IPV4_LOOPBACK), "{facts}");
+    // A machine without IPv6 has no `::1` to connect to, and its listener takes IPv4 alone.
+    if TcpListener::bind(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 0))
+        .await
+        .is_ok()
+    {
+        let mut over_ipv6 = Client::connect(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), port)).await;
+
+        assert_eq!(
+            over_ipv6.ask(b"who am I").await,
+            format!("#2 from {} to bootstrap", over_ipv6.address())
+        );
+    }
 }
 
 #[tokio::test]

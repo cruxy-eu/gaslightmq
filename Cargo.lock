@@ -2444,6 +2444,7 @@ dependencies = [
  "gaslightmq_kafka_client_api",
  "gaslightmq_kernel",
  "gaslightmq_wire",
+ "socket2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

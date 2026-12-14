@@ -188,8 +188,8 @@ pub(crate) struct EnvironmentFlags {
     /// in front of a real cluster, and `broker` in front of a broker.
     #[arg(long, env = "GMQ_NAME", value_name = "NAME", requires = BEHIND, conflicts_with = NAMES)]
     pub(crate) name: Option<EnvironmentName>,
-    /// Where clients connect first: the bootstrap listener of an environment without a file. Default:
-    /// `0.0.0.0:9092`.
+    /// Where clients connect first: the bootstrap listener of an environment without a file. `0.0.0.0` is every
+    /// address of the machine, IPv4 and IPv6, so a client reaches it as `localhost`. Default: `0.0.0.0:9092`.
     #[arg(long, env = "GMQ_LISTEN", value_name = "IP:PORT", requires = BEHIND, conflicts_with = NAMES)]
     pub(crate) listen: Option<ListenAddress>,
     /// Where the brokers listen in the proxy of an environment without a file: a range of ports, one for each

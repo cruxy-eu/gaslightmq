@@ -726,7 +726,9 @@ A process starts one environment or several.
 - **Listeners must not overlap.**
   The process refuses to start two environments that claim the same port.
   Two listeners claim the same port when they name it on the same address.
-  `0.0.0.0` stands for every IPv4 address, and `::` for every address, so they share a port with those.
+  `0.0.0.0` and `::` each stand for every address of the machine, IPv4 and IPv6, so they share a port with every address.
+  A listener on `0.0.0.0` takes both families, as the listener of a Kafka broker that names no host does, and IPv4 alone on a machine without IPv6.
+  A client on the machine therefore reaches it as `localhost`, whichever of `127.0.0.1` and `::1` that name gives it first.
   A built-in schema registry is a listener too.
 
 `gmq start` describes an environment without a file, when it names none: see [the flags of gmq](#the-flags-of-gmq).

@@ -15,6 +15,8 @@ sans_io_modules = ["configuration", "error", "numbers"]
 gaslightmq_clock.workspace = true
 gaslightmq_field.workspace = true
 gaslightmq_wire.workspace = true
+# One option of a socket that the runtime does not set: a socket of IPv6 that takes IPv4 too.
+socket2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "macros", "time"] }
 tracing.workspace = true

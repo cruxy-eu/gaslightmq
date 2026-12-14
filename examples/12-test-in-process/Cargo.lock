@@ -1122,6 +1122,7 @@ dependencies = [
  "gaslightmq_clock",
  "gaslightmq_field",
  "gaslightmq_wire",
+ "socket2",
  "thiserror",
  "tokio",
  "tracing",

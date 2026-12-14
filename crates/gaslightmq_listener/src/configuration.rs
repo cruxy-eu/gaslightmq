@@ -33,6 +33,8 @@ pub struct ListenerConfiguration {
     ///
     /// The address the listener accepts connections on.
     /// With port 0 the system picks a free port, and [`Listener::address`](crate::Listener::address) names it.
+    /// `0.0.0.0` is every address of the machine, of IPv4 and of IPv6, as a listener of Kafka without a host is:
+    /// a client then reaches the listener as `localhost`, whichever address that name gives it.
     pub address: SocketAddr,
     /// Ours. Required.
     ///
