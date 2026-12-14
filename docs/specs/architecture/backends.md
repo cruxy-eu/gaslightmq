@@ -375,9 +375,16 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A World can also give a principal to a `client.id`, which no cluster of Kafka does:
   [the principals of a World](../domains/acls.md#the-principals-of-a-world) tell the clients of one host apart, and authenticate nobody.
 - **A request is answered by the node whose endpoint it arrived on.**
-  A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
+  A Produce for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
   and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
-  No node serves a Fetch as a follower.
+- **A replica in sync serves the Fetch of a consumer.**
+  From version 11 of Fetch, a broker of Kafka answers a consumer from its own copy of the log, whether it leads the partition or follows it:
+  `KafkaApis.handleFetchRequest` gives such a Fetch the metadata of its client, and `FetchParams.fetchOnlyLeader` then lets a follower read.
+  The broker does the same on every node that holds a replica in sync with the leader.
+  It checks the leader epoch that the consumer knows first, as the leader does, and names no preferred replica:
+  Kafka names one only when `replica.selector.class` is set, which the broker does not have, and `client.rack` changes nothing without it.
+  Below version 11, and on a node without a replica, a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`.
+  A replica that fell out of sync refuses the same way: a World holds one log for a partition, so it cannot serve what a lagging replica of Kafka would, up to the high watermark that it last heard of.
 - **Records are record batches of the current format.**
   The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
   Before it appends, it checks what a broker of Kafka checks: the checksum, the size against `max.message.bytes`,
