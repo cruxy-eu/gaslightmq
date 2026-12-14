@@ -81,7 +81,8 @@ async fn a_client_from_the_future_learns_the_versions_from_the_answer_to_the_one
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     let asked = ApiVersions::asked_by(ApiVersions::NAMES_THE_CLIENT, CLIENT_SOFTWARE, CLIENT_SOFTWARE_VERSION);
 
-    // Both answer `UNSUPPORTED_VERSION` with the versions that they know, at version 0, which every client reads.
+    // Both answer `UNSUPPORTED_VERSION` with the versions of `ApiVersions` that they know, at version 0, which every
+    // client reads.
     let told = both.hear_at_unknown_version(VERSION_FROM_THE_FUTURE, &asked).await?;
     both.compare(
         "ApiVersions of a version from the future, for the APIs that the broker speaks",

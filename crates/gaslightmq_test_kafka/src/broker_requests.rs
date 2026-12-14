@@ -77,7 +77,8 @@ impl BrokerRequests {
     /// this Kafka knows, and written as the highest version that the codec has.
     ///
     /// A broker of Kafka answers an `ApiVersions` that it does not know with `UNSUPPORTED_VERSION` and the versions
-    /// that it does know, at version 0, and closes the connection of every other request that it does not know.
+    /// of `ApiVersions` that it does know, at version 0, and closes the connection of every other request that it
+    /// does not know.
     ///
     /// # Errors
     ///

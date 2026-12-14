@@ -162,8 +162,8 @@ pub(crate) fn part_of(api: Api) -> Option<Part> {
 
 /// The answer to `ApiVersions`.
 ///
-/// A version that the broker does not know is answered with `UNSUPPORTED_VERSION` and the versions that it knows, at
-/// version 0, which every client reads. A client that names its software in a way that Kafka does not take is
+/// A version that the broker does not know is answered with `UNSUPPORTED_VERSION` and the versions of `ApiVersions`
+/// that it knows, at version 0, which every client reads. A client that names its software in a way that Kafka does not take is
 /// answered with `INVALID_REQUEST`.
 pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
     let api = request.api();
@@ -174,9 +174,14 @@ pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
         });
     };
     if !(min..=max).contains(&api.version) {
+        // Kafka names one API in this answer: `ApiVersions` itself, which is all that the client needs to ask again.
+        let own_versions = advertised()
+            .into_iter()
+            .filter(|advertised| advertised.api_key == ApiKey::ApiVersions as i16)
+            .collect();
         let body = ApiVersionsResponse::default()
             .with_error_code(ResponseError::UnsupportedVersion.code())
-            .with_api_keys(advertised());
+            .with_api_keys(own_versions);
         return Response::new(Api::new(ApiKey::ApiVersions, 0), request.correlation_id(), &body)
             .map_err(Unanswered::not_built);
     }
