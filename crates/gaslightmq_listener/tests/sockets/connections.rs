@@ -141,6 +141,25 @@ async fn a_listener_on_every_address_takes_a_client_of_either_family_and_names_t
 }
 
 #[tokio::test]
+async fn a_port_of_every_address_that_another_listener_holds_takes_no_listener() {
+    let every_address = ListenerConfiguration::new(EVERY_ADDRESS.parse().expect("an address"), Endpoint::Bootstrap);
+    let listener = Listener::bind(every_address, ConnectionNumbers::new(), WhoAmI)
+        .await
+        .expect("a free port takes a listener");
+    let taken = ListenerConfiguration::new(listener.address(), Endpoint::Bootstrap);
+
+    let error = Listener::bind(taken, ConnectionNumbers::new(), WhoAmI)
+        .await
+        .unwrap_err();
+
+    // The second listener does not settle for the one family that might still be free: it says that the port is
+    // taken.
+    let ListenerError::CannotListen { address, reason } = &error;
+    assert_eq!(*address, listener.address());
+    assert!(reason.to_lowercase().contains("in use"), "{reason}");
+}
+
+#[tokio::test]
 async fn an_address_that_another_listener_holds_takes_no_listener() {
     let listener = listen(WhoAmI).await;
     let taken = ListenerConfiguration::new(listener.address(), Endpoint::Bootstrap);

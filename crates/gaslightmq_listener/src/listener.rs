@@ -138,26 +138,52 @@ const BACKLOG: u32 = 1024;
 ///
 /// The unspecified IPv4 address stands for every address of the machine, so its socket takes both families where
 /// the machine has IPv6, and IPv4 alone where it has none.
+///
+/// # Errors
+///
+/// What the system said, when the address takes no listener. A machine without IPv6 is no error, and a port that
+/// another socket holds is one: the listener never takes less than it was asked for without saying so.
 async fn listen_on(requested: SocketAddr) -> io::Result<TcpListener> {
     // `0.0.0.0` may be written as an IPv6 address that holds it.
-    if requested.ip().to_canonical().is_unspecified()
-        && requested.ip().to_canonical().is_ipv4()
-        && let Ok(socket) = listen_on_both_families(requested.port())
-    {
-        return Ok(socket);
+    let ip = requested.ip().to_canonical();
+    if ip.is_ipv4() && ip.is_unspecified() {
+        match socket_of_both_families() {
+            BothFamilies::Socket(socket) => match listen_on_every_address(socket, requested.port()) {
+                // The machine has the family, and no address of it: IPv6 is switched off.
+                Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => {}
+                listening => return listening,
+            },
+            BothFamilies::NoIpv6 => {}
+        }
     }
     TcpListener::bind(requested).await
 }
 
-/// Opens one socket on `port` that accepts connections over IPv6 and over IPv4, on every address of the machine.
+/// A socket that takes connections over IPv6 and over IPv4, or the answer of a machine that has none.
+enum BothFamilies {
+    Socket(TcpSocket),
+    /// The machine opens no socket of IPv6, or none that takes IPv4 too.
+    NoIpv6,
+}
+
+/// A socket of IPv6 that takes IPv4 too, which is bound to nothing yet.
+fn socket_of_both_families() -> BothFamilies {
+    let Ok(socket) = TcpSocket::new_v6() else {
+        return BothFamilies::NoIpv6;
+    };
+    // Some systems give a socket of IPv6 that family alone unless it asks for both, and some never give both.
+    match SockRef::from(&socket).set_only_v6(false) {
+        Ok(()) => BothFamilies::Socket(socket),
+        Err(_) => BothFamilies::NoIpv6,
+    }
+}
+
+/// Listens with `socket` on `port` of every address of the machine.
 ///
 /// # Errors
 ///
-/// What the system said, when the machine has no IPv6, or the port takes no such socket.
-fn listen_on_both_families(port: u16) -> io::Result<TcpListener> {
-    let socket = TcpSocket::new_v6()?;
-    // Some systems give a socket of IPv6 that family alone unless it asks for both.
-    SockRef::from(&socket).set_only_v6(false)?;
+/// What the system said: another socket holds the port, or the machine has no address of IPv6.
+fn listen_on_every_address(socket: TcpSocket, port: u16) -> io::Result<TcpListener> {
     // A listener that closed frees its port at once, as a socket that the runtime opens by itself does.
     #[cfg(not(windows))]
     socket.set_reuseaddr(true)?;
