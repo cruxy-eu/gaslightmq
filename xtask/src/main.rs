@@ -6,6 +6,9 @@
 //! `cargo xtask --wasm-packages` runs no check.
 //! It prints the crates that compile to WebAssembly, as the `--package` arguments of a cargo command.
 //!
+//! `cargo xtask --refresh-kafka 4.4.0` runs no check: it fetches Kafka's definitions of its protocol at that tag into
+//! `xtask/kafka/`, which the `kafka-parity` check reads.
+//!
 //! `cargo xtask --list` runs no check either.
 //! It prints every check as a JSON array of `{"name": …, "title": …}`, from which CI makes a job per check.
 
@@ -20,6 +23,10 @@ mod error_messages;
 mod error_types;
 mod exhaustive_errors;
 mod internal_crates;
+mod kafka_definitions;
+mod kafka_parity;
+mod kafka_refresh;
+mod kafka_sample;
 mod manifest;
 mod no_c;
 mod sans_io;
@@ -44,6 +51,9 @@ const WASM_PACKAGES: &str = "--wasm-packages";
 
 /// The argument that asks for the list of checks, instead of a check.
 const LIST: &str = "--list";
+
+/// The argument that asks to fetch Kafka's definitions of its protocol at the tag that follows it, instead of a check.
+const REFRESH_KAFKA: &str = "--refresh-kafka";
 
 /// One check, by the name it has on the command line.
 #[derive(Clone, Copy)]
@@ -84,10 +94,12 @@ enum Check {
     UiTokens,
     /// The theme of the UI gives every colour token a dark and a light value, both in OKLCH.
     UiTheme,
+    /// The codec and the broker follow Kafka's own definitions of its protocol.
+    KafkaParity,
 }
 
 impl Check {
-    const ALL: [Check; 18] = [
+    const ALL: [Check; 19] = [
         Check::Dependencies,
         Check::CrateNames,
         Check::WasmBoundary,
@@ -106,6 +118,7 @@ impl Check {
         Check::NoC,
         Check::UiTokens,
         Check::UiTheme,
+        Check::KafkaParity,
     ];
 
     fn name(self) -> &'static str {
@@ -128,6 +141,7 @@ impl Check {
             Check::NoC => "no-c",
             Check::UiTokens => "ui-tokens",
             Check::UiTheme => "ui-theme",
+            Check::KafkaParity => "kafka-parity",
         }
     }
 
@@ -152,6 +166,7 @@ impl Check {
             Check::NoC => "what ships compiles no unlisted C",
             Check::UiTokens => "the UI styles with theme tokens only",
             Check::UiTheme => "every theme token in OKLCH, dark and light",
+            Check::KafkaParity => "the codec and the broker follow Kafka's definitions",
         }
     }
 
@@ -231,6 +246,7 @@ impl Check {
                 let violations = ui_theme::violations(&workspace.root).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
+            Check::KafkaParity => kafka_parity::violations(&workspace.root).map_err(|error| error.to_string()),
         }
     }
 }
@@ -275,6 +291,23 @@ fn main() -> ExitCode {
     if arguments == [LIST] {
         println!("{}", list());
         return ExitCode::SUCCESS;
+    }
+    if let [refresh, tag] = arguments.as_slice()
+        && refresh == REFRESH_KAFKA
+    {
+        let refreshed = Workspace::load()
+            .map_err(|error| error.to_string())
+            .and_then(|workspace| kafka_refresh::refresh(&workspace.root, tag).map_err(|error| error.to_string()));
+        return match refreshed {
+            Ok(held) => {
+                println!("{held}");
+                ExitCode::SUCCESS
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::from(2)
+            }
+        };
     }
     if arguments == [WASM_PACKAGES] {
         return match wasm_packages() {

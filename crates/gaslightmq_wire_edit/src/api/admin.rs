@@ -19,8 +19,9 @@ use gaslightmq_wire::messages::{
     DescribeConfigsRequest, DescribeConfigsResponse, DescribeLogDirsRequest, DescribeLogDirsResponse,
     DescribeTopicPartitionsRequest, DescribeTopicPartitionsResponse, ElectLeadersRequest, ElectLeadersResponse,
     GetTelemetrySubscriptionsRequest, IncrementalAlterConfigsRequest, IncrementalAlterConfigsResponse,
-    ListConfigResourcesRequest, ListPartitionReassignmentsRequest, PushTelemetryRequest, UpdateFeaturesRequest,
-    UpdateFeaturesResponse, alter_client_quotas_response, alter_configs_response, incremental_alter_configs_response,
+    ListConfigResourcesRequest, ListPartitionReassignmentsRequest, PushTelemetryRequest, UnregisterControllerRequest,
+    UpdateFeaturesRequest, UpdateFeaturesResponse, alter_client_quotas_response, alter_configs_response,
+    incremental_alter_configs_response,
 };
 
 use super::fails_as_a_whole;
@@ -34,6 +35,7 @@ fails_as_a_whole!(
     ListConfigResourcesRequest,
     ListPartitionReassignmentsRequest,
     PushTelemetryRequest,
+    UnregisterControllerRequest,
 );
 
 impl Editable for DescribeConfigsRequest {

@@ -19,6 +19,7 @@ mod log;
 mod offsets;
 mod security;
 mod share_groups;
+mod streams_groups;
 mod topics;
 mod transactions;
 

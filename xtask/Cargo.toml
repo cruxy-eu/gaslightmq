@@ -9,9 +9,20 @@ publish = false
 workspace = true
 
 [dependencies]
+# Only the `kafka-parity` check names these: it asks a broker in its own process which versions it advertises, and
+# has the codec read and write samples of the messages that Kafka defines.
+gaslightmq_backend.workspace = true
+gaslightmq_broker.workspace = true
+gaslightmq_call.workspace = true
+gaslightmq_field.workspace = true
+gaslightmq_kernel.workspace = true
+gaslightmq_wire.workspace = true
+gaslightmq_world.workspace = true
+bytes.workspace = true
 proc-macro2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
+sha2.workspace = true
 syn.workspace = true
 thiserror.workspace = true
