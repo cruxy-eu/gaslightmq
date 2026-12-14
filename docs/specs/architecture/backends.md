@@ -366,7 +366,7 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   The broker has [no answer for that call](#answers), and none will come:
   the session closes, and records that the backend closed it.
   `ApiVersions` is the exception, as in Kafka: a version that the broker does not know is answered with
-  `UNSUPPORTED_VERSION` and the versions that it does know.
+  `UNSUPPORTED_VERSION` and the versions of `ApiVersions` that it does know, so the client asks again at one of them.
 - **The listeners speak plain Kafka.**
   The broker has no TLS and no SASL, so a client that is configured for either does not connect.
   Every client is therefore the principal `User:ANONYMOUS`, as on a plain listener of Kafka,
@@ -494,7 +494,13 @@ the broker, the proxy in front of it, its rules, its scenario and its journal re
 ### Staying faithful
 
 A broker is only useful when clients cannot tell it from a real cluster.
-Two checks keep it honest:
+
+The tests of `test` hold a broker against a [real cluster](crates.md#a-real-cluster-in-a-test).
+The same requests go to both, for every API that the broker speaks, at every version that Kafka advertises and the codec writes, with the requests that Kafka refuses among them.
+The answers match, apart from what two real clusters would answer differently too: addresses, the IDs that a cluster makes up, and times.
+Both sides of that comparison share the codec, so a fault that the codec makes the same way in both directions stays hidden from it.
+
+Two more checks keep it honest behind a proxy:
 
 - A scenario that only uses lies gives the same verdicts
   in front of a real cluster and in front of a broker.

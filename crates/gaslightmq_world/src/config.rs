@@ -311,6 +311,8 @@ enum Kind {
         min: i64,
         max: i64,
     },
+    /// A level of gzip: 1 to 9, or -1 for the default of the library.
+    GzipLevel,
     /// A whole number of 64 bits, at least `min`.
     Long {
         min: i64,
@@ -333,7 +335,7 @@ impl Kind {
     fn config_type(self) -> ConfigType {
         match self {
             Kind::Boolean => ConfigType::Boolean,
-            Kind::Int { .. } => ConfigType::Int,
+            Kind::Int { .. } | Kind::GzipLevel => ConfigType::Int,
             Kind::Long { .. } => ConfigType::Long,
             Kind::Double { .. } => ConfigType::Double,
             Kind::OneOf(_) => ConfigType::String,
@@ -351,6 +353,11 @@ impl Kind {
                 Ok(number) if i64::from(number) < min => Some(format!("Value must be at least {min}")),
                 Ok(number) if i64::from(number) > max => Some(format!("Value must be no more than {max}")),
                 Ok(_) => None,
+            },
+            Kind::GzipLevel => match value.parse::<i32>() {
+                Err(_) => Some("Not a number of type INT".to_owned()),
+                Ok(-1 | 1..=9) => None,
+                Ok(_) => Some("Value must be between 1 and 9 or equal to -1".to_owned()),
             },
             Kind::Long { min } => match value.parse::<i64>() {
                 Err(_) => Some("Not a number of type LONG".to_owned()),
@@ -386,9 +393,9 @@ impl Kind {
 }
 
 /// The properties of a topic of Kafka 4.4 that the World keeps and does not act on, with the values that Kafka takes.
-const KEPT: [(&str, Kind); 29] = [
+const KEPT: [(&str, Kind); 34] = [
     ("cleanup.policy", Kind::ListOf(&["compact", "delete"])),
-    ("compression.gzip.level", Kind::Int { min: -1, max: 9 }),
+    ("compression.gzip.level", Kind::GzipLevel),
     ("compression.lz4.level", Kind::Int { min: 1, max: 17 }),
     (
         "compression.type",
@@ -396,6 +403,7 @@ const KEPT: [(&str, Kind); 29] = [
     ),
     ("compression.zstd.level", Kind::Int { min: -131_072, max: 22 }),
     ("delete.retention.ms", Kind::Long { min: 0 }),
+    ("errors.deadletterqueue.group.enable", Kind::Boolean),
     ("file.delete.delay.ms", Kind::Long { min: 0 }),
     ("flush.messages", Kind::Long { min: 1 }),
     ("flush.ms", Kind::Long { min: 0 }),
@@ -411,11 +419,21 @@ const KEPT: [(&str, Kind); 29] = [
     ("local.retention.bytes", Kind::Long { min: -2 }),
     ("local.retention.ms", Kind::Long { min: -2 }),
     ("max.compaction.lag.ms", Kind::Long { min: 1 }),
+    (
+        "max.decompressed.message.bytes",
+        Kind::Int {
+            min: 1,
+            // Kafka's `Records.SOFT_MAX_ARRAY_LENGTH`: the longest array that every Java runtime allocates.
+            max: i32::MAX as i64 - 8,
+        },
+    ),
     ("message.timestamp.after.max.ms", Kind::Long { min: 0 }),
     ("message.timestamp.before.max.ms", Kind::Long { min: 0 }),
     ("min.cleanable.dirty.ratio", Kind::Double { min: 0.0, max: 1.0 }),
     ("min.compaction.lag.ms", Kind::Long { min: 0 }),
     ("preallocate", Kind::Boolean),
+    ("remote.copy.lag.bytes", Kind::Long { min: -1 }),
+    ("remote.copy.lag.ms", Kind::Long { min: -1 }),
     ("remote.log.copy.disable", Kind::Boolean),
     ("remote.log.delete.on.disable", Kind::Boolean),
     ("remote.storage.enable", Kind::Boolean),
@@ -437,6 +455,7 @@ const KEPT: [(&str, Kind); 29] = [
     ),
     ("segment.jitter.ms", Kind::Long { min: 0 }),
     ("segment.ms", Kind::Long { min: 1 }),
+    ("unclean.leader.election.enable", Kind::Boolean),
 ];
 
 /// The kind of a property that the World keeps, by its name.
