@@ -161,6 +161,8 @@ After an incident, every call and every client sees the same new world.
 | Log truncated | A partition's end offset moves back, as after an unclean leader election. |
 | Committed offset reset | A group's committed offset on a partition changes. |
 | Producer fenced | A transactional producer's epoch is bumped. |
+| ACL added | The cluster gets an [ACL binding](acls.md#incidents), and its authorizer decides with it. |
+| ACL removed | An ACL binding of the cluster is gone. |
 
 Incidents describe the cluster, not one call.
 A rule can still fire an incident in reaction to a call:
@@ -208,6 +210,12 @@ A progress lie that answers a Fetch with `OFFSET_OUT_OF_RANGE` is an example.
 The client asks `ListOffsets` for the earliest offset, gets the truth,
 seeks to it and receives the same lie again, forever.
 
+A permission is another example.
+A refusal that answers a Produce with `TOPIC_AUTHORIZATION_FAILED` leaves every other answer as it was:
+Metadata and `DescribeTopicPartitions` still say that the client may write.
+An "ACL added" incident that denies `WRITE` changes the [authorizer's](acls.md) answer for every call,
+and for the authorized operations that those answers name.
+
 Use a lie for what a client sees once: an error, a delay, a corrupted batch.
 Use an incident when the client must keep believing it across calls and APIs:
 "records expired" moves the log start offset for Fetch and `ListOffsets` alike.
@@ -240,6 +248,13 @@ error: NOT_LEADER_OR_FOLLOWER
 ```yaml
 name: leader-election
 incident: leader-moves
+```
+
+```yaml
+name: revoke-write
+incident: acl-added
+deny: WRITE
+resource: topic
 ```
 
 Pad grid columns, ⌘K suggestions and rule editors all offer presets.

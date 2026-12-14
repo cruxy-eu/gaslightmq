@@ -144,6 +144,7 @@ See [the backend seam](crates.md#the-backend-seam).
 | Log truncated | ❌ | ✅ |
 | Partition added | ❌ | ✅ |
 | Topic deleted | ❌ | ✅ |
+| ACL added, ACL removed | ❌ | ✅ |
 | Records appended, virtual records | ❌ | ✅ |
 | Editable world state | ❌, read-only observation | ✅ |
 | Virtual clock | ❌, wall clock | ✅ |
@@ -304,8 +305,9 @@ It answers at once, or later when a wait ends.
 
 The broker answers from its World.
 It implements the Kafka protocol against the World's state:
-appending records, serving fetches from stored and [virtual records](../domains/world.md#records), tracking idempotent producers
-and running the group protocol, classic and consumer.
+appending records, serving fetches from stored and [virtual records](../domains/world.md#records), tracking idempotent producers,
+running the group protocol, classic and consumer,
+and asking the [authorizer](../domains/acls.md) of the World what each client may do.
 
 The broker applies incidents directly to the World,
 so every call and every client sees one consistent state.
@@ -344,10 +346,19 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
 | Groups, classic protocol | `JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup` |
 | Groups, consumer protocol | `ConsumerGroupHeartbeat`, `ConsumerGroupDescribe` |
 | Groups, both protocols | `OffsetCommit`, `OffsetFetch`, `DescribeGroups`, `ListGroups`, `DeleteGroups` |
+| ACLs | `DescribeAcls`, `CreateAcls`, `DeleteAcls` |
 
 - **It advertises what it speaks, and nothing else.**
   A client reads from `ApiVersions` that the rest is not there:
-  transactions, SASL, ACLs, quotas, changes of a configuration, share groups and client telemetry.
+  transactions, SASL, quotas, changes of a configuration, share groups and client telemetry.
+- **It advertises the ACL APIs with and without an authorizer.**
+  A broker of Kafka advertises them whether it has an authorizer or not, and answers them with `SECURITY_DISABLED` when it has none.
+  The broker does the same, so `ApiVersions` is the same for every World, and a client learns from the answer of the call that the cluster checks nothing.
+  See [the ACL APIs](../domains/acls.md#the-acl-apis).
+- **It asks its authorizer before anything else.**
+  A World with an [authorizer](../domains/acls.md#the-authorizer) refuses what its bindings do not allow, with the error and in the place that a broker of Kafka refuses it.
+  [What each call needs](../domains/acls.md#what-each-call-needs) lists the APIs above, one by one.
+  The [authorized operations](../domains/acls.md#authorized-operations) that an answer names come from the same authorizer.
 - **A client that is too old for that Kafka is too old for the broker.**
   It finds no version of an API in common, as it would against the real cluster.
 - **A request that the broker does not speak ends the connection.**
@@ -358,6 +369,8 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   `UNSUPPORTED_VERSION` and the versions that it does know.
 - **The listeners speak plain Kafka.**
   The broker has no TLS and no SASL, so a client that is configured for either does not connect.
+  Every client is therefore the principal `User:ANONYMOUS`, as on a plain listener of Kafka,
+  and a binding tells clients apart [by their host](../domains/acls.md#who-a-client-is).
 - **A request is answered by the node whose endpoint it arrived on.**
   A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
   and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
@@ -429,12 +442,17 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `group.consumer.heartbeat.interval.ms` | `5000` | Tells a member of the consumer protocol to send a heartbeat that often. |
 | `group.consumer.migration.policy` | `bidirectional` | Lets a group with members of one protocol take a member of the other: `upgrade` turns a classic group into a consumer group when a member of the consumer protocol joins, `downgrade` turns it back when its last member of the consumer protocol leaves, `bidirectional` does both and `disabled` neither. |
 | `group.consumer.assignors` | `uniform,range` | Lets a member of the consumer protocol ask for these assignors, and assigns the partitions of a group whose members ask for none with the first. |
+| `authorizer.class.name` | Empty: no authorizer. | Has an [authorizer](../domains/acls.md#the-authorizer) when it names Kafka's standard one, `org.apache.kafka.metadata.authorizer.StandardAuthorizer`, and takes no other name. |
+| `allow.everyone.if.no.acl.found` | `false` | Lets every client do everything with a resource that [no binding covers](../domains/acls.md#the-decision). It does nothing without an authorizer. |
 
 | Property of a topic | Default | The broker |
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
 | `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. |
 | `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+
+`super.users` is no property of the broker yet.
+Every client is the same principal, so it would name everyone or nobody: it [waits for authentication](../domains/acls.md#who-a-client-is).
 
 Nothing retains or compacts by itself.
 Records leave a log through a "records expired" incident or a `DeleteRecords` call, and in no other way.
@@ -477,6 +495,10 @@ Two checks keep it honest:
 - A proxy reaches a broker over TCP as well.
   `gmq start --upstream` can point at the listeners of a `gmq start --simulated`.
   The verdicts match the ones from the function-call path.
+
+A third check holds the authorizer to Kafka's.
+The same bindings go into a World and into a [real cluster with an authorizer](crates.md#a-real-cluster-in-a-test),
+the same requests go to both, and the answers agree: the error of every refusal, where it stands, and the authorized operations.
 
 ## Schema registry
 

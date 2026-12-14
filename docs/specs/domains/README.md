@@ -12,8 +12,10 @@ and the concepts it owns.
 | [Scenarios](scenarios.md) | Scenario, Mode, Step, Live set, Capture |
 | [Observation](observation.md) | Call, Verdict, Explanation, Recording, Journal, Index, Facet |
 | [World](world.md) | Cluster, Broker node, Topic, Partition, Group, Producer, Transaction, Record source, Virtual record, Template, Seeding |
+| [ACLs](acls.md) | Authorizer, Binding, Resource pattern, Principal, Operation, Permission |
 | [Control surfaces](control-surfaces.md) | View, Pad layout, Layer |
 
+ACLs belong to the World district, and have a document of their own.
 Backend, Capability and Overlay belong to [backends](../architecture/backends.md).
 Proxy, Broker and Host belong to the [architecture](../architecture/README.md#instances-and-processes).
 The Clock belongs to the [engine](../architecture/README.md#clock).
@@ -24,7 +26,9 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 | Term | Meaning |
 |---|---|
 | **Action** | What a rule does when it fires: tell a lie or cause an incident. |
+| **Authorizer** | The part of a broker that decides what a client may do, from the ACL bindings of its World. A World has one, or none. |
 | **Backend** | What answers a call after a proxy's session: a real cluster (Upstream) or a broker in the same process (Simulated). |
+| **Binding** | One ACL of Kafka in a World: a resource pattern, a principal, a host, an operation and a permission. |
 | **Broker** | A simulated Kafka cluster. It holds a World, answers truthfully and never lies. One broker simulates several broker nodes. It always stands behind a proxy. |
 | **Broker node** | One Kafka broker inside a cluster, real or simulated. Incidents such as "broker goes down" are about a node. |
 | **Budget** | A number of matches or firings that all sessions share and take from atomically. |
@@ -57,6 +61,7 @@ Workspace, Environment, Secret and Scratch file belong to [storage](../architect
 | **Presence** | One client of the control plane that is there, such as a tab of the UI. It outlives a connection that drops while the client comes back, and ends when the client stays away. The holds of its pads end with it. |
 | **Proxy** | The instance that stands in front of a cluster or a broker. It runs sessions, rules and scenarios, and it is the only place where lies happen. |
 | **Preset** | A named, reusable lie or incident with its parameters, such as `delay-1s`. |
+| **Principal** | Who a client is to an authorizer. Every client is `User:ANONYMOUS` until a listener authenticates. |
 | **Priority** | Where a rule stands among the armed rules. When two lies conflict, the lie of the rule with the higher priority wins. |
 | **Recording** | A captured stretch of calls across sessions. |
 | **Reload** | Reading the files of the workspace again while the process runs, and taking in what changed as one change. Someone asks for it: the engine does not watch the files. |
