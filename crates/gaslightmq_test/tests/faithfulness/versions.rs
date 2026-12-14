@@ -14,6 +14,11 @@ const CLIENT_SOFTWARE_VERSION: &str = "1.0.0";
 /// A name of a client library that Kafka does not take: it holds a space.
 const NO_NAME_OF_SOFTWARE: &str = "not a name";
 
+/// The one broker of each cluster, a broker that neither has, and the ID of a cluster that neither is.
+const ONLY_BROKER: i32 = 1;
+const NO_SUCH_BROKER: i32 = 9;
+const NO_SUCH_CLUSTER: &str = "bm8tc3VjaC1jbHVzdGVyIQ";
+
 /// A version that no API of Kafka has reached.
 const VERSION_FROM_THE_FUTURE: i16 = 99;
 
@@ -33,7 +38,6 @@ fn of_the_apis_that_the_broker_speaks(told: &Each<ApiVersionsResponse>) -> ApiVe
 }
 
 #[tokio::test]
-#[ignore = "PR C: the codec lacks ApiVersions v5, ListOffsets v11, OffsetCommit v10, OffsetFetch v10 and DeleteGroups v3, so the broker does not advertise them"]
 async fn the_broker_advertises_the_versions_of_kafka_for_every_api_that_it_speaks() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
     let gaslight = GaslightMq::broker().start().await?;
@@ -76,7 +80,45 @@ async fn a_client_whose_software_has_no_name_that_kafka_takes_is_told_so() -> an
 }
 
 #[tokio::test]
-#[ignore = "PR C: the codec lacks ApiVersions v5, so the broker names v4 as its highest"]
+async fn a_client_that_expects_another_cluster_or_another_node_is_told_to_start_over() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext().start().await?;
+    let gaslight = GaslightMq::broker().start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    // Each cluster made up its own ID, and a client learns it from Metadata.
+    let metadata = *both.versions_of::<MetadataRequest>()?.end();
+    let cluster = both
+        .hear(metadata, &Metadata::of_topics(metadata, &[]))
+        .await?
+        .map(|told| told.cluster_id.map_or_default(|id| id.to_string()));
+
+    for version in both.versions_of::<ApiVersionsRequest>()? {
+        if version < ApiVersions::EXPECTS_A_NODE {
+            continue;
+        }
+        // The cluster and the node that the client talks to, and then each of the two wrong or left out.
+        for (cluster_of_the_client, node) in [
+            (Some(true), ONLY_BROKER),
+            (Some(false), ONLY_BROKER),
+            (Some(true), NO_SUCH_BROKER),
+            (Some(true), ApiVersions::NO_NODE),
+            (None, ONLY_BROKER),
+        ] {
+            both.ask_with(version, &cluster, |cluster| {
+                let expected = match cluster_of_the_client {
+                    Some(true) => Some(cluster.as_str()),
+                    Some(false) => Some(NO_SUCH_CLUSTER),
+                    None => None,
+                };
+                ApiVersions::expecting(version, expected, node)
+            })
+            .await;
+        }
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
 async fn a_client_from_the_future_learns_the_versions_from_the_answer_to_the_one_it_asked_at() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
     let gaslight = GaslightMq::broker().start().await?;
