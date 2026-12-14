@@ -6,7 +6,8 @@ It adds the files that run it: Docker Compose, Kubernetes and a CI job.
 Level: complex.
 Start with the [smaller examples](../README.md) if a file here is unclear.
 
-*This example shows the target design. It does not run yet.*
+The fake cluster, `orders-sim`, runs, with its Compose file and its CI file.
+The proxy in front of a real cluster, `staging-proxy`, and the Kubernetes files that start it wait for TLS and SASL: they show the target design.
 
 ## What you get
 
@@ -72,6 +73,9 @@ Nothing is armed until someone says so.
 The commands below name the scenario to activate at start.
 
 ## Run it with Docker Compose
+
+The service `order-consumer` of the Compose file stands for your application.
+Give it your image first.
 
 ```sh
 docker compose up

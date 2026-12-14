@@ -29,5 +29,3 @@ kcat -b localhost:9092 -C -t orders -X client.id=billing
 - The first consumer waits about a second for every Fetch.
 - The second consumer reads at full speed.
 - Both read the same orders. A delay changes when the answer arrives, not what it says.
-
-*This example shows the target design. It does not run yet.*

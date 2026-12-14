@@ -1,0 +1,45 @@
+[package]
+name = "gaslightmq_test_clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.gaslightmq]
+# The modules that hold values and never wait: `cargo xtask sans-io` holds them to that.
+sans_io_modules = ["configuration", "error", "events", "image", "readme"]
+# Only the tests of a crate depend on this one: `cargo xtask test-support` holds every crate to that.
+test_support = true
+
+[dependencies]
+# The output of a program, which arrives as a stream.
+futures.workspace = true
+gaslightmq_clock.workspace = true
+# The events that Kafka's verifiable tools print, one JSON object per line.
+serde.workspace = true
+serde_json.workspace = true
+# The CI file of an example, whose step a test runs.
+serde-saphyr.workspace = true
+# The containers of the clients and of the examples, started as `gaslightmq_testcontainers` starts the image.
+testcontainers.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+# What a test reads of the control plane of an example: the World, the journal and the firings of a rule.
+gaslightmq_control_api.workspace = true
+gaslightmq_control_client = { workspace = true, features = ["native", "rustls-aws-lc-rs"] }
+# The client of the tests that the CI file of example 11 stands for, on the machine of the test.
+gaslightmq_kafka_client_api.workspace = true
+gaslightmq_kafka_client_native.workspace = true
+# The real cluster of example 10, and the networks of the containers of a test.
+gaslightmq_test_kafka.workspace = true
+# The fake cluster that the third-party clients of a network run against.
+gaslightmq_testcontainers = { workspace = true, features = ["rustls-aws-lc-rs"] }
+gaslightmq_wire.workspace = true
+# The Compose file of example 11, which a test brings up as its README says.
+testcontainers = { workspace = true, features = ["docker-compose"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }

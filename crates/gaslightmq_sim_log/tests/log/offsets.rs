@@ -3,7 +3,8 @@
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_sim_log::{Asked, ClusterLog, Fetched};
-use gaslightmq_wire::{Record, RecordBatch};
+use gaslightmq_wire::messages::ApiKey;
+use gaslightmq_wire::{Api, Record, RecordBatch, Response};
 use gaslightmq_world::{TopicStart, World, WorldStart};
 
 use crate::support::PartitionRequests;
@@ -11,6 +12,10 @@ use crate::support::PartitionRequests;
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
 const LIST_OFFSETS_V9: i16 = 9;
+/// The versions of `ListOffsets` whose answer has no leader epoch, and the first one whose answer has it. Clients of
+/// librdkafka before 1.9 ask with the first of them.
+const LIST_OFFSETS_WITHOUT_A_LEADER_EPOCH: [i16; 3] = [1, 2, 3];
+const LIST_OFFSETS_V4: i16 = 4;
 const DELETE_RECORDS_V2: i16 = 2;
 const OFFSET_OUT_OF_RANGE: i16 = ErrorCode::OFFSET_OUT_OF_RANGE.value();
 
@@ -19,6 +24,11 @@ const EARLIEST: i64 = -2;
 const MAX_TIMESTAMP: i64 = -3;
 const NO_OFFSET: i64 = -1;
 const NO_TIMESTAMP: i64 = -1;
+const NO_LEADER_EPOCH: i32 = -1;
+/// The leader epoch of a partition of a World that just started.
+const FIRST_LEADER_EPOCH: i32 = 0;
+/// The correlation ID of the response that a test writes.
+const CORRELATION_ID: i32 = 7;
 
 #[test]
 fn list_offsets_finds_the_log_start_the_end_and_the_first_offset_at_a_time() -> anyhow::Result<()> {
@@ -72,6 +82,47 @@ fn list_offsets_finds_the_log_start_the_end_and_the_first_offset_at_a_time() -> 
             (0, NO_OFFSET, NO_TIMESTAMP, -1),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn an_answer_of_a_version_without_a_leader_epoch_carries_none_and_is_written_at_that_version() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    let orders_0 = orders.partition(PartitionNumber::from(0));
+    let broker = BrokerId::from(1);
+    let log = ClusterLog::new();
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(TopicStart::new(orders, TopicId::new([1; 16])?)),
+    )?;
+    let batch = RecordBatch::new(vec![Record::new("order 1").with_timestamp(1_000)]).encode()?;
+    let produced = Asked {
+        node: broker,
+        version: PRODUCE_V11,
+        at: Instant::ZERO,
+    };
+    log.produce(&mut world, produced, &orders_0.produce(batch));
+    // The log start, the end, and the first record at a time: each has a leader epoch in the log.
+    let request = orders_0.list_offsets(&[EARLIEST, LATEST, 0]);
+    let mut epochs_at = |version: i16| -> anyhow::Result<Vec<i32>> {
+        let asked = Asked {
+            node: broker,
+            version,
+            at: Instant::ZERO,
+        };
+        let answer = log.list_offsets(&mut world, asked, &request);
+        // A response with a field that its version does not have cannot be written, and the client is cut off.
+        Response::new(Api::new(ApiKey::ListOffsets, version), CORRELATION_ID, &answer)?;
+        Ok(answer.topics[0]
+            .partitions
+            .iter()
+            .map(|partition| partition.leader_epoch)
+            .collect())
+    };
+
+    for version in LIST_OFFSETS_WITHOUT_A_LEADER_EPOCH {
+        assert_eq!(epochs_at(version)?, [NO_LEADER_EPOCH; 3], "v{version}");
+    }
+    assert_eq!(epochs_at(LIST_OFFSETS_V4)?, [FIRST_LEADER_EPOCH; 3]);
     Ok(())
 }
 

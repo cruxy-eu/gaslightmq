@@ -21,7 +21,7 @@ default:
     @just --list --unsorted
 
 # Everything CI runs, cheapest first, so a formatting slip fails in seconds.
-ci: fmt-check checks wasm clippy provider-features test test-ring test-image doc
+ci: fmt-check checks wasm clippy provider-features test test-ring test-image test-clients doc
     @echo "✓ ci passed"
 
 # The fast checks.
@@ -63,12 +63,12 @@ clippy:
     cargo clippy --manifest-path {{example_with_a_container}} --target-dir target --all-targets -- -D warnings
 
 # The tests against real Kafka brokers need Docker, and say so when it is missing.
-# Every test, with every feature, but those of the image, which `just test-image` runs.
+# Every test, with every feature, but those of the image, which `just test-image` and `just test-clients` run.
 # Then the tests of the example with GaslightMQ in process.
 # Every feature turns both crypto providers on, and the build then encrypts with `aws-lc-rs`, which the tests that
 # read `EXPECTED_CRYPTO_PROVIDER` check.
 test *args:
-    EXPECTED_CRYPTO_PROVIDER=aws-lc-rs cargo test --workspace --all-features --exclude gaslightmq_testcontainers {{args}}
+    EXPECTED_CRYPTO_PROVIDER=aws-lc-rs cargo test --workspace --all-features --exclude gaslightmq_testcontainers --exclude gaslightmq_test_clients {{args}}
     cargo test --manifest-path {{example_in_process}} --target-dir target {{args}}
 
 # Every test that encrypts, with `ring` in place of the default crypto provider and the other default features of
@@ -110,6 +110,17 @@ provider-features:
 test-image *args: image
     GASLIGHTMQ_IMAGE={{gmq_image}} cargo test -p gaslightmq_testcontainers --all-features {{args}}
     GASLIGHTMQ_IMAGE={{gmq_image}} cargo test --manifest-path {{example_with_a_container}} --target-dir target {{args}}
+
+# It builds the image first, and the tests run that one. They need Docker, with Compose.
+# The tests with third-party clients, each in a container next to the image of `gmq`: kcat, which is librdkafka, and
+# the verifiable consumer and producer of Kafka, which are its Java clients. And the examples that run, each as its
+# README runs it: `gmq` from the image, and the `kcat` and `curl` of its lines next to it.
+# The crate pins the images of the clients by their digests, and the machine pulls them on the first run.
+# A run goes on after a test that failed, so one run names every client and every example that fails.
+# The step of the CI file of example 11 names its container `gaslightmq` and publishes the ports of its runner: 9092,
+# 19092-19094, 8081 and 7092. Its test needs that name and those ports free on the machine.
+test-clients *args: image
+    GASLIGHTMQ_IMAGE={{gmq_image}} cargo test -p gaslightmq_test_clients --no-fail-fast {{args}}
 
 # Only the tests against real Kafka brokers, which `just test` runs too. They need Docker.
 test-kafka *args:

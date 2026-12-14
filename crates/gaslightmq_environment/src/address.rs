@@ -104,8 +104,9 @@ pub enum ServerAddressError {
 
 /// Where an instance listens: an IP address and a port, such as `0.0.0.0:9092`.
 ///
-/// `0.0.0.0` stands for every IPv4 address of the machine, and `::` for every address, IPv4 and IPv6.
-/// An IPv6 address stands in brackets: `[::1]:9092`.
+/// `0.0.0.0` stands for every address of the machine, IPv4 and IPv6, as the listener of a Kafka broker that names no
+/// host does, and so does `::`. A client therefore reaches the instance as `localhost`, whichever address that name
+/// gives it. An IPv6 address stands in brackets: `[::1]:9092`.
 ///
 /// Port zero asks the system for any free port.
 /// The instance learns the port when it starts to listen, so such an address [shares](Self::shares) no port with
@@ -148,8 +149,8 @@ impl ListenAddress {
 
     /// Whether a listener on this address and one on `other` would take the same port of the same address.
     ///
-    /// Both name the same port, and they name the same IP address, or one of them names every address that the
-    /// other can be: `::` names every address, and `0.0.0.0` every IPv4 address.
+    /// Both name the same port, and they name the same IP address, or one of them names every address: `0.0.0.0`
+    /// and `::` each do.
     /// An IPv4 address that is written as an IPv6 address, such as `::ffff:10.0.4.27`, is that IPv4 address.
     /// An address that [takes any port](Self::takes_any_port) shares nothing.
     ///
@@ -170,17 +171,13 @@ impl ListenAddress {
 }
 
 /// Whether two listeners on these IP addresses can be on the same address: the addresses are one,
-/// or one of them stands for every address that the other can be.
+/// or one of them stands for every address.
 ///
-/// `::` stands for every address, and `0.0.0.0` for every IPv4 address and for no IPv6 address.
+/// `0.0.0.0` and `::` each stand for every address, of IPv4 and of IPv6: a listener on either takes both.
 /// An IPv4 address that is written as an IPv6 address, such as `::ffff:10.0.4.27`, is that IPv4 address.
 pub(crate) fn same_ip(one: IpAddr, other: IpAddr) -> bool {
-    match (one.to_canonical(), other.to_canonical()) {
-        (one, other) if one == other => true,
-        (IpAddr::V6(every), _) | (_, IpAddr::V6(every)) if every.is_unspecified() => true,
-        (IpAddr::V4(one), IpAddr::V4(other)) => one.is_unspecified() || other.is_unspecified(),
-        _ => false,
-    }
+    let (one, other) = (one.to_canonical(), other.to_canonical());
+    one == other || one.is_unspecified() || other.is_unspecified()
 }
 
 impl From<SocketAddr> for ListenAddress {
@@ -421,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn every_ipv4_address_is_no_ipv6_address() {
+    fn every_address_is_of_both_families_however_it_is_written() {
         let address = |text: &str| text.parse::<ListenAddress>().unwrap();
         let shares = |one: &str, other: &str| {
             let shares = address(one).shares(&address(other));
@@ -429,12 +426,13 @@ mod tests {
             shares
         };
 
-        // `0.0.0.0` stands for every IPv4 address, and for no IPv6 address.
+        // `0.0.0.0` stands for every address: a listener on it takes IPv4 and IPv6.
         assert!(shares("0.0.0.0:9092", "10.0.4.27:9092"));
-        assert!(!shares("0.0.0.0:9092", "[::1]:9092"));
-        assert!(!shares("0.0.0.0:9092", "[2001:db8::7]:9092"));
+        assert!(shares("0.0.0.0:9092", "[::1]:9092"));
+        assert!(shares("0.0.0.0:9092", "[2001:db8::7]:9092"));
+        // One address of a family is no address of the other.
         assert!(!shares("127.0.0.1:9092", "[::1]:9092"));
-        // `::` stands for every address of both families.
+        // `::` stands for every address too.
         assert!(shares("[::]:9092", "[::1]:9092"));
         assert!(shares("[::]:9092", "10.0.4.27:9092"));
         assert!(shares("[::]:9092", "0.0.0.0:9092"));
@@ -453,9 +451,9 @@ mod tests {
         assert!(shares("[::ffff:127.0.0.1]:9092", "127.0.0.1:9092"));
         assert!(!shares("[::ffff:127.0.0.1]:9092", "10.0.4.27:9092"));
         assert!(shares("[::ffff:127.0.0.1]:9092", "0.0.0.0:9092"));
-        // Every IPv4 address, written as an IPv6 address: it still stands for no IPv6 address.
+        // `0.0.0.0`, written as an IPv6 address, still stands for every address.
         assert!(shares("[::ffff:0.0.0.0]:9092", "10.0.4.27:9092"));
-        assert!(!shares("[::ffff:0.0.0.0]:9092", "[::1]:9092"));
+        assert!(shares("[::ffff:0.0.0.0]:9092", "[::1]:9092"));
     }
 
     #[test]

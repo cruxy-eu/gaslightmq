@@ -1,11 +1,12 @@
 //! One endpoint on a socket: it accepts connections, and runs each one in a task of its own.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use gaslightmq_field::{ClientAddress, Endpoint};
-use tokio::net::{TcpListener, TcpStream};
+use socket2::SockRef;
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{debug, error, warn};
@@ -60,6 +61,14 @@ impl Listener {
     ///
     /// [`ListenerError::CannotListen`] when the address cannot take a listener:
     /// another socket holds the port, or the address is not one of this machine.
+    ///
+    /// # Every address of the machine
+    ///
+    /// The address `0.0.0.0` stands for every address of the machine, as the listener of a Kafka broker that names
+    /// no host does: the listener accepts connections over IPv4 and over IPv6. A client that reaches the machine as
+    /// `localhost` therefore connects whichever of `127.0.0.1` and `::1` that name gives it first. On a machine
+    /// without IPv6 the listener accepts over IPv4 alone. [`address`](Self::address) is `0.0.0.0` with the port
+    /// either way, and a client that came over IPv4 has its IPv4 address.
     pub async fn bind<H: ConnectionHandler>(
         configuration: ListenerConfiguration,
         numbers: ConnectionNumbers,
@@ -70,8 +79,10 @@ impl Listener {
             address: requested,
             reason: error.to_string(),
         };
-        let socket = TcpListener::bind(requested).await.map_err(failed)?;
-        let address = socket.local_addr().map_err(failed)?;
+        let socket = listen_on(requested).await.map_err(failed)?;
+        // The address is the one that the caller asked for, with the port that the socket got: a socket of both
+        // families says that it listens on `[::]`.
+        let address = SocketAddr::new(requested.ip(), socket.local_addr().map_err(failed)?.port());
         let (open, closing) = watch::channel(());
         let endpoint = configuration.endpoint;
         let accepting = Accepting {
@@ -117,6 +128,67 @@ impl Listener {
         // The task ends by itself once the listener is closed. It has no result to hand over.
         let _ = accepting.await;
     }
+}
+
+/// How many connections wait at most until the listener accepts them: what a socket of the runtime asks the system
+/// for when it opens by itself, as every listener on one address does.
+const BACKLOG: u32 = 1024;
+
+/// Opens the socket of a listener on `requested`.
+///
+/// The unspecified IPv4 address stands for every address of the machine, so its socket takes both families where
+/// the machine has IPv6, and IPv4 alone where it has none.
+///
+/// # Errors
+///
+/// What the system said, when the address takes no listener. A machine without IPv6 is no error, and a port that
+/// another socket holds is one: the listener never takes less than it was asked for without saying so.
+async fn listen_on(requested: SocketAddr) -> io::Result<TcpListener> {
+    // `0.0.0.0` may be written as an IPv6 address that holds it.
+    let ip = requested.ip().to_canonical();
+    if ip.is_ipv4() && ip.is_unspecified() {
+        match socket_of_both_families() {
+            BothFamilies::Socket(socket) => match listen_on_every_address(socket, requested.port()) {
+                // The machine has the family, and no address of it: IPv6 is switched off.
+                Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => {}
+                listening => return listening,
+            },
+            BothFamilies::NoIpv6 => {}
+        }
+    }
+    TcpListener::bind(requested).await
+}
+
+/// A socket that takes connections over IPv6 and over IPv4, or the answer of a machine that has none.
+enum BothFamilies {
+    Socket(TcpSocket),
+    /// The machine opens no socket of IPv6, or none that takes IPv4 too.
+    NoIpv6,
+}
+
+/// A socket of IPv6 that takes IPv4 too, which is bound to nothing yet.
+fn socket_of_both_families() -> BothFamilies {
+    let Ok(socket) = TcpSocket::new_v6() else {
+        return BothFamilies::NoIpv6;
+    };
+    // Some systems give a socket of IPv6 that family alone unless it asks for both, and some never give both.
+    match SockRef::from(&socket).set_only_v6(false) {
+        Ok(()) => BothFamilies::Socket(socket),
+        Err(_) => BothFamilies::NoIpv6,
+    }
+}
+
+/// Listens with `socket` on `port` of every address of the machine.
+///
+/// # Errors
+///
+/// What the system said: another socket holds the port, or the machine has no address of IPv6.
+fn listen_on_every_address(socket: TcpSocket, port: u16) -> io::Result<TcpListener> {
+    // A listener that closed frees its port at once, as a socket that the runtime opens by itself does.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port))?;
+    socket.listen(BACKLOG)
 }
 
 /// Tells the task of a listener and every transport when the listener closes.
@@ -180,6 +252,8 @@ impl<H: ConnectionHandler> Accepting<H> {
 
     /// Runs the handler for a connection that the socket accepted, in a task of its own.
     fn open(&mut self, stream: TcpStream, address: SocketAddr) {
+        // A socket of both families names a client that came over IPv4 by an IPv6 address that holds its IPv4 one.
+        let address = SocketAddr::new(address.ip().to_canonical(), address.port());
         // A response is small and its client waits for it, so it leaves at once, as with a Kafka broker.
         // A socket that refuses the option still works.
         let _ = stream.set_nodelay(true);

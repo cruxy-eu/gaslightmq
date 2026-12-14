@@ -30,5 +30,3 @@ kcat -b localhost:9092 -L
   The fake cluster really changed, so every client sees the same new state.
 - The World view in the UI shows the incident and each leader that moved.
 - Set `failover: false` and the partitions of node 2 have no leader at all.
-
-*This example shows the target design. It does not run yet.*

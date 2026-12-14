@@ -156,6 +156,21 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just test-image
 
+  # Third-party clients, each in a container next to the image: kcat and the Java clients of Kafka against a fake
+  # cluster, and the examples as their READMEs run them. The job builds the image itself, as `test-image` does, and
+  # runs beside it. The runner pulls the images of the clients, which the crate pins by their digests: a pull is
+  # faster than a cache of them would be.
+  test-clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: just test-clients
+
   doc:
     runs-on: ubuntu-latest
     steps:
@@ -187,7 +202,7 @@ jobs:
   ci-success:
     name: CI
     if: always()
-    needs: [fmt, xtask, check, wasm, clippy, provider-features, test, test-ring, test-image, doc, ui]
+    needs: [fmt, xtask, check, wasm, clippy, provider-features, test, test-ring, test-image, test-clients, doc, ui]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

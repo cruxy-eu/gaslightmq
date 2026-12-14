@@ -30,5 +30,3 @@ kcat -b localhost:9092 -C -t orders
 
 The run is the same every time, so it works as a test in CI.
 A test asserts on the recording: the rule applied three times, and the consumer kept reading.
-
-*This example shows the target design. It does not run yet.*

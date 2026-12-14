@@ -48,6 +48,7 @@ members = [
     "crates/gaslightmq_surface",
     "crates/gaslightmq_surface/conformance",
     "crates/gaslightmq_test",
+    "crates/gaslightmq_test_clients",
     "crates/gaslightmq_test_kafka",
     "crates/gaslightmq_testcontainers",
     "crates/gaslightmq_tls",
@@ -131,6 +132,8 @@ gaslightmq_sim_log = { path = "crates/gaslightmq_sim_log" }
 gaslightmq_surface = { path = "crates/gaslightmq_surface" }
 gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance" }
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }
+# No default features, as for the client: the crate that builds with it names the crypto provider.
+gaslightmq_testcontainers = { path = "crates/gaslightmq_testcontainers", default-features = false }
 # No default features, as for the client: the crate that builds with it names the crypto provider.
 gaslightmq_tls = { path = "crates/gaslightmq_tls", default-features = false }
 gaslightmq_traffic = { path = "crates/gaslightmq_traffic" }
@@ -224,17 +227,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Only `gaslightmq_workspace_fs` names it: the path of the key that a file of a workspace failed to read at.
 serde_path_to_error = "0.1"
-# Reads YAML into serde types. The `ci-parity` check in `xtask/` reads the CI workflow with it.
+# Reads YAML into serde types. The `ci-parity` check in `xtask/` reads the CI workflow with it, and
+# `gaslightmq_test_clients` the CI file of an example.
 # `gaslightmq_workspace_fs` reads and writes the files of a workspace with it, and finds their comments.
 serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 serde_test = "1"
+# Only `gaslightmq_listener` names it: the option of a socket that lets one listener take IPv6 and IPv4.
+socket2 = "0.6"
 syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
 # Only tests name it: the directories of a workspace that a test writes, gone when the test ends.
 tempfile = "3"
 # Only error types use it: it derives `Error` and the message. No error has a source, see the `wrapped-errors` check.
 thiserror = "2"
-# Only `gaslightmq_testcontainers` names it: it starts the image of GaslightMQ next to a test, and nothing of it is in
-# the API of the crate. No TLS: it reaches the container runtime of the machine on its socket.
+# Only `gaslightmq_testcontainers` and `gaslightmq_test_clients` name it: the first starts the image of GaslightMQ
+# next to a test, and the second the third-party clients and the examples, with `docker-compose` for the Compose
+# file of an example in its tests. Nothing of it is in the API of either crate. No TLS: it reaches the container
+# runtime of the machine on its socket.
 # Both 0.27 and 0.28: a project that holds testcontainers-modules is on 0.27, and one lockfile holds one bollard.
 # This lockfile holds 0.27 and the one of example 13 holds 0.28, so CI builds against both.
 testcontainers = { version = ">=0.27, <0.29", default-features = false }
