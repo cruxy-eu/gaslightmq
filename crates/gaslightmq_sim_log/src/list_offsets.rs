@@ -20,6 +20,12 @@ const EARLIEST_LOCAL: i64 = -4;
 /// The timestamp that asks for the end of the records in tiered storage, which a World does not have.
 const LATEST_TIERED: i64 = -5;
 
+/// The first version of `ListOffsets` whose answer says the leader epoch of the record that it found. An answer
+/// of an older version has no such field, and cannot be written with one.
+const LEADER_EPOCH_SINCE: i16 = 4;
+/// What an answer says in place of a leader epoch that it does not carry.
+const NO_LEADER_EPOCH: i32 = -1;
+
 /// An offset that a `ListOffsets` finds, with the timestamp and the leader epoch of its record, as far as known.
 struct Found {
     timestamp: i64,
@@ -32,7 +38,7 @@ impl Found {
     const NOTHING: Found = Found {
         timestamp: NONE,
         offset: NONE,
-        leader_epoch: -1,
+        leader_epoch: NO_LEADER_EPOCH,
     };
 
     fn at(offset: Offset, leader_epoch: Option<LeaderEpoch>) -> Found {
@@ -71,10 +77,15 @@ pub(crate) fn list_offsets(
                         Ok(led) => find(led, topics.records(world, &partition), asked_for.timestamp),
                         Err(error) => return failed(answer, error),
                     };
+                    let leader_epoch = if asked.version >= LEADER_EPOCH_SINCE {
+                        found.leader_epoch
+                    } else {
+                        NO_LEADER_EPOCH
+                    };
                     answer
                         .with_timestamp(found.timestamp)
                         .with_offset(found.offset)
-                        .with_leader_epoch(found.leader_epoch)
+                        .with_leader_epoch(leader_epoch)
                 })
                 .collect();
             ListOffsetsTopicResponse::default()
@@ -110,5 +121,5 @@ fn failed(answer: ListOffsetsPartitionResponse, error: ErrorCode) -> ListOffsets
         .with_error_code(code(error))
         .with_timestamp(NONE)
         .with_offset(NONE)
-        .with_leader_epoch(-1)
+        .with_leader_epoch(NO_LEADER_EPOCH)
 }
