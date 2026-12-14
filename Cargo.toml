@@ -48,6 +48,7 @@ members = [
     "crates/gaslightmq_surface",
     "crates/gaslightmq_surface/conformance",
     "crates/gaslightmq_test",
+    "crates/gaslightmq_test_clients",
     "crates/gaslightmq_test_kafka",
     "crates/gaslightmq_testcontainers",
     "crates/gaslightmq_tls",
@@ -131,6 +132,8 @@ gaslightmq_sim_log = { path = "crates/gaslightmq_sim_log" }
 gaslightmq_surface = { path = "crates/gaslightmq_surface" }
 gaslightmq_surface_conformance = { path = "crates/gaslightmq_surface/conformance" }
 gaslightmq_test_kafka = { path = "crates/gaslightmq_test_kafka" }
+# No default features, as for the client: the crate that builds with it names the crypto provider.
+gaslightmq_testcontainers = { path = "crates/gaslightmq_testcontainers", default-features = false }
 # No default features, as for the client: the crate that builds with it names the crypto provider.
 gaslightmq_tls = { path = "crates/gaslightmq_tls", default-features = false }
 gaslightmq_traffic = { path = "crates/gaslightmq_traffic" }

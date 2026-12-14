@@ -16,7 +16,7 @@
 //!   The check follows the dependencies through the workspace, and names the crates on the way.
 //!   A dev-dependency passes, and so does a test-support crate that builds with another one.
 //! - A crate that looks like test support declares it: one whose name ends in `_conformance`,
-//!   and the cluster of real brokers in [`NAMES`].
+//!   and the cluster of real brokers and the third-party clients in [`NAMES`].
 //!   Without the declaration, the first rule would not see the crate.
 //!
 //! What the check does not catch:
@@ -34,8 +34,8 @@ use crate::workspace::{Member, Workspace};
 const SUFFIX: &str = "_conformance";
 
 /// The crates that are test support by what they are, whatever their names end in:
-/// the cluster of real brokers for the tests of this workspace.
-const NAMES: [&str; 1] = ["gaslightmq_test_kafka"];
+/// the cluster of real brokers for the tests of this workspace, and the third-party clients for them.
+const NAMES: [&str; 2] = ["gaslightmq_test_kafka", "gaslightmq_test_clients"];
 
 /// Whether the name of a crate says that it is test support.
 fn looks_like_test_support(name: &str) -> bool {

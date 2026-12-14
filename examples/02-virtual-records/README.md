@@ -26,5 +26,3 @@ kcat -b localhost:9092 -C -t orders -p 0 -o 30000000 -c 3
 - Every run prints the same three orders.
   A record follows from the world file, the partition and the offset, and from nothing else.
 - Change `seed` in `worlds/orders-world.yaml` and the orders change.
-
-*This example shows the target design. It does not run yet.*

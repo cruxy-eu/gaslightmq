@@ -4,8 +4,8 @@ Each example shows one capability of GaslightMQ, with as few files as possible.
 The number in the name orders them from easy to complex.
 Every example is a workspace of its own: change into its directory and run the command in its README.
 
-Examples 01 to 11 show the target design: not all of their commands and file formats are implemented yet.
-Examples 12 and 13 run today, and CI runs their tests.
+Every example runs but two parts, and CI runs each one as its README says: the same lines, with `kcat` as the client.
+Example 09, and the proxy in front of a real cluster of example 11, wait for TLS and SASL: they show the target design.
 
 | Example | Level | Shows |
 |---|---|---|

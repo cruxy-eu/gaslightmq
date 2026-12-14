@@ -6,7 +6,8 @@ It adds the files that run it: Docker Compose, Kubernetes and a CI job.
 Level: complex.
 Start with the [smaller examples](../README.md) if a file here is unclear.
 
-*This example shows the target design. It does not run yet.*
+The fake cluster, `orders-sim`, runs, with its Compose file and its CI file.
+The proxy in front of a real cluster, `staging-proxy`, and the Kubernetes files that start it wait for TLS and SASL: they show the target design.
 
 ## What you get
 
@@ -74,9 +75,11 @@ The commands below name the scenario to activate at start.
 ## Run it with Docker Compose
 
 ```sh
-docker compose up
+docker compose up gaslightmq
 ```
 
+This starts the fake cluster alone.
+The service `order-consumer` of the Compose file stands for your application: give it your image, and `docker compose up` starts both.
 Your application connects to `gaslightmq:9092` for Kafka
 and to `http://gaslightmq:8081` for the schema registry.
 The UI is at `http://localhost:7092`.

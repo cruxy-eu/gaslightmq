@@ -23,5 +23,3 @@ kcat -b localhost:9092 -C -t payments.settled -e
 
 - The consumer prints the three payments from the file and stops at the end of the topic.
 - Every run prints the same records at the same offsets.
-
-*This example shows the target design. It does not run yet.*

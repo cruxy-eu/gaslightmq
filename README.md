@@ -89,7 +89,8 @@ GaslightMQ is in development, and the crates arrive in [build order](docs/specs/
 | 6 | The simulated broker, alone and behind a proxy. | Planned |
 | 7 | Lies about leaders, records, offsets and configs, and transactions. | Planned |
 
-The [examples](examples/README.md) and the [specs](docs/specs/README.md) describe the target design, so most of them do not run yet.
+The [examples](examples/README.md) run, apart from the two parts that wait for TLS and SASL, and CI runs each one as its README says.
+The [specs](docs/specs/README.md) describe the target design, so not everything in them is built yet.
 The [UI mockups](mockups/proxy-ui-v2.html) show where the UI is heading: download the file and open it in a browser.
 
 ## Contributing
@@ -102,6 +103,7 @@ You need [Rust](https://rustup.rs) and [just](https://github.com/casey/just).
 | `just pre-commit` | Formatting, the workspace checks and clippy. Run it before every commit. |
 | `just test` | Every test. |
 | `just test-kafka` | Only the tests against real Kafka brokers. They need Docker. |
+| `just test-clients` | The tests with third-party clients, kcat and the Java clients of Kafka, and the examples as their READMEs run them. They need Docker, and build the image first. |
 | `just ui` | Builds the web UI. It needs `dx`. |
 | `just demo` | Runs the UI on http://127.0.0.1:7092, in front of a proxy, a real Kafka cluster in Docker and busy clients. It needs Docker and `dx`. |
 | `just ci` | Everything CI runs. |

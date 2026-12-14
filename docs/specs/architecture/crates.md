@@ -391,7 +391,7 @@ and follows them through the workspace.
 None of them leads to a test-support crate.
 A test-support crate may build with another one: the check of a store of selectors builds on the check of every store.
 
-A crate whose name ends in `_conformance` is test support, and so is `test_kafka`.
+A crate whose name ends in `_conformance` is test support, and so are `test_kafka` and `test_clients`.
 The check fails when such a crate does not declare itself, because it would then pass as a crate that ships.
 
 | Test support | For the tests of |
@@ -401,6 +401,7 @@ The check fails when such a crate does not declare itself, because it would then
 | `recording_conformance` | Any storage of recordings. |
 | `recording_segments_conformance` | Any backing of the segment layout. |
 | `test_kafka` | The crates that speak to a real Kafka cluster. |
+| `test_clients` | The broker and the proxy, held to clients that share no code with them, and the examples as their READMEs run them. |
 
 ## Layers
 
@@ -415,7 +416,7 @@ flowchart BT
   F["Workspace<br/>environment · environment_conformance · workspace"]
   C["Control<br/>surface · surface_conformance · quick_inject · control_api"]
   IO["IO edge<br/>clock_waitable · listener · engine · host · backend_upstream · schema_registry<br/>workspace_fs · recording_segments_fs · control_server · control_client · tls"]
-  A["Applications<br/>gmq · gaslightmq · ui · test · testcontainers · kafka_client_* · test_kafka"]
+  A["Applications<br/>gmq · gaslightmq · ui · test · testcontainers · kafka_client_* · test_kafka · test_clients"]
 
   T --> V
   P --> T
@@ -570,6 +571,7 @@ They ask the authorizer about transactional IDs, whose bindings the World keeps 
 | `kafka_client_api` | What a Kafka client offers to a test, whichever client it is: the producer, consumer and admin traits, one trait per protocol API, and a raw client that sends one request at a fixed version. Every call of a client returns one error, `ClientError`. A broker that refuses a call is the variant that holds the broker's error code, and a failure of the client holds no error code, so a test never takes one for the other. This crate does IO. | `wire`, `kernel` |
 | `kafka_client_native` | Our own Kafka client behind those traits, as three types: a producer, a consumer and an admin. Every instance has its own connections, its own view of the cluster, its own configuration and its own `client.id`, so a fault or a lie reaches one role alone. The consumer is one member of each group it joins, and everything it says about a group travels on connections of its own, so a Fetch that waits never delays a Heartbeat. Each role follows partition leaders, negotiates API versions on every connection, and reports every failure as the `ClientError` of `kafka_client_api`. What a role decides is sans-IO code inside the crate, and the async part only owns sockets and timers. This crate does IO. | `kafka_client_api`, `wire`, `kernel`, `clock` |
 | `test_kafka` | A real Kafka cluster for the tests of this workspace: brokers of the version the workspace tests against, each with an address for the clients of a test, and with a listener of its own for the containers of a network that the test names. Its own handles create topics, write records, read them back, open transactions, and create, list and delete ACL bindings, with one request at a fixed version each. A cluster has an authorizer when its configuration asks for one. They share the codec with the client a test is about, and no decision of a client. It starts no GaslightMQ. This crate is [test support](#test-support-crates). This crate does IO. See [a real cluster in a test](#a-real-cluster-in-a-test). | `wire`, `kernel`, `clock` |
+| `test_clients` | Real third-party clients for the tests of this workspace, each in a container: kcat, which is librdkafka, and Kafka's verifiable consumer and producer, which are the Java clients of the version that the workspace tests against. A tool prints what it did as events, and the crate reads them: an assignment, the records that were read, the commits, the acknowledged records. It also runs an example of the repository as its reader does: the lines of its README as they are written, `gmq` from the image of GaslightMQ and its clients next to it, on a machine of the reader's own, and a line that the README does not hold is an error. The image of every program is pinned to its content. It shares no code with what it tests: neither the codec nor the control plane. This crate is [test support](#test-support-crates). This crate does IO. See [third-party clients in a test](#third-party-clients-in-a-test). | `clock` |
 | `gaslightmq` | The facade crate, for a program that runs GaslightMQ as a part of itself: `Proxy`, a proxy in front of a real cluster, `Broker`, a proxy in front of a broker that starts from a world or empty, the world being a name of the workspace, the text of `world!` or a definition, and `Host`, which starts and stops the environments that its workspace names. Each is a start with named properties and their defaults, those of the flags of `gmq`, and each hands out the host of `host`, through which it does everything. It puts the process together as `gmq` does: it writes the one context of the workspace, files or memory behind the store contract, so the host is one type whichever the program picked, reads `gaslight.yaml` of a workspace once, when the program names the workspace, so what the program sets afterwards wins, picks the storage of the recordings and the scratch of the live rules, makes the [ID of the run](identity.md#run), names the lies of its build, and starts the control server in front of the host when the program asks for one, with a client of it. Each start has its error. It re-exports every crate that its user names, as a module, so a user depends on no other crate of the workspace. One feature per backend, `upstream` and `simulated`, each of which turns the feature of that name of `host` on, and one per crate of a lie kind, `refusal`, and the two of the [crypto provider](#the-crypto-provider-of-a-build), `rustls-aws-lc-rs`, on by default, and `ring`, which it passes on. This crate does IO. See [the facade](#the-facade). | `host`, `engine`, `backend`, `backend_upstream`, `broker`, `world`, `virtual_log`, `schema`, `schema_registry`, `wire`, `control_api`, `control_client`, `control_server`, `workspace`, `workspace_fs`, `definition_api`, `recording`, `recording_compression`, `recording_segments`, `recording_segments_fs`, `session`, `traffic`, `quick_inject`, `lie_api`, `lie_refusal` |
 | `gmq` | The binary: `gmq start`, `gmq run`, `gmq init`, `gmq health` and `gmq reload`. It reads the flags, the variables and the files once, `gaslight.yaml` among them, in the [order](storage.md#process-configuration) in which they set a value, and hands the host and the control server their configuration. It writes the context of the workspace, and picks its stores there: files, or memory when there are none. It picks the storage of the recordings the same way: the segment layout on files under `recordings.directory` of the workspace, or the host's in memory without one. It makes the [ID of the run](identity.md#run) from the randomness of the system, and hands it to the host. It names the lies of its build, one feature for each crate of a lie kind. It starts the environments of its start with the host, which keeps them for the [health](control-plane.md#health) of the process. It hands the host the scratch files of a workspace that it may write, and none without a workspace or with a read-only one. It describes the environment of a start that names none from its flags: a proxy in front of a real cluster with `--upstream`, or in front of a broker with `--simulated`, which starts from the world of `--world` or from the empty World, with the built-in schema registry where `--schema-registry-listen` says, and it sets the speed of the clock of a broker from `--clock`. `gmq health` and `gmq reload` take the address of a control plane, `http` or `https`, and read the file of certificate authorities that `--control-ca` names for their client. It has the two features of the [crypto provider](#the-crypto-provider-of-a-build), and passes them on. `gmq start` of saved environments, of `--upstream` and of `--simulated`, `gmq run`, `gmq init`, `gmq reload` and `gmq health` are there, with the [flags](storage.md#the-flags-of-gmq) that they take, and so is reading `gaslight.yaml`; `--storage` comes with the storage of a broker. This crate does IO. | `host`, `engine`, `control_server`, `control_client`, `control_api`, `workspace_fs`, `workspace`, `definition_api`, `environment`, `rule`, `recording_compression`, `recording_segments`, `recording_segments_fs`, `lie_api`, `lie_refusal` |
 
@@ -1724,6 +1726,38 @@ It depends on vocabulary alone, so every crate above `wire` can use it without a
   Both are [GaslightMQ's own](../domains/acls.md#what-kafka-does-not-have): the tests of `sim_acl`, of `world` and of `broker` hold them to their specification.
   What the comparison holds for `User:ANONYMOUS` holds for every principal, because the authorizer decides on a principal and never on where it came from.
 
+## Third-party clients in a test
+
+`test_clients` gives a test of this workspace clients that share nothing with GaslightMQ.
+`test_kafka` starts what GaslightMQ imitates, and `test_clients` starts what GaslightMQ has to convince.
+
+It stands with the applications, because nothing of the product depends on it.
+It depends on `clock` alone, for the time spans of its configurations.
+
+- **The clients are the ones that people run.**
+  kcat is librdkafka, the client behind most clients that are not Java.
+  The verifiable consumer and the verifiable producer are tools of Kafka itself, and Kafka holds its own brokers to them.
+  Each picks the version of every request, refreshes its metadata, follows leaders, joins groups, commits and numbers its batches by itself.
+  A deviation of the broker that the codec of `wire` hides from the clients of this workspace shows there.
+- **A test asserts on what a client prints.**
+  A verifiable tool prints one event for each thing it did, and the crate reads the events:
+  the partitions of a rebalance, the records of a poll, a commit with its answer, the acknowledgement of a record.
+  kcat prints records and metadata, and the test reads its lines.
+- **The image of a program is pinned.**
+  Each image has a tag and the digest of its content, so a tag that moves changes nothing.
+  The tools of Kafka have the version of the brokers of `test_kafka`, and a test of the crate holds the two together.
+  A configuration names another image for one program.
+- **An example runs as its README says.**
+  The reader of an example changes into its directory, and runs a few lines: `gmq`, and clients that reach it on `localhost`.
+  The crate opens a machine for that reader: containers that share one `localhost`, so each example has the ports that its files name, and the examples run side by side.
+  `gmq` runs from the image of GaslightMQ, in a copy of the directory of the example, and every other line runs in a shell next to it.
+  A test hands over a line as the README writes it, and a line that the README does not hold is an error: the README and its test cannot say different things.
+- **Every program ends with the test.**
+  A container is gone when the test lets go of it.
+- **The tests need Docker and the image of GaslightMQ.**
+  `just test-clients` builds the image and runs them, and so does the job of that name in CI.
+  `just test` leaves the crate out, as it leaves out `testcontainers`.
+
 ## Features
 
 - Every crate with definition types has a `serde` feature.
@@ -1749,7 +1783,7 @@ The crates arrive in the order the [first version](../README.md#first-version) n
 | 3 | `environment`, `backend`, `overlay`, `backend_upstream`, `listener`, `clock_waitable`, `engine` | A proxy that lies. |
 | 4 | `host`, `control_api`, `control_server`, `control_client`, `traffic`, `index`, `surface`, `quick_inject`, `definition_api`, `definition_memory`, `definition_conformance`, `selector_conformance`, `rule_conformance`, `surface_conformance`, `environment_conformance`, `workspace`, `ui` | The UI with live traffic, rules, pads and ⌘K. Definitions live in stores in memory. |
 | 5 | `journal`, `scenario`, `scenario_conformance`, `workspace_fs`, `recording`, `recording_conformance`, `recording_compression`, `recording_segments`, `recording_segments_conformance`, `recording_segments_fs`, `test`, `testcontainers`, `gmq` | Definitions and scenarios in files, the journal, recordings, undo and redo in the UI, and tests in CI. |
-| 6 | `schema`, `schema_registry`, `virtual_log`, `world`, `sim_log`, `sim_group`, `broker`, `world_seed`, `gaslightmq` | The broker behind a proxy, and the facade for library users. |
+| 6 | `schema`, `schema_registry`, `virtual_log`, `world`, `sim_log`, `sim_group`, `broker`, `world_seed`, `gaslightmq`, `test_clients` | The broker behind a proxy, the facade for library users, and third-party clients that hold both to Kafka. |
 | 7 | `sim_acl`, `lie_topology`, `lie_data`, `lie_progress`, `lie_config`, `sim_txn`, and the client of `schema_registry` for a real registry | Simulated ACLs, the remaining lies, transactions, and a client for a real schema registry. |
 
 `control_api` arrives in step 4 with the operations and the messages of that step:

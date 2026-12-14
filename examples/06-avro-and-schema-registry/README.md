@@ -27,5 +27,3 @@ kcat -b localhost:9092 -C -t orders -c 3 -s value=avro -r http://localhost:8081
 - The world file names no template, so the broker makes up every field from its type in the schema.
   Add a template to control the values, as in `02-virtual-records`.
 - The schema gets the same ID in every run, so the bytes of a record never change.
-
-*This example shows the target design. It does not run yet.*

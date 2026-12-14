@@ -17,8 +17,13 @@ Level: complex.
 
 ## Run
 
+`environments/staging.yaml` names the bootstrap server of a real cluster, `kafka-1.staging.internal:9092`.
+Put a cluster of yours there first.
+
 ```sh
 gmq start
+kcat -b localhost:29092 -L
+kcat -b localhost:9092 -L
 ```
 
 ## What happens
@@ -26,11 +31,11 @@ gmq start
 - One process listens on both sets of ports.
   A client on `localhost:29092` talks to the fake cluster,
   and a client on `localhost:9092` talks to the real one.
+  The first `kcat` lists the three nodes of the world and its `orders` topic,
+  and the second one lists the brokers and the topics of your cluster.
 - The UI at `http://localhost:7092` has an environment switcher.
   Switching changes what you look at. Nothing restarts.
 - The rule and the scenario exist once, and both environments can use them.
 - Each environment has its own state.
   Activate `flaky-orders` in `checkout-test`, and `staging` still answers truthfully.
 - The World view only appears for `checkout-test`, because only `checkout-test` has a fake cluster.
-
-*This example shows the target design. It does not run yet.*
