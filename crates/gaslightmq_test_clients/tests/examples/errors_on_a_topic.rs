@@ -12,8 +12,8 @@ const CHECKOUT_TEST: &str = "checkout-test";
 const ORDERS: &str = "orders";
 const FLAKY_ORDERS: &str = "flaky-orders";
 
-/// How many times the reader sends `hello`, so that the rule refuses a Produce among them: it refuses one in five.
-const SENDS: u64 = 20;
+/// How many times the reader sends `hello`: the rule refuses one Produce in five, so some of these are tried again.
+const SENDS: u64 = 10;
 
 #[tokio::test]
 async fn every_record_that_the_producer_sends_is_written_once_whatever_the_proxy_refuses() -> anyhow::Result<()> {

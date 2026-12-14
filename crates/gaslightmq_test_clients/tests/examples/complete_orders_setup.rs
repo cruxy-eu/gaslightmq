@@ -128,7 +128,19 @@ async fn the_compose_file_starts_the_fake_cluster_where_an_application_of_its_ne
         .current_dir(COMPLETE_ORDERS_SETUP)
         .output()
         .await?;
-    anyhow::ensure!(up.status.success(), "{}", String::from_utf8_lossy(&up.stderr));
+    if !up.status.success() {
+        // What the fake cluster wrote says why it did not get healthy.
+        let logs = Command::new("docker")
+            .args(["compose", "--project-name", &project, "logs", GASLIGHTMQ])
+            .current_dir(COMPLETE_ORDERS_SETUP)
+            .output()
+            .await?;
+        anyhow::bail!(
+            "{}\n{}",
+            String::from_utf8_lossy(&up.stderr),
+            String::from_utf8_lossy(&logs.stdout)
+        );
+    }
     // The application of the Compose file: a consumer on the network of the project.
     let application = Kcat::on_network(format!("{project}{NETWORK_OF_A_PROJECT}"));
     let payments = application
@@ -195,9 +207,18 @@ async fn the_step_of_the_ci_file_starts_the_fake_cluster_for_the_tests_of_the_ru
             tokio::time::sleep(ASKS_AGAIN_AFTER).await;
         }
     };
-    let health = tokio::time::timeout(STARTS_WITHIN, healthy)
-        .await
-        .context("the fake cluster of the CI file runs")?;
+    let Ok(health) = tokio::time::timeout(STARTS_WITHIN, healthy).await else {
+        // What the fake cluster wrote says why its control plane does not answer.
+        let logs = Command::new("docker")
+            .args(["logs", CONTAINER_OF_THE_STEP])
+            .output()
+            .await?;
+        anyhow::bail!(
+            "the fake cluster of the CI file does not run: {}{}",
+            String::from_utf8_lossy(&logs.stdout),
+            String::from_utf8_lossy(&logs.stderr)
+        );
+    };
     let scenario = control.environment(ORDERS_SIM.parse()?).scenario_status().await?;
     // The tests of the runner: `--advertise=localhost` of the step names the brokers where the runner reaches them.
     let bootstrap: BootstrapServers = KAFKA_ON_THE_RUNNER.parse()?;

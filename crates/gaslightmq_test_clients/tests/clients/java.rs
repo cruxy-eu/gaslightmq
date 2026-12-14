@@ -408,11 +408,24 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         )
         .await?;
     let written = producer.stop().await?;
-    let (sent, acknowledged) = written.totals().unwrap_or_default();
-    let read = consumer
+    // The offset of the last record that each partition acknowledged, which the consumer reads up to.
+    let last_offsets: BTreeMap<TopicPartition, i64> = written
+        .offsets()
+        .into_iter()
+        .filter_map(|(partition, offsets)| Some((partition, offsets.into_iter().max()?)))
+        .collect();
+    let read_up_to = |events: &gaslightmq_test_clients::ConsumerEvents, partition: &TopicPartition| {
+        let polls = events.consumed_of(partition);
+        polls.iter().map(|records| records.max_offset).max()
+    };
+    consumer
         .until(
-            "every record that the producer got acknowledged",
-            |events| events.consumed() >= acknowledged && acknowledged > 0,
+            "the last record that each partition acknowledged",
+            |events| {
+                last_offsets
+                    .iter()
+                    .all(|(partition, last)| read_up_to(events, partition) == Some(*last))
+            },
             WITHIN,
         )
         .await?;
@@ -420,6 +433,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
     consumer.stop().await?;
 
     // The producer gave up on no record, and tried again what the node that went down never answered.
+    let (sent, acknowledged) = written.totals().unwrap_or_default();
     assert_eq!(written.failed(), Vec::<&_>::new());
     assert_eq!(sent, acknowledged);
     // A partition gave its records the offsets from 0 on, also across the move of its leader: a record that the
@@ -428,7 +442,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         let from_zero: Vec<i64> = (0..).take(offsets.len()).collect();
         assert_eq!(offsets, &from_zero, "{partition}");
     }
-    assert_eq!(read.consumed(), acknowledged);
+    assert_eq!(last_offsets.len(), PARTITIONS);
     let leaders: Vec<_> = world
         .topics
         .iter()

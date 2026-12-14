@@ -447,7 +447,7 @@ impl Program {
         // The container runtime ends the program by force once `within` is over, so the wait gets a moment more.
         let seconds = within.as_millis().div_ceil(1000);
         let mut stopping = Command::new(DOCKER)
-            .args(["stop", "--time", &seconds.to_string(), &container.name])
+            .args(["stop", "-t", &seconds.to_string(), &container.name])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
