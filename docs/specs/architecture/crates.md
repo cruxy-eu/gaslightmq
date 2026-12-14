@@ -172,7 +172,7 @@ CI builds the checks once, reads their list from `cargo xtask --list`, and runs 
 | `crypto-provider` | A crate other than `tls` names a crypto provider in its code or in its manifest, also through a feature of a library that turns one on under another name or a library whose defaults turn one on, as the check lists them with their reasons. `tls` turns one on in a dependency rather than in its features, or a feature of its turns on a provider that is not its own. A crate pins a provider: it turns on the feature of a provider of a crate of the workspace for every build, in a dependency or in a feature that is no feature of a provider, its own or one below; only `default` turns on its own `rustls-aws-lc-rs`. A dev-dependency may pin one, and so may `ui` in its table for the targets that are not `wasm32`, where only its tests build. A crate with the provider features lacks one of them, lacks `rustls-aws-lc-rs` among its default features, or passes one to no crate below. Or a crate depends on a crate with those features and leaves its default features on. |
 | `ui-tokens` | A Rust file of `ui` holds a string that styles without the tokens of its theme: a raw colour such as `#5e6ad2` or `rgb(`, a Tailwind arbitrary value such as `w-[216px]`, a class that names a colour of Tailwind's palette such as `bg-zinc-900` or `text-white`, or a `dark:` variant. |
 | `ui-theme` | The theme of `ui`, `tailwind.css`, holds a colour that is no OKLCH, or a colour token that the dark theme of `@theme` or the light theme of `[data-theme="light"]` lacks. |
-| `kafka-parity` | The codec or the broker does not follow [Kafka's own definitions of its protocol](#the-definitions-of-kafka): the broker advertises other versions of an API than a broker of that Kafka, the codec does not read and write back a message of a spoken API as its definition describes it, at a version that Kafka advertises, or it does not know an error code. Or the definitions are of another version of Kafka than the one the tests run. |
+| `kafka-parity` | The codec or the broker does not follow [Kafka's own definitions of its protocol](#the-definitions-of-kafka): the broker advertises other versions of an API than a broker of that Kafka, the codec does not read and write back a message of a spoken API as its definition describes it, at a version that Kafka advertises, or it does not know an error code. Or the definitions are of another version of Kafka than the one the tests run, or a file of them is not the one that Kafka published. |
 
 A check reads the names in the code, and not what the code does.
 The documentation of each check, in `xtask/src/`, says what it does not catch.
@@ -377,7 +377,10 @@ The check runs once more against a graph with a planted violation of each kind, 
 
 Kafka defines every message of its protocol in a JSON file, and generates its own code from those files.
 `xtask/kafka/` holds a copy of them, of the version of Kafka that the [real cluster of the tests](#a-real-cluster-in-a-test) runs, beside the two Java files that say what the JSON does not: the error codes, and the lowest version of Produce that a broker advertises.
+It holds the request and the response of every API that a broker answers, and leaves out what no check reads: the messages that only controllers answer, the headers, and the records of Kafka's own logs.
 The copy is in the repository, so the check needs no network, and a pull request that moves to another Kafka shows the change of the protocol as a diff.
+`just protocol-refresh` with a version fetches the files of that tag of Kafka, and writes the SHA-256 of each beside them.
+The check fails for a file that is not the one that Kafka published.
 
 The tests that send the same requests to a broker and to a real cluster share the codec on both sides, so a fault of the codec hides from them.
 `kafka-parity` is the check for that fault, and it runs without Docker:
@@ -389,8 +392,9 @@ The tests that send the same requests to a broker and to a real cluster share th
   The codec reads the sample and writes it back, and the bytes are the same.
   A codec that lacks a field, a tagged field or the whole version fails there.
 - **What is behind stands in a list, with what it is.**
-  The codec is generated from an older Kafka than the one the tests run.
-  The versions and the error codes that it lacks stand in the check, each with what it brought, and so does every API of a broker of Kafka that the broker [does not speak](backends.md#what-the-broker-speaks), with its reason.
+  The codec is generated from the definitions of the same Kafka, so it lacks nothing today.
+  When the tests move to a newer Kafka before the codec does, the versions and the error codes that it lacks stand in the check, each with what it brought.
+  Every API of a broker of Kafka that the broker [does not speak](backends.md#what-the-broker-speaks) stands there too, with its reason.
   An entry that is no longer needed fails the check, so the lists only shrink.
 
 ### Test-support crates
