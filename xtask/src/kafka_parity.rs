@@ -15,9 +15,11 @@
 //! - the codec puts another version of the header in front of a request or a response than the definition says;
 //! - the codec does not know an error code of Kafka, or knows it under another name.
 //!
-//! The codec is generated from an older Kafka than the one the tests run. What it lacks until it catches up stands
-//! in [`CODEC_BEHIND`] and [`ERRORS_BEHIND`], each with what it is. The check fails for an entry that is no longer
-//! needed, so the lists only shrink.
+//! The codec is generated from the same definitions, by the fork of `kafka-protocol` that the workspace names. When
+//! the tests move to a newer Kafka first, what the codec lacks until it follows stands in [`CODEC_BEHIND`] and
+//! [`ERRORS_BEHIND`], each with what it is. The check fails for an entry that is no longer needed, so the lists
+//! only shrink. It also fails when a file of the definitions is not the one that Kafka published: the
+//! [checksums](crate::kafka_definitions::CHECKSUMS) say so.
 //!
 //! What the check does not catch:
 //!
@@ -159,39 +161,15 @@ struct Behind {
     brought: &'static str,
 }
 
-/// What the codec lacks of the Kafka that the tests run: it is generated from the definitions of Kafka 4.1.0.
+/// What the codec lacks of the Kafka that the tests run.
 ///
-/// The broker cannot speak these versions, so it advertises the versions below them.
-const CODEC_BEHIND: [Behind; 5] = [
-    Behind {
-        api: "ApiVersions",
-        version: 5,
-        brought: "the cluster ID and the node ID that a client expects, and REBOOTSTRAP_REQUIRED (KIP-1242)",
-    },
-    Behind {
-        api: "ListOffsets",
-        version: 11,
-        brought: "the earliest offset that waits for its upload to tiered storage (KIP-1023)",
-    },
-    Behind {
-        api: "OffsetCommit",
-        version: 10,
-        brought: "topic IDs in place of topic names (KIP-848)",
-    },
-    Behind {
-        api: "OffsetFetch",
-        version: 10,
-        brought: "topic IDs in place of topic names (KIP-848)",
-    },
-    Behind {
-        api: "DeleteGroups",
-        version: 3,
-        brought: "an error message for each group",
-    },
-];
+/// The codec is generated from the definitions of the same Kafka, so the list is empty. When the tests move to a
+/// newer Kafka before the codec does, the versions that the newer one brings stand here until the codec follows:
+/// the broker cannot speak them, so it advertises the versions below them.
+const CODEC_BEHIND: [Behind; 0] = [];
 
 /// The error codes of the Kafka that the tests run that the codec does not know yet, for the same reason.
-const ERRORS_BEHIND: [i16; 3] = [134, 135, 136];
+const ERRORS_BEHIND: [i16; 0] = [];
 
 /// Why the check could not look.
 #[derive(Debug, thiserror::Error)]
@@ -219,6 +197,8 @@ pub fn violations(root: &Path) -> Result<Vec<String>, ParityError> {
             definitions.version
         ));
     }
+    violations
+        .extend(crate::kafka_definitions::changed_files(root).map_err(|error| ParityError::Definitions { error })?);
     let advertised = advertised_by_the_broker()?;
     violations.extend(in_the_versions(&definitions, &advertised));
     violations.extend(in_the_lists(&definitions, &advertised));

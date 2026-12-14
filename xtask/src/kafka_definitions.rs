@@ -17,17 +17,21 @@ use serde::Deserialize;
 pub const DEFINITIONS: &str = "xtask/kafka";
 
 /// The directory of the message definitions inside the directory of a version.
-const MESSAGES: &str = "message";
+pub(crate) const MESSAGES: &str = "message";
 
 /// The Java file with the error codes, and the one with the versions that a broker advertises.
-const ERRORS: &str = "Errors.java";
-const API_KEYS: &str = "ApiKeys.java";
+pub(crate) const ERRORS: &str = "Errors.java";
+pub(crate) const API_KEYS: &str = "ApiKeys.java";
 
 /// The constant of `ApiKeys.java` that holds the lowest version of Produce that a broker advertises.
 const PRODUCE_ADVERTISED_FROM: &str = "PRODUCE_API_VERSIONS_RESPONSE_MIN_VERSION";
 
+/// The file with the SHA-256 of every file of the definitions, inside the directory of a version, in the form that
+/// `shasum -a 256 -c` reads: the checksum, two spaces, and the path from that directory.
+pub const CHECKSUMS: &str = "SHA256SUMS";
+
 /// The listener of a broker, among the `listeners` of a request.
-const BROKER_LISTENER: &str = "broker";
+pub(crate) const BROKER_LISTENER: &str = "broker";
 
 /// The definitions of one version of Kafka.
 pub struct Definitions {
@@ -202,14 +206,7 @@ pub enum DefinitionsError {
 impl Definitions {
     /// Read the definitions below the workspace root `root`.
     pub fn load(root: &Path) -> Result<Self, DefinitionsError> {
-        let versions = entries(&root.join(DEFINITIONS))?
-            .into_iter()
-            .filter(|entry| root.join(DEFINITIONS).join(entry).is_dir())
-            .collect::<Vec<_>>();
-        let [version] = versions.as_slice() else {
-            return Err(DefinitionsError::NotOneVersion { found: versions.len() });
-        };
-        let directory = root.join(DEFINITIONS).join(version);
+        let (version, directory) = version_directory(root)?;
 
         let mut requests = BTreeMap::new();
         let mut responses = BTreeMap::new();
@@ -267,12 +264,77 @@ impl Definitions {
             });
         }
         Ok(Self {
-            version: version.clone(),
+            version,
             apis,
             produce_advertised_from,
             errors,
         })
     }
+}
+
+/// The directory of the one version that the definitions are of, and the name of that version.
+fn version_directory(root: &Path) -> Result<(String, std::path::PathBuf), DefinitionsError> {
+    let versions = entries(&root.join(DEFINITIONS))?
+        .into_iter()
+        .filter(|entry| root.join(DEFINITIONS).join(entry).is_dir())
+        .collect::<Vec<_>>();
+    let [version] = versions.as_slice() else {
+        return Err(DefinitionsError::NotOneVersion { found: versions.len() });
+    };
+    Ok((version.clone(), root.join(DEFINITIONS).join(version)))
+}
+
+/// The files of the definitions, as paths from the directory of their version, in their order: the two Java files
+/// and every message.
+pub(crate) fn files(directory: &Path) -> Result<Vec<String>, DefinitionsError> {
+    let mut files: Vec<String> = entries(&directory.join(MESSAGES))?
+        .into_iter()
+        .map(|file| format!("{MESSAGES}/{file}"))
+        .collect();
+    files.extend([API_KEYS.to_owned(), ERRORS.to_owned()]);
+    files.sort();
+    Ok(files)
+}
+
+/// The SHA-256 of `bytes`, as `shasum` writes it.
+pub(crate) fn checksum(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().fold(String::new(), |mut sum, byte| {
+        let _ = write!(sum, "{byte:02x}");
+        sum
+    })
+}
+
+/// Where the files of the definitions are not the ones that [`CHECKSUMS`] lists: a file that changed, one that the
+/// list does not have, and one that the list has and the directory does not. One line each.
+pub fn changed_files(root: &Path) -> Result<Vec<String>, DefinitionsError> {
+    let (_, directory) = version_directory(root)?;
+    let listed: BTreeMap<String, String> = read(&directory.join(CHECKSUMS))?
+        .lines()
+        .filter_map(|line| line.split_once("  "))
+        .map(|(sum, file)| (file.to_owned(), sum.to_owned()))
+        .collect();
+    let mut changed = Vec::new();
+    let held = files(&directory)?;
+    for file in &held {
+        let bytes = std::fs::read(directory.join(file)).map_err(|error| DefinitionsError::Unreadable {
+            path: directory.join(file).display().to_string(),
+            reason: error.to_string(),
+        })?;
+        match listed.get(file) {
+            Some(sum) if *sum == checksum(&bytes) => {}
+            Some(_) => changed.push(format!(
+                "{DEFINITIONS}: {file} is not the file that {CHECKSUMS} lists: it changed since it was fetched"
+            )),
+            None => changed.push(format!("{DEFINITIONS}: {CHECKSUMS} does not list {file}")),
+        }
+    }
+    for file in listed.keys().filter(|file| !held.contains(file)) {
+        changed.push(format!("{DEFINITIONS}: {CHECKSUMS} lists {file}, which is not there"));
+    }
+    Ok(changed)
 }
 
 /// The names of what a directory holds, in their order.
@@ -299,7 +361,7 @@ fn read(path: &Path) -> Result<String, DefinitionsError> {
 /// The message that the text of a definition file defines.
 ///
 /// A definition file is JSON with comments: every line that starts with `//` is one, and no other line holds one.
-fn message_of(text: &str) -> Result<MessageDefinition, String> {
+pub(crate) fn message_of(text: &str) -> Result<MessageDefinition, String> {
     let json: String = text
         .lines()
         .map(|line| if line.trim_start().starts_with("//") { "" } else { line })
@@ -337,6 +399,14 @@ fn errors_of(java: &str) -> BTreeMap<i16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checksum_is_the_sha_256_that_shasum_writes() {
+        assert_eq!(
+            checksum(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn a_range_of_versions_reads_as_kafka_writes_it() {

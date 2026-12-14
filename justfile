@@ -49,6 +49,11 @@ fmt:
 checks *names:
     cargo xtask {{names}}
 
+# Fetch Kafka's definitions of its protocol at a tag into `xtask/kafka/`, as `just protocol-refresh 4.4.0`.
+# `just checks kafka-parity` then says what the codec and the broker lack of that Kafka.
+protocol-refresh tag:
+    cargo xtask --refresh-kafka {{tag}}
+
 # The list is read first, so a list that cannot be read stops the recipe, and cargo does not build every crate.
 # Build what the UI shares for the browser, with every feature. The WebAssembly table of crates.md lists the crates.
 wasm: (checks "wasm-boundary")
