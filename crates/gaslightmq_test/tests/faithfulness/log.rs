@@ -429,6 +429,9 @@ async fn list_offsets_is_what_kafka_answers_at_every_version() -> anyhow::Result
         if version >= ListOffsets::ASKS_FOR_THE_LATEST_TIERED {
             timestamps.push(ListOffsets::LATEST_TIERED);
         }
+        if version >= ListOffsets::ASKS_FOR_THE_EARLIEST_PENDING_UPLOAD {
+            timestamps.push(ListOffsets::EARLIEST_PENDING_UPLOAD);
+        }
         // A timestamp that asks for something that the version does not know yet, and one that asks for nothing that
         // any version knows.
         if version < ListOffsets::ASKS_FOR_THE_MAX_TIMESTAMP {

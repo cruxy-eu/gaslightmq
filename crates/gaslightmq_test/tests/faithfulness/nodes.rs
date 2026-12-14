@@ -147,7 +147,6 @@ async fn every_node_answers_for_the_partitions_that_it_leads_and_refuses_the_oth
 }
 
 #[tokio::test]
-#[ignore = "PR B: Kafka refuses an OffsetCommit for a topic that it does not have before it asks the coordinator"]
 async fn a_node_that_does_not_coordinate_a_group_says_so_as_in_kafka() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().with_brokers(BROKERS).start().await?;
     let gaslight = GaslightMq::broker()

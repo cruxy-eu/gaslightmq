@@ -69,6 +69,11 @@ impl KnownTopic {
         self.0.name.as_ref().map_or("", |name| name.as_str())
     }
 
+    /// The ID that the cluster gave the topic, as text.
+    pub fn id(&self) -> String {
+        self.0.topic_id.to_string()
+    }
+
     /// The topic `name`, as `metadata` of the cluster describes it.
     ///
     /// # Errors
@@ -102,6 +107,22 @@ impl ApiVersions {
         ApiVersionsRequest::default()
             .with_client_software_name(text(software))
             .with_client_software_version(text(software_version))
+    }
+}
+
+impl ApiVersions {
+    /// The first version in which a client names the cluster and the node that it expects to talk to.
+    pub const EXPECTS_A_NODE: i16 = 5;
+    /// The node ID of a client that expects no node.
+    pub const NO_NODE: i32 = -1;
+
+    /// Asked by a client that expects the cluster with the ID `cluster` and its node `node`: from
+    /// [`EXPECTS_A_NODE`](Self::EXPECTS_A_NODE) on. No cluster, or [`NO_NODE`](Self::NO_NODE), for a client that
+    /// leaves one of the two out.
+    pub fn expecting(version: i16, cluster: Option<&str>, node: i32) -> ApiVersionsRequest {
+        Self::asked_by(version, "gaslightmq-test", "1.0.0")
+            .with_cluster_id(cluster.map(text))
+            .with_node_id(node)
     }
 }
 
@@ -623,6 +644,10 @@ impl ListOffsets {
     /// it.
     pub const EARLIEST_LOCAL: i64 = -4;
     pub const ASKS_FOR_THE_EARLIEST_LOCAL: i16 = 8;
+    /// The timestamp that asks for the first offset that waits for its upload to tiered storage, and the first
+    /// version that knows it.
+    pub const EARLIEST_PENDING_UPLOAD: i64 = -6;
+    pub const ASKS_FOR_THE_EARLIEST_PENDING_UPLOAD: i16 = 11;
     /// The timestamp that asks for the last offset in tiered storage, and the first version that knows it.
     pub const LATEST_TIERED: i64 = -5;
     pub const ASKS_FOR_THE_LATEST_TIERED: i16 = 9;
@@ -1038,6 +1063,42 @@ impl OffsetCommit {
                             .with_committed_metadata(Some(text(metadata))),
                     ]),
             ])
+    }
+}
+
+impl OffsetCommit {
+    /// The first version in which a consumer names a topic by its ID, and no longer by its name.
+    pub const NAMES_A_TOPIC_BY_ID: i16 = 10;
+
+    /// As [`of`](Self::of), for a client that names `topic` by its ID: from
+    /// [`NAMES_A_TOPIC_BY_ID`](Self::NAMES_A_TOPIC_BY_ID) on.
+    pub fn by_id(
+        version: i16,
+        member: &ClassicMember,
+        topic: &KnownTopic,
+        partition: i32,
+        offset: i64,
+        metadata: &str,
+    ) -> OffsetCommitRequest {
+        let mut request = Self::of(version, member, topic.name(), partition, offset, metadata);
+        for named in &mut request.topics {
+            named.topic_id = topic.0.topic_id;
+        }
+        request
+    }
+}
+
+impl OffsetFetch {
+    /// The offsets that each of `groups` committed for `partitions` of `topic`, for a client that names the topic by
+    /// its ID: from [`OffsetCommit::NAMES_A_TOPIC_BY_ID`] on.
+    pub fn by_id(version: i16, groups: &[&str], topic: &KnownTopic, partitions: &[i32]) -> OffsetFetchRequest {
+        let mut request = Self::of(version, groups, topic.name(), partitions);
+        for group in &mut request.groups {
+            for named in group.topics.iter_mut().flatten() {
+                named.topic_id = topic.0.topic_id;
+            }
+        }
+        request
     }
 }
 

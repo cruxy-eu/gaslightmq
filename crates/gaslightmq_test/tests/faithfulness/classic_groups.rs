@@ -4,14 +4,15 @@ use gaslightmq_test::{GaslightMq, world};
 use gaslightmq_test_kafka::{KafkaCluster, NewTopic};
 use gaslightmq_wire::ResponseError;
 use gaslightmq_wire::messages::{
-    DeleteGroupsRequest, DescribeGroupsRequest, HeartbeatRequest, JoinGroupRequest, JoinGroupResponse,
-    LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest, SyncGroupRequest,
+    CreateTopicsRequest, DeleteGroupsRequest, DeleteTopicsRequest, DescribeGroupsRequest, HeartbeatRequest,
+    JoinGroupRequest, JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest,
+    SyncGroupRequest,
 };
 
 use crate::both::{Both, Each};
 use crate::requests::{
-    ClassicMember, DeleteGroups, DescribeGroups, Heartbeat, JoinGroup, LeaveGroup, ListGroups, OffsetCommit,
-    OffsetFetch, SyncGroup,
+    ClassicMember, CreateTopics, DeleteGroups, DeleteTopics, DescribeGroups, Heartbeat, JoinGroup, LeaveGroup,
+    ListGroups, OffsetCommit, OffsetFetch, SyncGroup,
 };
 
 /// The topic of the orders, its partitions, and one that it does not have.
@@ -23,6 +24,9 @@ const NO_SUCH_PARTITION: i32 = 9;
 
 /// A topic that neither cluster has.
 const NO_SUCH_TOPIC: &str = "no-such-topic";
+
+/// A topic that both clusters had, and deleted before the test asks about it.
+const DELETED: &str = "deleted";
 
 /// A group that neither cluster has.
 const NO_SUCH_GROUP: &str = "no-such-group";
@@ -521,6 +525,57 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
             )
             .await;
         }
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
+async fn offsets_are_committed_and_fetched_by_the_id_of_a_topic_as_in_kafka() -> anyhow::Result<()> {
+    let (kafka, gaslight) = SameOrders::start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    both.wait_for_coordinator(STANDALONE).await?;
+    let orders = both.topic(ORDERS).await?;
+    // A topic that both clusters had and deleted: its ID names no topic any more.
+    let create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    let delete = *both.versions_of::<DeleteTopicsRequest>()?.end();
+    both.hear(create, &CreateTopics::of(vec![CreateTopics::topic(DELETED, 1, 1)]))
+        .await?;
+    both.wait_for_topic(DELETED, 1).await?;
+    let deleted = both.topic(DELETED).await?;
+    both.hear(delete, &DeleteTopics::named(delete, &[DELETED])).await?;
+    both.wait_until_gone(DELETED).await?;
+
+    for version in both.versions_of::<OffsetCommitRequest>()? {
+        if version < OffsetCommit::NAMES_A_TOPIC_BY_ID {
+            continue;
+        }
+        let fetch = both.version_beside::<OffsetFetchRequest>(version)?;
+        let group = format!("by-id-at-v{version}");
+        both.wait_for_coordinator(&group).await?;
+        let consumer = ClassicMember::new_to(&group);
+
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::by_id(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
+        .await;
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::by_id(version, &consumer, orders, NO_SUCH_PARTITION, READ_UP_TO, NOTE)
+        })
+        .await;
+        both.ask_with(version, &deleted, |deleted| {
+            OffsetCommit::by_id(version, &consumer, deleted, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
+        .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::by_id(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
+        both.ask_with(fetch, &deleted, |deleted| {
+            OffsetFetch::by_id(fetch, &[&group], deleted, &[FIRST_PARTITION])
+        })
+        .await;
+        both.ask(fetch, &OffsetFetch::of_every_topic(fetch, &group)).await;
     }
 
     both.agree()
