@@ -216,7 +216,8 @@ async fn find_coordinator_is_what_kafka_answers_at_every_version() -> anyhow::Re
     both.wait_for_coordinator(ANALYTICS).await?;
 
     for version in both.versions_of::<FindCoordinatorRequest>()? {
-        both.ask(version, &FindCoordinator::of_groups(version, &[ANALYTICS])).await;
+        both.ask(version, &FindCoordinator::of_groups(version, &[ANALYTICS]))
+            .await;
         if version >= FindCoordinator::OF_SEVERAL_KEYS {
             both.ask(version, &FindCoordinator::of_groups(version, &[ANALYTICS, BILLING]))
                 .await;
@@ -270,10 +271,7 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
         .await;
         both.ask(
             version,
-            &CreateTopics::of(vec![CreateTopics::topic_on(
-                &placed,
-                &[&[ONLY_BROKER], &[ONLY_BROKER]],
-            )]),
+            &CreateTopics::of(vec![CreateTopics::topic_on(&placed, &[&[ONLY_BROKER], &[ONLY_BROKER]])]),
         )
         .await;
         both.wait_for_topic(&placed, 2).await?;
@@ -289,6 +287,29 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
         )
         .await;
 
+        both.wait_for_topic(&with_defaults, 1).await?;
+        both.wait_for_topic(&with_a_property, 1).await?;
+        both.ask(
+            latest_metadata,
+            &Metadata::of_topics(
+                latest_metadata,
+                &[&created, &with_defaults, &with_a_property, &placed, &checked],
+            ),
+        )
+        .await;
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
+async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext().start().await?;
+    let gaslight = GaslightMq::broker().start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    let latest_metadata = *both.versions_of::<MetadataRequest>()?.end();
+
+    for version in both.versions_of::<CreateTopicsRequest>()? {
         // What a cluster refuses, each for a reason of its own.
         let refused = format!("refused-by-v{version}");
         for topic in [
@@ -326,24 +347,10 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
         )
         .await;
 
-        both.wait_for_topic(&with_defaults, 1).await?;
-        both.wait_for_topic(&with_a_property, 1).await?;
         both.wait_for_topic(&beside, 1).await?;
         both.ask(
             latest_metadata,
-            &Metadata::of_topics(
-                latest_metadata,
-                &[
-                    &created,
-                    &with_defaults,
-                    &with_a_property,
-                    &placed,
-                    &checked,
-                    &refused,
-                    &beside,
-                    &twice,
-                ],
-            ),
+            &Metadata::of_topics(latest_metadata, &[&refused, &beside, &twice]),
         )
         .await;
     }
@@ -441,16 +448,10 @@ async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::R
         both.ask(version, &CreatePartitions::to_on(&grown, 4, &[&[ONLY_BROKER]]))
             .await;
         both.wait_for_topic(&grown, 4).await?;
-        both.ask(
-            version,
-            &CreatePartitions::to_on(&grown, 6, &[&[ONLY_BROKER]]),
-        )
-        .await;
-        both.ask(
-            version,
-            &CreatePartitions::to_on(&grown, 5, &[&[NO_SUCH_BROKER]]),
-        )
-        .await;
+        both.ask(version, &CreatePartitions::to_on(&grown, 6, &[&[ONLY_BROKER]]))
+            .await;
+        both.ask(version, &CreatePartitions::to_on(&grown, 5, &[&[NO_SUCH_BROKER]]))
+            .await;
         both.ask(latest_metadata, &Metadata::of_topics(latest_metadata, &[&grown]))
             .await;
     }

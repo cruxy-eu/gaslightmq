@@ -10,12 +10,12 @@ use gaslightmq_control_api::clock::TimeSpan;
 use gaslightmq_test_kafka::{Answer, BrokerRequests, KafkaClusterError};
 use gaslightmq_wire::messages::api_versions_response::ApiVersion;
 use gaslightmq_wire::messages::{
-    ApiVersionsRequest, ApiVersionsResponse, FetchResponse, MetadataRequest, MetadataResponse,
+    ApiVersionsRequest, ApiVersionsResponse, FetchRequest, FetchResponse, MetadataRequest, MetadataResponse,
 };
 use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, StrBytes};
 use gaslightmq_wire::{Api, RecordBatches, ResponseError};
 
-use crate::requests::{FindCoordinator, KnownTopic, Metadata};
+use crate::requests::{Fetch, FindCoordinator, KnownTopic, Metadata};
 
 /// The version of `ApiVersions` at which a test learns what Kafka advertises: the first one that every client of
 /// Kafka 4 sends.
@@ -31,6 +31,9 @@ const FIND_COORDINATOR_TO_LEARN_FROM: i16 = 4;
 /// deleted: Kafka's `default.api.timeout.ms`.
 const DEFAULT_API_TIMEOUT: TimeSpan = TimeSpan::from_secs(60);
 
+/// How long the broker of GaslightMQ gets to settle what a real cluster takes its time over: it settles at once.
+const NO_WAIT: TimeSpan = TimeSpan::from_millis(0);
+
 /// How long a test waits before it asks a cluster again whether it settled: Kafka's `retry.backoff.ms`.
 const RETRY_BACKOFF: TimeSpan = TimeSpan::from_millis(100);
 
@@ -42,7 +45,7 @@ const CONTEXT_OF_A_DIFFERENCE: usize = 2;
 
 /// What two clusters that agree may still answer differently, by the name of the field that holds it:
 /// where they are, what they made up, and when.
-const DIFFERS: [(&str, Differs); 10] = [
+const DIFFERS: [(&str, Differs); 11] = [
     ("host", Differs::Address),
     ("port", Differs::Address),
     ("client_host", Differs::Address),
@@ -55,6 +58,8 @@ const DIFFERS: [(&str, Differs); 10] = [
     ("controller_id", Differs::AnyBroker),
     // The offset of the metadata log at which the features of a cluster were last finalized.
     ("finalized_features_epoch", Differs::Moment),
+    // When a broker appended a batch to a topic that keeps the time of the append.
+    ("log_append_time_ms", Differs::Moment),
     // The bytes of the record batches: [`Cluster::told`] shows them decoded, below the answer.
     ("records", Differs::ShownDecoded),
 ];
@@ -82,6 +87,16 @@ pub struct Each<T> {
     pub kafka: T,
     /// What the broker of GaslightMQ has.
     pub gaslight: T,
+}
+
+impl<T: Clone> Each<T> {
+    /// The same for both clusters.
+    pub fn same(value: T) -> Self {
+        Self {
+            kafka: value.clone(),
+            gaslight: value,
+        }
+    }
 }
 
 impl<T> Each<T> {
@@ -114,6 +129,20 @@ impl<T> Each<Option<T>> {
             (None, _) => anyhow::bail!("Kafka did not answer {what}"),
             (_, None) => anyhow::bail!("the broker did not answer {what}"),
         }
+    }
+}
+
+/// The answers of both clusters to a request that a test [began](Both::begin), and did not wait for.
+pub struct Waiting<T>(tokio::task::JoinHandle<anyhow::Result<Each<T>>>);
+
+impl<T> Waiting<T> {
+    /// The answers, once both clusters gave theirs.
+    ///
+    /// # Errors
+    ///
+    /// When a cluster closed the connection, or did not answer.
+    pub async fn answered(self) -> anyhow::Result<Each<T>> {
+        self.0.await?
     }
 }
 
@@ -183,18 +212,26 @@ impl Both {
         Ok(versions)
     }
 
-    /// What a broker of Kafka advertises, by the key of the API.
-    pub fn advertised_by_kafka(&self) -> &BTreeMap<i16, ApiVersion> {
-        &self.advertised
-    }
-
     /// From now on, ask the broker with this node ID, in both clusters.
     ///
     /// # Errors
     ///
     /// When one of the clusters has no such broker.
     pub fn turn_to(&mut self, broker: i32) -> anyhow::Result<()> {
-        for (name, cluster) in [("Kafka", &mut self.kafka), ("the broker", &mut self.gaslight)] {
+        self.turn_each_to(Each::same(broker))
+    }
+
+    /// From now on, ask the broker of each cluster that `brokers` names for it: the two clusters do not give the
+    /// same group to the same coordinator.
+    ///
+    /// # Errors
+    ///
+    /// When one of the clusters has no such broker.
+    pub fn turn_each_to(&mut self, brokers: Each<i32>) -> anyhow::Result<()> {
+        for (name, cluster, broker) in [
+            ("Kafka", &mut self.kafka, brokers.kafka),
+            ("the broker", &mut self.gaslight, brokers.gaslight),
+        ] {
             let Some(address) = cluster.brokers.get(&broker) else {
                 anyhow::bail!("{name} has no broker {broker}: it has {:?}", cluster.brokers.keys());
             };
@@ -253,6 +290,68 @@ impl Both {
         self.ask_each(version, requests.as_ref()).await
     }
 
+    /// As [`ask_with`](Self::ask_with), and `order` puts each answer in an order before the two are held against
+    /// each other.
+    ///
+    /// A cluster lists its groups, and the members of a group, in no order, and names what it made up: `order` gets
+    /// what the cluster has in `each` to tell which is which.
+    pub async fn ask_in_order<T, R>(
+        &mut self,
+        version: i16,
+        each: &Each<T>,
+        write: impl Fn(&T) -> R,
+        order: impl Fn(&T, &mut R::Response),
+    ) -> Each<Option<R::Response>>
+    where
+        R: KafkaRequest + Debug,
+        R::Response: Debug + 'static,
+    {
+        let requests = each.as_ref().map(write);
+        let (mut kafka, mut gaslight) = tokio::join!(
+            self.kafka.asked.ask(version, &requests.kafka),
+            self.gaslight.asked.ask(version, &requests.gaslight),
+        );
+        if let Ok(Answer::Response(told)) = &mut kafka {
+            order(&each.kafka, told);
+        }
+        if let Ok(Answer::Response(told)) = &mut gaslight {
+            order(&each.gaslight, told);
+        }
+        self.hold_against(Api::of::<R>(version), &requests.kafka, kafka, gaslight)
+    }
+
+    /// Send each cluster its request at `version`, and do not wait for the answers: a `JoinGroup` is answered when
+    /// the other members of its group have joined again.
+    pub fn begin<R>(&self, version: i16, requests: Each<R>) -> Waiting<R::Response>
+    where
+        R: KafkaRequest + Send + Sync + 'static,
+        R::Response: Send + 'static,
+    {
+        let (kafka, gaslight) = (self.kafka.asked, self.gaslight.asked);
+        let api = Api::of::<R>(version);
+        Waiting(tokio::spawn(async move {
+            let (kafka, gaslight) = tokio::join!(
+                kafka.ask(version, &requests.kafka),
+                gaslight.ask(version, &requests.gaslight),
+            );
+            let (Answer::Response(kafka), Answer::Response(gaslight)) = (kafka?, gaslight?) else {
+                anyhow::bail!("a cluster closed the connection of a {api}");
+            };
+            Ok(Each { kafka, gaslight })
+        }))
+    }
+
+    /// The version of the API of `R` that a client sends which speaks `version` of another API: `version`, or the
+    /// version of `R` that is closest to it.
+    ///
+    /// # Errors
+    ///
+    /// When Kafka advertises no such API, or no version of it that the codec writes.
+    pub fn version_beside<R: KafkaRequest>(&self, version: i16) -> anyhow::Result<i16> {
+        let versions = self.versions_of::<R>()?;
+        Ok(version.clamp(*versions.start(), *versions.end()))
+    }
+
     /// The topic `name`, as each cluster knows it.
     ///
     /// # Errors
@@ -260,7 +359,10 @@ impl Both {
     /// When a cluster does not describe the topic.
     pub async fn topic(&self, name: &str) -> anyhow::Result<Each<KnownTopic>> {
         let metadata = self
-            .hear(METADATA_TO_LEARN_FROM, &Metadata::of_topics(METADATA_TO_LEARN_FROM, &[name]))
+            .hear(
+                METADATA_TO_LEARN_FROM,
+                &Metadata::of_topics(METADATA_TO_LEARN_FROM, &[name]),
+            )
             .await?;
         Ok(Each {
             kafka: KnownTopic::described_in(&metadata.kafka, name)?,
@@ -272,7 +374,7 @@ impl Both {
     /// other.
     ///
     /// For a test that [compares](Self::compare) a part of the answers, or puts them in an order first: a cluster
-    /// lists its topics and its groups in no order.
+    /// lists its topics and its groups in no order. And for what sets the two clusters up alike.
     ///
     /// # Errors
     ///
@@ -281,10 +383,30 @@ impl Both {
     where
         R: KafkaRequest,
     {
+        self.hear_each(
+            version,
+            Each {
+                kafka: request,
+                gaslight: request,
+            },
+        )
+        .await
+    }
+
+    /// Send each cluster its request at `version`, and hand their answers over without holding them against each
+    /// other.
+    ///
+    /// # Errors
+    ///
+    /// When a cluster closed the connection, or did not answer.
+    pub async fn hear_each<R>(&self, version: i16, requests: Each<&R>) -> anyhow::Result<Each<R::Response>>
+    where
+        R: KafkaRequest,
+    {
         let api = Api::of::<R>(version);
         let (kafka, gaslight) = tokio::join!(
-            self.kafka.asked.ask(version, request),
-            self.gaslight.asked.ask(version, request),
+            self.kafka.asked.ask(version, requests.kafka),
+            self.gaslight.asked.ask(version, requests.gaslight),
         );
         let (Answer::Response(kafka), Answer::Response(gaslight)) = (kafka?, gaslight?) else {
             anyhow::bail!("a cluster closed the connection of a {api}");
@@ -336,40 +458,103 @@ impl Both {
         self.note(what, &kafka, &gaslight);
     }
 
-    /// Wait until every broker of both clusters knows `topic` with `partitions` partitions, and a leader for each.
+    /// Wait until every broker of the real cluster knows `topic` with `partitions` partitions, and a leader for each.
     ///
     /// A real cluster answers that it created a topic, or added partitions to it, before each of its brokers has
-    /// heard of it.
+    /// heard of it. The broker of GaslightMQ knows at once, and a broker of it that does not is a deviation.
     ///
     /// # Errors
     ///
-    /// When a cluster does not get there within Kafka's `default.api.timeout.ms`.
-    pub async fn wait_for_topic(&self, topic: &str, partitions: usize) -> anyhow::Result<()> {
-        self.kafka.wait_until(topic, Some(partitions)).await?;
-        self.gaslight.wait_until(topic, Some(partitions)).await
+    /// When the real cluster does not get there within Kafka's `default.api.timeout.ms`.
+    pub async fn wait_for_topic(&mut self, topic: &str, partitions: usize) -> anyhow::Result<()> {
+        self.kafka
+            .wait_until(topic, Some(partitions), DEFAULT_API_TIMEOUT)
+            .await?;
+        if let Err(unsettled) = self.gaslight.wait_until(topic, Some(partitions), NO_WAIT).await {
+            self.deviations.push(format!(
+                "Kafka has topic {topic} with {partitions} partitions, and the broker does not: {unsettled}"
+            ));
+        }
+        Ok(())
     }
 
-    /// Wait until no broker of the two clusters knows `topic` any more.
+    /// Wait until no broker of the real cluster knows `topic` any more. The broker of GaslightMQ knows at once, and
+    /// a broker of it that still has the topic is a deviation.
     ///
     /// # Errors
     ///
-    /// When a cluster does not get there within Kafka's `default.api.timeout.ms`.
-    pub async fn wait_until_gone(&self, topic: &str) -> anyhow::Result<()> {
-        self.kafka.wait_until(topic, None).await?;
-        self.gaslight.wait_until(topic, None).await
+    /// When the real cluster does not get there within Kafka's `default.api.timeout.ms`.
+    pub async fn wait_until_gone(&mut self, topic: &str) -> anyhow::Result<()> {
+        self.kafka.wait_until(topic, None, DEFAULT_API_TIMEOUT).await?;
+        if let Err(unsettled) = self.gaslight.wait_until(topic, None, NO_WAIT).await {
+            self.deviations.push(format!(
+                "Kafka has no topic {topic} any more, and the broker does: {unsettled}"
+            ));
+        }
+        Ok(())
     }
 
-    /// Wait until both clusters have a coordinator for `group`.
+    /// Wait until every replica of `partition` of `topic` in the real cluster knows that the log is committed up to
+    /// `end`.
+    ///
+    /// A follower of a real cluster has the records before the leader answers a producer that waits for all of them,
+    /// and learns that they are committed with its next fetch from the leader. The broker of GaslightMQ has no such
+    /// delay to wait for.
+    ///
+    /// # Errors
+    ///
+    /// When the cluster does not get there within Kafka's `default.api.timeout.ms`.
+    pub async fn wait_until_replicated(
+        &self,
+        topic: &Each<KnownTopic>,
+        partition: i32,
+        end: i64,
+    ) -> anyhow::Result<()> {
+        let version = *self.versions_of::<FetchRequest>()?.end();
+        let from_the_end = Fetch::from(&topic.kafka, &[partition], end);
+        let deadline = tokio::time::Instant::now() + DEFAULT_API_TIMEOUT.duration();
+        loop {
+            let mut caught_up = true;
+            for address in self.kafka.brokers.values() {
+                let answer = BrokerRequests::to(*address).ask(version, &from_the_end).await?;
+                // A broker without a replica of the partition answers with an error, and has nothing to catch up on.
+                caught_up &= answer.response().is_some_and(|fetched| {
+                    fetched
+                        .responses
+                        .iter()
+                        .flat_map(|topic| &topic.partitions)
+                        .all(|partition| partition.error_code != 0 || partition.high_watermark >= end)
+                });
+            }
+            if caught_up {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the replicas of {} partition {partition} did not catch up to {end} within {} ms",
+                topic.kafka.name(),
+                DEFAULT_API_TIMEOUT.as_millis()
+            );
+            tokio::time::sleep(RETRY_BACKOFF.duration()).await;
+        }
+    }
+
+    /// Wait until the real cluster has a coordinator for `group`.
     ///
     /// A real cluster creates the topic of its group coordinators when the first client asks for one, and has no
-    /// coordinator until then.
+    /// coordinator until then. The broker of GaslightMQ has one at once, and one that does not is a deviation.
     ///
     /// # Errors
     ///
-    /// When a cluster does not get there within Kafka's `default.api.timeout.ms`.
-    pub async fn wait_for_coordinator(&self, group: &str) -> anyhow::Result<()> {
-        self.kafka.wait_for_coordinator(group).await?;
-        self.gaslight.wait_for_coordinator(group).await
+    /// When the real cluster does not get there within Kafka's `default.api.timeout.ms`.
+    pub async fn wait_for_coordinator(&mut self, group: &str) -> anyhow::Result<()> {
+        self.kafka.wait_for_coordinator(group, DEFAULT_API_TIMEOUT).await?;
+        if let Err(unsettled) = self.gaslight.wait_for_coordinator(group, NO_WAIT).await {
+            self.deviations.push(format!(
+                "Kafka has a coordinator for group {group}, and the broker does not: {unsettled}"
+            ));
+        }
+        Ok(())
     }
 
     /// The test passes when the broker answered everything as Kafka did.
@@ -377,15 +562,21 @@ impl Both {
     /// # Errors
     ///
     /// Every deviation, each with the request and with the lines of the two answers that differ.
-    pub fn agree(self) -> anyhow::Result<()> {
-        if self.deviations.is_empty() {
+    pub fn agree(mut self) -> anyhow::Result<()> {
+        let deviations = std::mem::take(&mut self.deviations);
+        if deviations.is_empty() {
             return Ok(());
         }
-        anyhow::bail!(
+        anyhow::bail!("{}", Self::report(&deviations))
+    }
+
+    /// What a failed test says about `deviations`.
+    fn report(deviations: &[String]) -> String {
+        format!(
             "the broker deviates from Kafka in {} answers.\n\
              A line with `K` is what Kafka answered, and a line with `G` what the broker answered.\n\n{}",
-            self.deviations.len(),
-            self.deviations.join("\n\n")
+            deviations.len(),
+            deviations.join("\n\n")
         )
     }
 
@@ -411,8 +602,9 @@ impl Both {
         if kafka.is_err() {
             // Kafka answers or closes the connection. Anything else is a request that the test could not send, and
             // the broker may have failed the same way: that is no agreement.
-            self.deviations
-                .push(format!("{api}: {request}\n  the test has nothing of Kafka to compare with: {told_by_kafka}"));
+            self.deviations.push(format!(
+                "{api}: {request}\n  the test has nothing of Kafka to compare with: {told_by_kafka}"
+            ));
         }
         self.note(&format!("{api}: {request}"), &told_by_kafka, &told_by_gaslight);
         Each {
@@ -423,8 +615,17 @@ impl Both {
 
     fn note(&mut self, what: &str, kafka: &str, gaslight: &str) {
         if kafka != gaslight {
-            self.deviations
-                .push(format!("{what}\n{}", difference(kafka, gaslight)));
+            self.deviations.push(format!("{what}\n{}", difference(kafka, gaslight)));
+        }
+    }
+}
+
+/// A test that ends before it asked whether both [agree](Both::agree) still tells the deviations that it found.
+impl Drop for Both {
+    #[expect(clippy::print_stderr, reason = "a test that fails tells why on the terminal")]
+    fn drop(&mut self) {
+        if !self.deviations.is_empty() {
+            eprintln!("{}", Self::report(&self.deviations));
         }
     }
 }
@@ -441,7 +642,11 @@ impl Cluster {
         for broker in &metadata.brokers {
             let port = u16::try_from(broker.port)?;
             let Some(address) = tokio::net::lookup_host((broker.host.as_str(), port)).await?.next() else {
-                anyhow::bail!("broker {} of {bootstrap} has no address at {}", broker.node_id.0, broker.host);
+                anyhow::bail!(
+                    "broker {} of {bootstrap} has no address at {}",
+                    broker.node_id.0,
+                    broker.host
+                );
             };
             brokers.insert(broker.node_id.0, address);
         }
@@ -454,9 +659,9 @@ impl Cluster {
 
     /// Wait until every broker knows `topic` with that many partitions and a leader for each, or, for `None`, until
     /// no broker knows the topic any more.
-    async fn wait_until(&self, topic: &str, partitions: Option<usize>) -> anyhow::Result<()> {
+    async fn wait_until(&self, topic: &str, partitions: Option<usize>, within: TimeSpan) -> anyhow::Result<()> {
         let named = Metadata::of_topics(METADATA_TO_LEARN_FROM, &[topic]);
-        let deadline = tokio::time::Instant::now() + DEFAULT_API_TIMEOUT.duration();
+        let deadline = tokio::time::Instant::now() + within.duration();
         loop {
             let mut settled = true;
             for address in self.brokers.values() {
@@ -470,16 +675,16 @@ impl Cluster {
                 tokio::time::Instant::now() < deadline,
                 "the cluster of {} did not settle topic {topic} within {} ms",
                 self.asked.address(),
-                DEFAULT_API_TIMEOUT.as_millis()
+                within.as_millis()
             );
             tokio::time::sleep(RETRY_BACKOFF.duration()).await;
         }
     }
 
     /// Wait until the cluster names a coordinator for `group`.
-    async fn wait_for_coordinator(&self, group: &str) -> anyhow::Result<()> {
+    async fn wait_for_coordinator(&self, group: &str, within: TimeSpan) -> anyhow::Result<()> {
         let asked = FindCoordinator::of_groups(FIND_COORDINATOR_TO_LEARN_FROM, &[group]);
-        let deadline = tokio::time::Instant::now() + DEFAULT_API_TIMEOUT.duration();
+        let deadline = tokio::time::Instant::now() + within.duration();
         loop {
             let answer = self.asked.ask(FIND_COORDINATOR_TO_LEARN_FROM, &asked).await?;
             let found = answer
@@ -492,7 +697,7 @@ impl Cluster {
                 tokio::time::Instant::now() < deadline,
                 "the cluster of {} has no coordinator for group {group} after {} ms",
                 self.asked.address(),
-                DEFAULT_API_TIMEOUT.as_millis()
+                within.as_millis()
             );
             tokio::time::sleep(RETRY_BACKOFF.duration()).await;
         }
@@ -544,7 +749,10 @@ impl Cluster {
         let mut lines = text.lines();
         while let Some(line) = lines.next() {
             let indent = line.len() - line.trim_start().len();
-            let field = line.trim_start().split_once(": ").filter(|(name, _)| is_field_name(name));
+            let field = line
+                .trim_start()
+                .split_once(": ")
+                .filter(|(name, _)| is_field_name(name));
             let differs = field.and_then(|(name, _)| DIFFERS.iter().find(|(field, _)| *field == name));
             let (Some((name, first)), Some((_, differs))) = (field, differs) else {
                 let _ = writeln!(out, "{}", self.without_uuids(line, "id"));
