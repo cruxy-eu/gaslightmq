@@ -60,7 +60,7 @@ flowchart TB
 | [Targeting](../domains/targeting.md) | Supporting | Field, Learned field, Condition, Selector, Scope | Provides one predicate language for filtering, targeting and indexing. |
 | [Session](../domains/session.md) | Supporting | Session, Identity, Client context | Runs every connection and holds the state rules need per connection and per client. |
 | [Observation](../domains/observation.md) | Supporting | Call, Verdict, Explanation, Recording, Journal, Index, Live traffic, Statistics | Shows what happened and why. |
-| [World](../domains/world.md) | Supporting | Cluster, Broker node, Topic, Partition, Group, Producer, Record source, Template, [ACL binding](../domains/acls.md) | Holds the state of a simulated cluster. |
+| [World](../domains/world.md) | Supporting | Cluster, Broker node, Topic, Partition, Group, Producer, Record source, Template, [ACL binding](../domains/acls.md), Principal mapping | Holds the state of a simulated cluster. |
 | [Control surfaces](../domains/control-surfaces.md) | Supporting | View, Pad layout, Layer, Hardware mapping (later) | Gives people fast ways to change rules and scenarios. |
 | [Backends](../architecture/backends.md) | Generic | Backend, Capability, Overlay | Answers calls, either from a real cluster or from a broker with its World. |
 | Wire | Generic | Frame, Request, Response | Encodes and decodes the Kafka protocol. |
