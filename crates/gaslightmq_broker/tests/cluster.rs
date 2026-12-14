@@ -65,7 +65,8 @@ fn the_empty_world_advertises_what_it_speaks_and_names_its_one_node() -> anyhow:
     assert_eq!(
         advertised,
         [
-            (ApiKey::Produce as i16, 3, 13),
+            // Kafka advertises Produce from version 0, and speaks it from version 3: see KAFKA-18659.
+            (ApiKey::Produce as i16, 0, 13),
             (ApiKey::Fetch as i16, 4, 18),
             (ApiKey::ListOffsets as i16, 1, 10),
             (ApiKey::Metadata as i16, 0, 13),
