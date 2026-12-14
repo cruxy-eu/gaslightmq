@@ -366,7 +366,7 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   The broker has [no answer for that call](#answers), and none will come:
   the session closes, and records that the backend closed it.
   `ApiVersions` is the exception, as in Kafka: a version that the broker does not know is answered with
-  `UNSUPPORTED_VERSION` and the versions that it does know.
+  `UNSUPPORTED_VERSION` and the versions of `ApiVersions` that it does know, so the client asks again at one of them.
 - **The listeners speak plain Kafka.**
   The broker has no TLS and no SASL, so a client that is configured for either does not connect.
   Every client is therefore the principal `User:ANONYMOUS`, as on a plain listener of Kafka,

@@ -414,7 +414,8 @@ fn a_listener_that_clients_cannot_tell_from_another_is_rejected() -> anyhow::Res
 fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<()> {
     let mut broker = three_nodes()?;
 
-    // ApiVersions v9 does not exist yet: the broker answers with the versions it knows, at version 0.
+    // ApiVersions v9 does not exist yet: the broker answers with the versions of ApiVersions that it knows, at
+    // version 0.
     let future = Request::new(3, 1, Some("orders"), &ApiVersionsRequest::default())?;
     let mut frame = future.frame().payload().to_vec();
     frame[2..4].copy_from_slice(&9i16.to_be_bytes());
@@ -429,7 +430,12 @@ fn a_request_the_broker_does_not_speak_ends_the_connection() -> anyhow::Result<(
     assert_eq!(response.api().version, 0);
     let versions: ApiVersionsResponse = response.body()?;
     assert_eq!(versions.error_code, ResponseError::UnsupportedVersion.code());
-    assert_ne!(versions.api_keys.len(), 0);
+    let named: Vec<i16> = versions.api_keys.iter().map(|api| api.api_key).collect();
+    assert_eq!(
+        named,
+        [ApiKey::ApiVersions as i16],
+        "the one API that the client asks again"
+    );
 
     // Transactions are not advertised: the broker ends the connection of a client that ends one.
     let heartbeat = Request::new(
