@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use gaslightmq_clock::UtcInstant;
 use gaslightmq_kernel::prelude::*;
 
 /// How many of its last batches on a partition the World remembers of an idempotent producer, as Kafka does.
@@ -24,8 +23,9 @@ pub struct ProducerBatch {
     pub base_offset: Offset,
     /// The offset of its last record.
     pub last_offset: Offset,
-    /// The time at which the log appended it, for a topic whose records keep the time of their append.
-    pub log_append_time: Option<UtcInstant>,
+    /// The highest timestamp of its records, in milliseconds since 1970: the time at which the log appended it, for a
+    /// topic whose records keep the time of their append. Kafka answers the retry of the batch with it.
+    pub max_timestamp: i64,
 }
 
 /// An idempotent producer that the World gave an ID.

@@ -14,6 +14,12 @@ const PRODUCE_V11: i16 = 11;
 const UNSUPPORTED_VERSION: i16 = ErrorCode::UNSUPPORTED_VERSION.value();
 const NO_PRODUCER_ID: i64 = -1;
 const NO_OFFSET: i64 = -1;
+/// What an answer writes where it tells no time of an append, and what a batch writes for an epoch that is none.
+const NO_TIMESTAMP: i64 = -1;
+const NO_PRODUCER_EPOCH: i16 = -1;
+/// When the orders of a test were placed and paid, in milliseconds since 1970.
+const PLACED_AT: i64 = 1_700_000_000_000;
+const PAID_AT: i64 = 1_700_000_060_000;
 
 #[test]
 fn sequence_numbers_tell_a_retry_from_a_new_batch_and_from_a_gap() -> anyhow::Result<()> {
@@ -27,36 +33,60 @@ fn sequence_numbers_tell_a_retry_from_a_new_batch_and_from_a_gap() -> anyhow::Re
     let idempotent = InitProducerIdRequest::default().with_transactional_id(None);
     let producer_id = log.init_producer_id(&mut world, &idempotent).producer_id.0;
     let (first_epoch, bumped_epoch) = (0, 1);
-    let two_orders = RecordBatch::new(vec![Record::new("order 1"), Record::new("order 2")]);
+    let two_orders = RecordBatch::new(vec![
+        Record::new("order 1").with_timestamp(PLACED_AT),
+        Record::new("order 2").with_timestamp(PAID_AT),
+    ]);
 
+    // Each case: the epoch and the first sequence number of the batch, and the error, the base offset and the time
+    // of the append that the answer tells.
     let cases = [
-        ("the first batch", first_epoch, 0, None, 0),
-        ("a retry of it, which keeps its offset", first_epoch, 0, None, 0),
+        ("the first batch", first_epoch, 0, None, 0, NO_TIMESTAMP),
+        // Kafka answers a retry with the highest timestamp of the batch that the log has.
+        (
+            "a retry of it, which keeps its offset",
+            first_epoch,
+            0,
+            None,
+            0,
+            PAID_AT,
+        ),
         (
             "a gap after it",
             first_epoch,
             5,
             Some(ErrorCode::OUT_OF_ORDER_SEQUENCE_NUMBER),
             NO_OFFSET,
+            NO_TIMESTAMP,
         ),
-        ("the next batch", first_epoch, 2, None, 2),
+        ("the next batch", first_epoch, 2, None, 2, NO_TIMESTAMP),
         (
             "a new epoch that does not start at 0",
             bumped_epoch,
             3,
             Some(ErrorCode::OUT_OF_ORDER_SEQUENCE_NUMBER),
             NO_OFFSET,
+            NO_TIMESTAMP,
         ),
-        ("a new epoch from 0", bumped_epoch, 0, None, 4),
+        ("a new epoch from 0", bumped_epoch, 0, None, 4, NO_TIMESTAMP),
         (
             "the old epoch again",
             first_epoch,
             4,
             Some(ErrorCode::INVALID_PRODUCER_EPOCH),
             NO_OFFSET,
+            NO_TIMESTAMP,
+        ),
+        (
+            "an epoch that no producer has",
+            NO_PRODUCER_EPOCH,
+            2,
+            Some(ErrorCode::INVALID_PRODUCER_EPOCH),
+            NO_OFFSET,
+            NO_TIMESTAMP,
         ),
     ];
-    for (case, producer_epoch, base_sequence, expected_error, expected_offset) in cases {
+    for (case, producer_epoch, base_sequence, expected_error, expected_offset, expected_time) in cases {
         let sequence = ProducerSequence {
             producer_id,
             producer_epoch,
@@ -74,10 +104,16 @@ fn sequence_numbers_tell_a_retry_from_a_new_batch_and_from_a_gap() -> anyhow::Re
         );
         let partition = &answer.responses[0].partition_responses[0];
         assert_eq!(
-            (partition.error_code, partition.base_offset),
-            (ErrorCode::to_wire(expected_error), expected_offset),
+            (
+                partition.error_code,
+                partition.base_offset,
+                partition.log_append_time_ms
+            ),
+            (ErrorCode::to_wire(expected_error), expected_offset, expected_time),
             "{case}"
         );
+        // Kafka tells where the log starts beside every refusal of a batch that reached the log.
+        assert_eq!(partition.log_start_offset, 0, "{case}");
     }
     // Three batches of two records each are in the log: the retry is not.
     assert_eq!(

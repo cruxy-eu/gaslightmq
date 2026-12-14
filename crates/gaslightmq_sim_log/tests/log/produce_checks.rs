@@ -16,6 +16,8 @@ const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
 const LEADER_ONLY: i16 = 1;
 const NO_OFFSET: i64 = -1;
+/// Where the log of a test starts.
+const LOG_START: i64 = 0;
 
 #[test]
 fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyhow::Result<()> {
@@ -60,33 +62,39 @@ fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyh
             LEADER_ONLY,
             two_batches.into(),
             ErrorCode::INVALID_RECORD,
+            NO_OFFSET,
         ),
         (
             "acks that Kafka does not know",
             unknown_acks,
             fits.clone(),
             ErrorCode::INVALID_REQUIRED_ACKS,
+            NO_OFFSET,
         ),
+        // The log refuses this one, and Kafka tells where the log starts beside what the log refuses.
         (
             "all in-sync replicas, with one of two in sync",
             ALL_IN_SYNC,
             fits.clone(),
             ErrorCode::NOT_ENOUGH_REPLICAS,
+            LOG_START,
         ),
         (
             "a batch over max.message.bytes",
             LEADER_ONLY,
             too_large,
             ErrorCode::MESSAGE_TOO_LARGE,
+            NO_OFFSET,
         ),
         (
             "a batch whose checksum does not match",
             LEADER_ONLY,
             corrupt.freeze(),
             ErrorCode::CORRUPT_MESSAGE,
+            NO_OFFSET,
         ),
     ];
-    for (case, acks, records, expected) in cases {
+    for (case, acks, records, expected, expected_log_start) in cases {
         let asked = Asked {
             node: broker,
             version: PRODUCE_V11,
@@ -95,8 +103,8 @@ fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyh
         let produced = log.produce(&mut world, asked, &orders_0.produce_with_acks(acks, records));
         let partition = &produced.responses[0].partition_responses[0];
         assert_eq!(
-            (partition.error_code, partition.base_offset),
-            (expected.value(), NO_OFFSET),
+            (partition.error_code, partition.base_offset, partition.log_start_offset),
+            (expected.value(), NO_OFFSET, expected_log_start),
             "{case}"
         );
     }
@@ -105,6 +113,40 @@ fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyh
             .partition(&orders_0)
             .map(|partition| partition.log().high_watermark()),
         Some(Offset::ZERO)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_topic_that_wants_more_replicas_in_sync_than_it_has_replicas_wants_all_that_it_has() -> anyhow::Result<()> {
+    let ledger: TopicName = "ledger".parse()?;
+    let ledger_0 = ledger.partition(PartitionNumber::from(0));
+    let broker = BrokerId::from(1);
+    let two = NonZeroU32::new(2).ok_or_else(|| anyhow::anyhow!("two"))?;
+    let wants_two = TopicConfigs {
+        min_insync_replicas: Some(two),
+        ..TopicConfigs::default()
+    };
+    // One replica, on the one node of the cluster.
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16]))
+            .with_topic(TopicStart::new(ledger, TopicId::new([1; 16])?).with_configs(wants_two)),
+    )?;
+    let log = ClusterLog::new();
+    let entry = RecordBatch::new(vec![Record::new("entry 1")]).encode()?;
+    let asked = Asked {
+        node: broker,
+        version: PRODUCE_V11,
+        at: Instant::ZERO,
+    };
+
+    let produced = log.produce(&mut world, asked, &ledger_0.produce_with_acks(ALL_IN_SYNC, entry));
+
+    let partition = &produced.responses[0].partition_responses[0];
+    assert_eq!(
+        (partition.error_code, partition.base_offset),
+        (0, 0),
+        "as in Kafka, whose effective minimum is no more than the replicas of the partition"
     );
     Ok(())
 }

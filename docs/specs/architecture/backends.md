@@ -459,7 +459,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | Property of a topic | Default | The broker |
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
-| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. |
+| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. A partition with fewer replicas than that needs all of them in sync, and no more, as in Kafka. |
 | `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
 
 `super.users` is no property of the broker yet.

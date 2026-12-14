@@ -72,8 +72,11 @@
 //! Before it appends, it checks what a broker of Kafka checks: one batch of the current format, the leader,
 //! the in-sync replicas against `min.insync.replicas` for a Produce that asks for all of them,
 //! the size against `max.message.bytes`, the checksum, and the sequence numbers of an idempotent producer.
-//! A retry of one of the last batches of a producer is answered with the offset that the batch got the first time,
-//! as Kafka answers it, and is not appended again.
+//! A topic whose `min.insync.replicas` is above the replicas of a partition asks for all of those, and for no more.
+//! A retry of one of the last batches of a producer is answered with the offset that the batch got the first time
+//! and with its highest timestamp, as Kafka answers it, and is not appended again.
+//! A batch that the log refuses is answered with the start of the log beside the error, as Kafka answers every
+//! refusal of an append but those of a batch that is too large or corrupt.
 //!
 //! Virtual records lie in the log as the World places them: the existing ones from offset 0, and the arriving ones
 //! after every batch that is there when they arrive. Their batches are stable: an existing batch starts at a multiple of
