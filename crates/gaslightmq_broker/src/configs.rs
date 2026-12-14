@@ -332,7 +332,7 @@ impl Broker {
                     }
                     Err(refusal) => result
                         .with_error_code(refusal.code())
-                        .with_error_message(Some(text(refusal.message()))),
+                        .with_error_message(refusal.wire_message()),
                 }
             })
             .collect();

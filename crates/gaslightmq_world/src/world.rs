@@ -34,7 +34,8 @@ pub struct World {
     configs: ClusterConfigs,
     nodes: Vec<Node>,
     topics: BTreeMap<TopicName, Topic>,
-    /// How many topics of each name the World had, also the ones that are gone.
+    /// How many topic IDs the World made up for each name: one for every topic that it had, also the ones that are
+    /// gone, and one for every topic that a client only had checked.
     named: BTreeMap<TopicName, u64>,
     groups: BTreeMap<GroupId, Group>,
     producers: Producers,
@@ -232,12 +233,33 @@ impl World {
         &mut self.topics
     }
 
-    /// How many topics of this name the World had before, also the ones that are gone since.
+    /// How many topics of this name the World had before, also the ones that are gone since, and the ones that a
+    /// client only had [checked](Self::make_up_topic_id).
     ///
     /// The ID of a topic that someone creates follows from it and from the seed, so the same topic gets the same ID
     /// in every run: see [`Seed::topic_id`].
     pub fn earlier_topics(&self, topic: &TopicName) -> u64 {
         self.named.get(topic).copied().unwrap_or(0)
+    }
+
+    /// The topic of the World whose name differs from `topic` only in a `.` where the other has a `_`, or the other
+    /// way round. Kafka keeps such names apart, because the names of its metrics cannot tell them apart.
+    pub fn colliding_topic(&self, topic: &TopicName) -> Option<&TopicName> {
+        let folded = fold_collision(topic);
+        self.topics
+            .keys()
+            .find(|existing| *existing != topic && fold_collision(existing) == folded)
+    }
+
+    /// Make up the ID of a topic that a client has checked and the World does not create.
+    ///
+    /// Kafka answers such a check with an ID that no topic ever gets. The ID is the one that the next topic of that
+    /// name would get, and it counts as a topic that the World had: the next check and the next topic get another.
+    /// `None` in the one case out of 2¹²² in which the ID would be all zeros.
+    pub fn make_up_topic_id(&mut self, topic: &TopicName) -> Option<TopicId> {
+        let id = self.seed.topic_id(topic, self.earlier_topics(topic));
+        *self.named.entry(topic.clone()).or_default() += 1;
+        id
     }
 
     /// Whether [`create_topic`](Self::create_topic) would create the topic, without creating it.
@@ -352,8 +374,7 @@ impl World {
         if self.topics.contains_key(topic) {
             return Err(TopicCreationError::Exists { topic: topic.clone() });
         }
-        let folded = fold_collision(topic);
-        if let Some(existing) = self.topics.keys().find(|existing| fold_collision(existing) == folded) {
+        if let Some(existing) = self.colliding_topic(topic) {
             return Err(TopicCreationError::Collides {
                 topic: topic.clone(),
                 existing: existing.clone(),

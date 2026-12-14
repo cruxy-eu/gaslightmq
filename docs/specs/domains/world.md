@@ -327,7 +327,7 @@ The World derives its own IDs with the same function, so a client that keeps one
 
 | ID | Sixteen bytes from, as for `{{uuid}}` | Written as |
 |---|---|---|
-| The topic ID | `derive(seed, hash("topic-id"), hash(name), n)`: `n` counts the topics of that name that the World had before this one. | A UUID. |
+| The topic ID | `derive(seed, hash("topic-id"), hash(name), n)`: `n` counts the topics of that name that the World had before this one, and the IDs that it made up for a `CreateTopics` that only checks a topic of that name: Kafka answers such a check with an ID that no topic gets. | A UUID. |
 | The cluster ID | `derive(seed, hash("cluster-id"), hash(name))`, with the name of the world, and the empty text for a World without one. | Base64 for URLs, without padding, as Kafka writes it. |
 
 #### Golden vectors

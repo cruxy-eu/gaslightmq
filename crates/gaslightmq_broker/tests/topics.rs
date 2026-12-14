@@ -111,7 +111,6 @@ fn a_client_creates_topics_and_learns_of_them_from_metadata() -> anyhow::Result<
     assert_eq!(
         results,
         [
-            ("orders", ResponseError::InvalidRequest.code(), -1, -1),
             ("payments", 0, 1, 1),
             (
                 "too-many-replicas",
@@ -121,14 +120,18 @@ fn a_client_creates_topics_and_learns_of_them_from_metadata() -> anyhow::Result<
             ),
             ("orders", ResponseError::InvalidRequest.code(), -1, -1),
         ],
-        "a request that names a topic twice creates neither"
+        "a request that names a topic twice creates neither, and Kafka answers for it once, after the others"
+    );
+    assert_eq!(
+        created.topics[1].error_message.as_deref(),
+        Some(
+            "Unable to replicate the partition 4 time(s): The target replication factor of 4 cannot be reached \
+             because only 3 broker(s) are registered or some brokers have all their log directories cordoned."
+        )
     );
     assert_eq!(
         created.topics[2].error_message.as_deref(),
-        Some(
-            "topic too-many-replicas cannot have its replicas: the replication factor of 4 cannot be reached, \
-             because the cluster has 3 broker nodes"
-        )
+        Some("Duplicate topic name.")
     );
 
     let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 3, 2)]);
@@ -172,6 +175,135 @@ fn a_client_creates_topics_and_learns_of_them_from_metadata() -> anyhow::Result<
     let (refused, changed): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::new(4)?, 7, &again)?;
     assert!(!changed);
     assert_eq!(refused.topics[0].error_code, ResponseError::TopicAlreadyExists.code());
+    assert_eq!(
+        refused.topics[0].error_message.as_deref(),
+        Some("Topic 'orders' already exists.")
+    );
+    Ok(())
+}
+
+/// The error and the message of each topic of a `CreateTopics` answer.
+fn refusals(created: &CreateTopicsResponse) -> Vec<(i16, Option<&str>)> {
+    created
+        .topics
+        .iter()
+        .map(|topic| (topic.error_code, topic.error_message.as_deref()))
+        .collect()
+}
+
+#[test]
+fn a_topic_that_kafka_refuses_is_refused_in_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let placed = |topic: &str, replicas: &[&[i32]]| {
+        let assignments = (0..)
+            .zip(replicas)
+            .map(|(partition, brokers)| {
+                messages::create_topics_request::CreatableReplicaAssignment::default()
+                    .with_partition_index(partition)
+                    .with_broker_ids(brokers.iter().copied().map(messages::BrokerId).collect())
+            })
+            .collect();
+        creatable(topic, -1, -1).with_assignments(assignments)
+    };
+    let create = CreateTopicsRequest::default().with_topics(vec![
+        creatable("not a topic!", 1, 1),
+        creatable("no-partitions", 0, 1),
+        creatable("no-replicas", 1, 0),
+        // Kafka checks the replication factor before the number of partitions.
+        creatable("neither", 0, 0),
+        placed("on-an-unknown-broker", &[&[1, 9]]),
+        placed("on-a-broker-twice", &[&[2, 1, 2]]),
+        // Kafka reads the brokers in the order of their IDs, and names the first that does not fit.
+        placed("on-an-unknown-broker-twice", &[&[9, 9]]),
+        placed("on-no-broker", &[&[]]),
+        placed("uneven", &[&[1, 2], &[3]]),
+        placed("with-a-count", &[&[1]]).with_num_partitions(1),
+        placed("with-a-factor", &[&[1]]).with_replication_factor(1),
+    ]);
+
+    let (created, changed): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, 7, &create)?;
+
+    assert!(!changed);
+    let invalid_assignment = ResponseError::InvalidReplicaAssignment.code();
+    assert_eq!(
+        refusals(&created),
+        [
+            (
+                ResponseError::InvalidTopicException.code(),
+                Some(
+                    "Topic name is invalid: 'not a topic!' contains one or more characters other than ASCII \
+                     alphanumerics, '.', '_' and '-'"
+                )
+            ),
+            (
+                ResponseError::InvalidPartitions.code(),
+                Some("Number of partitions was set to an invalid non-positive value.")
+            ),
+            (
+                ResponseError::InvalidReplicationFactor.code(),
+                Some("Replication factor must be larger than 0, or -1 to use the default value.")
+            ),
+            (
+                ResponseError::InvalidReplicationFactor.code(),
+                Some("Replication factor must be larger than 0, or -1 to use the default value.")
+            ),
+            (
+                invalid_assignment,
+                Some("The manual partition assignment includes broker 9, but no such broker is registered.")
+            ),
+            (
+                invalid_assignment,
+                Some("The manual partition assignment includes the broker 2 more than once.")
+            ),
+            (
+                invalid_assignment,
+                Some("The manual partition assignment includes broker 9, but no such broker is registered.")
+            ),
+            (
+                invalid_assignment,
+                Some("The manual partition assignment includes an empty replica list.")
+            ),
+            (
+                invalid_assignment,
+                Some(
+                    "The manual partition assignment includes a partition with 1 replica(s), but this is not \
+                     consistent with previous partitions, which have 2 replica(s)."
+                )
+            ),
+            (
+                ResponseError::InvalidRequest.code(),
+                Some("A manual partition assignment was specified, but numPartitions was not set to -1.")
+            ),
+            (
+                ResponseError::InvalidRequest.code(),
+                Some("A manual partition assignment was specified, but replication factor was not set to -1.")
+            ),
+        ]
+    );
+    assert!(broker.world().topics().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_topic_that_is_only_checked_gets_an_id_that_no_topic_gets() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let check = CreateTopicsRequest::default()
+        .with_topics(vec![creatable("orders", 2, 1)])
+        .with_validate_only(true);
+
+    let (first, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, 7, &check)?;
+    let (second, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 7, &check)?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 2, 1)]);
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::new(3)?, 7, &create)?;
+
+    let ids = [&first, &second, &created].map(|answer| TopicId::from_wire(answer.topics[0].topic_id.into_bytes()));
+    assert!(
+        ids.iter().all(Option::is_some),
+        "Kafka makes up an ID for a check: {ids:?}"
+    );
+    assert_ne!(ids[0], ids[1], "each check gets another ID");
+    assert!(!ids[..2].contains(&ids[2]), "and the topic gets none of them");
+    assert_eq!(refusals(&first), [(0, None)]);
     Ok(())
 }
 
@@ -312,6 +444,24 @@ fn metadata_creates_a_topic_it_names_while_the_cluster_lets_it() -> anyhow::Resu
     Ok(())
 }
 
+/// The name, the error and the message of each topic of a `DeleteTopics` answer, in the order of the names: Kafka
+/// shuffles its answers, so their order says nothing.
+fn deleted_topics(deleted: &DeleteTopicsResponse) -> Vec<(Option<String>, i16, Option<String>)> {
+    let mut results: Vec<_> = deleted
+        .responses
+        .iter()
+        .map(|result| {
+            (
+                result.name.as_ref().map(|name| name.0.to_string()),
+                result.error_code,
+                result.error_message.as_ref().map(ToString::to_string),
+            )
+        })
+        .collect();
+    results.sort();
+    results
+}
+
 #[test]
 fn a_client_adds_partitions_and_deletes_topics() -> anyhow::Result<()> {
     let mut broker = three_nodes(ClusterConfigs::default())?;
@@ -354,34 +504,175 @@ fn a_client_adds_partitions_and_deletes_topics() -> anyhow::Result<()> {
         Some(5)
     );
 
+    assert_eq!(
+        grown.results[1].error_message.as_deref(),
+        Some("Topic already has 1 partition(s).")
+    );
+    assert_eq!(
+        grown.results[2].error_message, None,
+        "Kafka says nothing of a topic that it does not have"
+    );
+
     let delete = DeleteTopicsRequest::default().with_topics(vec![
         DeleteTopicState::default().with_name(Some(name("orders"))),
         DeleteTopicState::default().with_topic_id(audit_id.as_bytes().to_vec().try_into()?),
-        DeleteTopicState::default().with_name(Some(name("orders"))),
+        DeleteTopicState::default().with_name(Some(name("missing"))),
     ]);
     let (deleted, changed): (DeleteTopicsResponse, bool) = ask(&mut broker, CallId::new(3)?, 6, &delete)?;
     assert!(changed);
-    let results: Vec<(Option<&str>, i16)> = deleted
-        .responses
-        .iter()
-        .map(|result| (result.name.as_ref().map(|name| name.0.as_str()), result.error_code))
-        .collect();
     assert_eq!(
-        results,
+        deleted_topics(&deleted),
         [
-            (Some("orders"), 0),
-            (Some("audit"), 0),
-            (Some("orders"), ResponseError::UnknownTopicOrPartition.code())
+            (Some("audit".to_owned()), 0, None),
+            (
+                Some("missing".to_owned()),
+                ResponseError::UnknownTopicOrPartition.code(),
+                Some("This server does not host this topic-partition.".to_owned())
+            ),
+            (Some("orders".to_owned()), 0, None),
         ]
     );
     assert!(broker.world().topics().is_empty());
 
+    // The ID names no topic any more.
+    let gone = DeleteTopicsRequest::default().with_topics(vec![
+        DeleteTopicState::default().with_topic_id(audit_id.as_bytes().to_vec().try_into()?),
+    ]);
+    let (unknown, changed): (DeleteTopicsResponse, bool) = ask(&mut broker, CallId::new(4)?, 6, &gone)?;
+    assert!(!changed);
+    assert_eq!(
+        deleted_topics(&unknown),
+        [(
+            None,
+            ResponseError::UnknownTopicId.code(),
+            Some("This server does not host this topic ID.".to_owned())
+        )]
+    );
+
     // A topic created again under the same name is another topic, with another ID.
-    let first_id = deleted.responses[0].topic_id;
+    let first_id = deleted
+        .responses
+        .iter()
+        .find(|result| result.name.as_ref().is_some_and(|name| name.0.as_str() == "orders"))
+        .map(|result| result.topic_id);
     let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1)]);
-    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::new(4)?, 7, &create)?;
-    assert_ne!(created.topics[0].topic_id, first_id);
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::new(5)?, 7, &create)?;
+    assert_ne!(Some(created.topics[0].topic_id), first_id);
     assert_eq!(broker.world().earlier_topics(&orders), 2);
+    Ok(())
+}
+
+#[test]
+fn a_topic_that_a_request_names_twice_is_neither_grown_nor_deleted() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 2, 1), creatable("audit", 1, 1)]);
+    ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, 7, &create)?;
+    let to = |topic: &str, count: i32| {
+        CreatePartitionsTopic::default()
+            .with_name(name(topic))
+            .with_count(count)
+            .with_assignments(None)
+    };
+
+    let grow = CreatePartitionsRequest::default().with_topics(vec![to("audit", 2), to("orders", 3), to("orders", 4)]);
+    let (grown, _): (CreatePartitionsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 3, &grow)?;
+    let results: Vec<(&str, i16, Option<&str>)> = grown
+        .results
+        .iter()
+        .map(|result| {
+            (
+                result.name.0.as_str(),
+                result.error_code,
+                result.error_message.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            (
+                "orders",
+                ResponseError::InvalidRequest.code(),
+                Some("Duplicate topic name.")
+            ),
+            ("audit", 0, None),
+        ],
+        "Kafka answers for the topic that is named twice first, and once"
+    );
+
+    let delete = DeleteTopicsRequest::default().with_topics(vec![
+        DeleteTopicState::default().with_name(Some(name("orders"))),
+        DeleteTopicState::default().with_name(Some(name("orders"))),
+    ]);
+    let (deleted, changed): (DeleteTopicsResponse, bool) = ask(&mut broker, CallId::new(3)?, 6, &delete)?;
+    assert!(!changed);
+    assert_eq!(deleted.responses.len(), 1);
+    assert_eq!(deleted.responses[0].error_code, ResponseError::InvalidRequest.code());
+    assert_eq!(
+        deleted.responses[0].error_message.as_deref(),
+        Some("Duplicate topic name.")
+    );
+    assert_eq!(broker.world().topics().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn partitions_that_kafka_does_not_add_are_refused_in_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 3, 1)]);
+    ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, 7, &create)?;
+    let on = |brokers: &[i32]| {
+        messages::create_partitions_request::CreatePartitionsAssignment::default()
+            .with_broker_ids(brokers.iter().copied().map(messages::BrokerId).collect())
+    };
+    let asked = [
+        (2, None),
+        (0, None),
+        (5, Some(vec![on(&[1])])),
+        (4, Some(vec![on(&[9])])),
+        (4, Some(vec![on(&[1, 2])])),
+    ];
+    let mut said = Vec::new();
+    for ((count, assignments), call) in asked.into_iter().zip(2..) {
+        let grow = CreatePartitionsRequest::default().with_topics(vec![
+            CreatePartitionsTopic::default()
+                .with_name(name("orders"))
+                .with_count(count)
+                .with_assignments(assignments),
+        ]);
+        let (grown, changed): (CreatePartitionsResponse, bool) = ask(&mut broker, CallId::new(call)?, 3, &grow)?;
+        assert!(!changed);
+        said.push((
+            grown.results[0].error_code,
+            grown.results[0].error_message.as_ref().map(ToString::to_string),
+        ));
+    }
+
+    let invalid_assignment = ResponseError::InvalidReplicaAssignment.code();
+    let expected = [
+        (
+            ResponseError::InvalidPartitions.code(),
+            "The topic orders currently has 3 partition(s); 2 would not be an increase.",
+        ),
+        (
+            ResponseError::InvalidPartitions.code(),
+            "The topic orders currently has 3 partition(s); 0 would not be an increase.",
+        ),
+        (
+            invalid_assignment,
+            "Attempted to add 2 additional partition(s), but only 1 assignment(s) were specified.",
+        ),
+        (
+            invalid_assignment,
+            "The manual partition assignment includes broker 9, but no such broker is registered.",
+        ),
+        (
+            invalid_assignment,
+            "The manual partition assignment includes a partition with 2 replica(s), but this is not consistent with \
+             previous partitions, which have 1 replica(s).",
+        ),
+    ];
+    assert_eq!(said, expected.map(|(code, message)| (code, Some(message.to_owned()))));
     Ok(())
 }
 
