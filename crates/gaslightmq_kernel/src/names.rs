@@ -95,9 +95,13 @@ crate::api::api_keys! {
     85 WRITE_SHARE_GROUP_STATE "WriteShareGroupState"
     86 DELETE_SHARE_GROUP_STATE "DeleteShareGroupState"
     87 READ_SHARE_GROUP_STATE_SUMMARY "ReadShareGroupStateSummary"
+    88 STREAMS_GROUP_HEARTBEAT "StreamsGroupHeartbeat"
+    89 STREAMS_GROUP_DESCRIBE "StreamsGroupDescribe"
     90 DESCRIBE_SHARE_GROUP_OFFSETS "DescribeShareGroupOffsets"
     91 ALTER_SHARE_GROUP_OFFSETS "AlterShareGroupOffsets"
     92 DELETE_SHARE_GROUP_OFFSETS "DeleteShareGroupOffsets"
+    93 STREAMS_GROUP_TOPOLOGY_DESCRIPTION_UPDATE "StreamsGroupTopologyDescriptionUpdate"
+    94 UNREGISTER_CONTROLLER "UnregisterController"
 }
 
 // One line per error: the code, and the name of the error.

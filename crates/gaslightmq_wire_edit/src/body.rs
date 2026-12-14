@@ -370,4 +370,8 @@ decode_by_api! {
     DescribeShareGroupOffsets => DescribeShareGroupOffsetsRequest,
     AlterShareGroupOffsets => AlterShareGroupOffsetsRequest,
     DeleteShareGroupOffsets => DeleteShareGroupOffsetsRequest,
+    StreamsGroupHeartbeat => StreamsGroupHeartbeatRequest,
+    StreamsGroupDescribe => StreamsGroupDescribeRequest,
+    StreamsGroupTopologyDescriptionUpdate => StreamsGroupTopologyDescriptionUpdateRequest,
+    UnregisterController => UnregisterControllerRequest,
 }
