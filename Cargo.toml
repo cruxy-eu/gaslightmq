@@ -188,7 +188,9 @@ indexmap = "2"
 # reaches for a schema that another file or a URL holds, because a schema names no other one. It turns on
 # `float_roundtrip` of `serde_json`.
 jsonschema = { version = "0.55", default-features = false }
-kafka-protocol = "0.17"
+# The fork of `kafka-protocol` whose messages are generated from Kafka 4.4.0, the version that the tests run. The
+# release on crates.io is generated from Kafka 4.1.0.
+kafka-protocol = { git = "https://github.com/cruxy-eu/kafka-protocol-rs", rev = "53994bf20695657980cd02a2709f4c6c79382858" }
 # Only `gaslightmq_recording_segments_fs` names it: a sealed segment is mapped into memory, and its bytes go to the
 # codec as ranges of the map.
 memmap2 = "0.9"
@@ -255,7 +257,7 @@ web-sys = { version = "0.3", features = ["Location", "Window"] }
 # Only `gaslightmq_recording_compression` names it: Zstandard, the first codec of a recording.
 # `experimental` lets a block unpack into its own buffer, which the decoder then reads back from, so no second copy
 # of the block is made.
-zstd-safe = { version = "7", default-features = false, features = ["std", "experimental"] }
+zstd-safe = { version = "8", default-features = false, features = ["std", "experimental"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
