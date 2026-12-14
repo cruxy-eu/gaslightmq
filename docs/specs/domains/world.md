@@ -611,7 +611,7 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `seed` | `0` | The seed of everything that the World makes up. |
 | `start` | `2026-01-01T00:00:00Z` | The instant at which the clock of the World starts, in UTC. It is a fixed instant, so a world without one is the same in every run too. |
 | `brokers` | `1` | The broker nodes: how many, for the IDs 1, 2, 3 and so on, or the list of their IDs, as `[0, 1, 2]`. |
-| `configs` | None. | The [properties of the cluster](../architecture/backends.md#simulated) that differ from their defaults, by their names in Kafka. |
+| `configs` | None. | The properties that the brokers set, by their names in Kafka: the [properties of the cluster](../architecture/backends.md#the-configuration-of-a-simulated-cluster), and the properties of a broker that a topic takes a property from, such as `log.retention.ms`. |
 | `lists` | None. | The named lists that `{{pick}}` takes from. |
 | `topics` | None. | The topics that are there when the World starts. |
 | `groups` | None. | The consumer groups that are there when the World starts, each with its `name` and without a member. |
@@ -623,11 +623,13 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 | `name` | Required. | The name of the topic. |
 | `partitions` | `num.partitions` of the cluster. | How many partitions it has. |
 | `replication` | `default.replication.factor` of the cluster. | How many replicas each partition has. It is at most the number of broker nodes. |
-| `configs` | None. | The properties of the topic that differ from their defaults, by their names in Kafka. |
+| `configs` | None. | The properties that the topic sets, by their names in Kafka. |
 | `records` | None: the topic starts empty. | [Where its records come from](#records). |
 
-A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property of the cluster that the broker does not act on.
+A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property of the cluster that the broker neither acts on nor keeps for its topics.
 A topic takes every property of a topic of Kafka, as the broker takes it from a client: it acts on [three](../architecture/backends.md#the-configuration-of-a-simulated-cluster) and keeps the rest, and a name that Kafka does not know or a value that Kafka refuses is a reading error.
+A property that a definition sets is set, also when its value is the default.
+Kafka tells such a property from one that nobody set, so the definition keeps it, and GaslightMQ writes it again when it [writes the world](#saving-a-world).
 A world reads as the start of a World, or it does not read:
 a template that its file does not hold, a list that nobody names and a schema that a template does not fit are errors of the world,
 each with the path of its key.

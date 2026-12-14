@@ -451,7 +451,8 @@ Its [World](../domains/world.md) says which broker nodes the cluster has, and th
 A broker has Kafka's own properties, as [a Kafka client has](crates.md#principles):
 the name, the meaning, the unit and the default of the property of a broker of Kafka.
 The [world definition](../domains/world.md#seeding) sets them, for the cluster and for a topic, so a World behaves the same wherever it runs.
-The broker has a property only for behaviour that it has, and `DescribeConfigs` answers with those and with no other.
+The broker has a property of a broker only for behaviour that it has, and `DescribeConfigs` answers for a broker with those and with no other.
+A topic is different: a client reads the properties of a topic to learn what the topic does, so the broker has every one that Kafka 4.4 has.
 
 | Property of the cluster | Default | The broker |
 |---|---|---|
@@ -474,7 +475,42 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
 | `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. A partition with fewer replicas than that needs all of them in sync, and no more, as in Kafka. |
-| `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+| `message.timestamp.type` | `log.message.timestamp.type` of the brokers, or `CreateTime`. | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+| Each of the 34 others that a topic of Kafka 4.4 has, such as `cleanup.policy` and `retention.ms`. | That of Kafka. | Keeps it and shows it, and does nothing else with it. |
+
+`DescribeConfigs` answers for a topic with all 37 properties, as Kafka does:
+each with its value, where the value comes from, its type, the properties that it falls back to, and Kafka's own documentation.
+The answer to `CreateTopics` lists the same 37, in the order of their names.
+The two answers tell a value in two ways, as they do in Kafka.
+`DescribeConfigs` writes a value as Kafka read it: `TRUE` is `true`, `007` is `7`, and a ratio of `1` is `1.0`.
+`CreateTopics` writes a value that the topic sets as the client wrote it.
+`internal.segment.bytes`, which Kafka keeps to itself, is in both answers only for a topic that sets it.
+
+A value comes from one of four places, and both answers say which:
+
+| Where a value comes from | Kafka writes | Holds for |
+|---|---|---|
+| The topic | `DYNAMIC_TOPIC_CONFIG` | A property that the topic sets, also when it sets the default. |
+| The cluster, while it runs | `DYNAMIC_DEFAULT_BROKER_CONFIG` | `min.insync.replicas`: a cluster of Kafka 4.4 sets it for every broker when it starts for the first time, to what its brokers have. |
+| The configuration of the brokers | `STATIC_BROKER_CONFIG` | A property that the world definition sets, also when it sets the default. |
+| Nobody | `DEFAULT_CONFIG` | Every other property. |
+
+The brokers of a cluster set properties for their topics too.
+A topic that does not set `retention.ms` takes `log.retention.ms` of its brokers, then `log.retention.minutes`, then `log.retention.hours`.
+The world definition sets such a property of a broker in its `configs`, under the name that Kafka gives it.
+The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
+`DescribeConfigs` for a broker does not list them: it lists the properties of the table above.
+
+The broker refuses the properties of a new topic as Kafka does, with `INVALID_CONFIG`, in Kafka's words and in Kafka's order:
+a property without a value, a value of more than 32767 characters, a name that Kafka does not know, a value that Kafka does not take,
+and then `min.compaction.lag.ms` above `max.compaction.lag.ms`.
+It refuses `remote.storage.enable` set to `true` too, because a simulated cluster has no tiered storage.
+All of that comes after the name of the topic and before its partitions and its replicas.
+
+`DescribeConfigs` also answers for the other resources that Kafka has.
+It refuses a name that Kafka refuses, for each of them, in Kafka's words.
+A subscription to the metrics of clients has Kafka's three defaults.
+The loggers of a broker and the properties of a group are empty lists: the broker has no logger, and keeps no property of a group.
 
 `super.users` is no property of the broker yet.
 In a World without [principals](../domains/acls.md#the-principals-of-a-world), every client is the same principal, so it would name everyone or nobody.
