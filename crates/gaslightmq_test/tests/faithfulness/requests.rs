@@ -626,6 +626,8 @@ impl ListOffsets {
     /// The timestamp that asks for the last offset in tiered storage, and the first version that knows it.
     pub const LATEST_TIERED: i64 = -5;
     pub const ASKS_FOR_THE_LATEST_TIERED: i16 = 9;
+    /// A negative timestamp that asks for nothing that a broker knows.
+    pub const NO_SUCH_SPECIAL_TIMESTAMP: i64 = -99;
     /// The first version in which a consumer says which leader epoch it knows of a partition.
     pub const NAMES_THE_LEADER_EPOCH: i16 = 4;
     /// The first version in which a consumer says how committed the records have to be.
