@@ -16,12 +16,12 @@ use gaslightmq_wire::messages::{
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Request, Response, ResponseError};
-use gaslightmq_world::{PartitionCreationError, Placement, TopicConfigs, TopicCreationError};
+use gaslightmq_world::{ClusterConfigs, PartitionCreationError, Placement, TopicConfigs, TopicCreationError};
 
 use crate::answer::Unanswered;
 use crate::broker::Broker;
 use crate::cluster::{text, wire_name, wire_topic_id};
-use crate::configs::{topic_configs, topic_entries};
+use crate::configs::source;
 
 /// What Kafka says with an error when it says nothing more precise: the message of that error.
 const UNKNOWN_TOPIC_OR_PARTITION: &str = "This server does not host this topic-partition.";
@@ -117,6 +117,38 @@ struct Wanted {
     placement: Placement,
 }
 
+/// The properties of a topic that a client sets when it creates the topic.
+///
+/// The broker takes every property of a topic of Kafka 4.4, with the values that Kafka takes for it, so a client
+/// cannot tell it from a real cluster. It refuses what Kafka refuses, with `INVALID_CONFIG` and in the order of
+/// Kafka: a property without a value, a name that Kafka does not know, and a value that Kafka does not take.
+fn topic_configs(topic: &CreatableTopic, cluster: &ClusterConfigs) -> Result<TopicConfigs, Refusal> {
+    let without_value: Vec<&str> = topic
+        .configs
+        .iter()
+        .filter(|config| config.value.is_none())
+        .map(|config| config.name.as_str())
+        .collect();
+    if !without_value.is_empty() {
+        return Err(Refusal::new(
+            ResponseError::InvalidConfig,
+            format!(
+                "Null value not supported for topic configs: {}",
+                without_value.join(",")
+            ),
+        ));
+    }
+    // Kafka checks nothing for a topic that sets nothing.
+    if topic.configs.is_empty() {
+        return Ok(TopicConfigs::default());
+    }
+    let written = topic
+        .configs
+        .iter()
+        .filter_map(|config| Some((config.name.as_str(), config.value.as_ref()?.as_str())));
+    TopicConfigs::of(written, cluster).map_err(|error| Refusal::new(ResponseError::InvalidConfig, error.to_string()))
+}
+
 impl Broker {
     /// Create a topic, with the ID that the World derives for it.
     pub(crate) fn create(
@@ -187,13 +219,18 @@ impl Broker {
                 )
             }
         };
-        let configs = topic_entries(&wanted.configs, self.world().configs())
+        // Every property of the topic, in the order of the names, as the controller of Kafka lists them.
+        let configs = wanted
+            .configs
+            .at_creation(self.world().configs())
             .into_iter()
-            .map(|entry| {
+            .map(|property| {
                 CreatableTopicConfigs::default()
-                    .with_name(text(entry.name))
-                    .with_value(Some(text(entry.value)))
-                    .with_config_source(entry.source)
+                    .with_name(text(property.name))
+                    .with_value(Some(text(property.value)))
+                    .with_read_only(false)
+                    .with_config_source(source(property.source))
+                    .with_is_sensitive(false)
             })
             .collect();
         // A topic that was created has no error message at all, and not an empty one.
@@ -222,13 +259,7 @@ impl Broker {
             let existing = existing.clone();
             return Err(TopicCreationError::Collides { topic: name, existing }.into());
         }
-        let configs = topic.configs.iter().map(|config| {
-            (
-                config.name.as_str(),
-                config.value.as_ref().map(gaslightmq_wire::protocol::StrBytes::as_str),
-            )
-        });
-        let configs = topic_configs(configs)?;
+        let configs = topic_configs(topic, self.world().configs())?;
         let placement = if topic.assignments.is_empty() {
             self.round_robin(topic)?
         } else {

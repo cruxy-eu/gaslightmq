@@ -196,7 +196,7 @@ fn check(
     Ok(Checked {
         partition,
         batch,
-        log_append_time: configs.message_timestamp_type == TimestampType::LogAppendTime,
+        log_append_time: configs.message_timestamp_type(world.configs()) == TimestampType::LogAppendTime,
     })
 }
 

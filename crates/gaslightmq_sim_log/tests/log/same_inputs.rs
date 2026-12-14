@@ -26,10 +26,7 @@ fn the_same_calls_at_the_same_instants_give_the_same_bytes() -> anyhow::Result<(
     let orders_0 = orders.partition(PartitionNumber::from(0));
     let broker = BrokerId::from(1);
     let log = ClusterLog::new();
-    let append_time = TopicConfigs {
-        message_timestamp_type: TimestampType::LogAppendTime,
-        ..TopicConfigs::default()
-    };
+    let append_time = TopicConfigs::default().with("message.timestamp.type", TimestampType::LogAppendTime.name())?;
     let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
         .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?).with_configs(append_time));
 

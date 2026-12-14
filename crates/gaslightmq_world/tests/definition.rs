@@ -126,11 +126,10 @@ fn a_world_writes_its_keys_in_the_order_of_the_table_and_reads_back_as_itself() 
         group_consumer_migration_policy: MigrationPolicy::Upgrade,
         ..ClusterConfigs::default()
     };
-    let topic_configs = TopicConfigs {
-        max_message_bytes: Some(4096),
-        message_timestamp_type: TimestampType::LogAppendTime,
-        ..TopicConfigs::default()
-    };
+    let topic_configs = TopicConfigs::default()
+        .with("max.message.bytes", "4096")
+        .and_then(|configs| configs.with("message.timestamp.type", TimestampType::LogAppendTime.name()))
+        .expect("two properties of a topic");
     let world = WorldDefinition::new(WorldName::new("orders-world").expect("a world name"))
         .with_title(WorldTitle::new("The order cluster").expect("a world title"))
         .with_seed(Seed::new(7))
@@ -216,7 +215,34 @@ fn every_property_of_the_cluster_reads_by_its_name_in_kafka() {
             group_consumer_heartbeat_interval: Duration::from_secs(1),
             group_consumer_assignors: vec![ConsumerAssignor::Range, ConsumerAssignor::Uniform],
             group_consumer_migration_policy: MigrationPolicy::Disabled,
+            ..ClusterConfigs::default()
         }
+    );
+}
+
+#[test]
+fn the_cluster_keeps_what_its_brokers_set_for_their_topics_and_what_they_set_to_its_default() {
+    let world: WorldDefinition = serde_json::from_value(json!({
+        "name": "kept",
+        "configs": { "num.partitions": 1, "log.retention.ms": -1, "log.cleanup.policy": "compact" },
+    }))
+    .expect("a world reads");
+    let configs = world.configs();
+
+    assert_eq!(configs.num_partitions, ClusterConfigs::default().num_partitions);
+    assert!(configs.set_to_default.contains("num.partitions"));
+    assert_eq!(
+        configs.topic_defaults.written().collect::<Vec<_>>(),
+        [("log.cleanup.policy", "compact"), ("log.retention.ms", "-1")]
+    );
+    let written = serde_json::to_value(&world).expect("a world writes");
+    assert_eq!(
+        written["configs"],
+        json!({ "num.partitions": 1, "log.cleanup.policy": "compact", "log.retention.ms": "-1" })
+    );
+    assert_eq!(
+        serde_json::from_value::<WorldDefinition>(written).expect("a world reads"),
+        world
     );
 }
 
@@ -235,8 +261,12 @@ fn a_key_or_a_property_that_the_tables_do_not_have_is_a_reading_error() {
          groups at line 1, column 2"
     );
     assert_eq!(
-        read(json!({ "name": "w", "configs": { "log.retention.ms": 1000 } })),
-        "configs: `log.retention.ms` is no property of the cluster that the broker acts on"
+        read(json!({ "name": "w", "configs": { "log.dirs": "/var/kafka" } })),
+        "configs: `log.dirs` is no property of the cluster that the broker acts on or keeps for its topics"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "configs": { "log.roll.hours": 0 } })),
+        "configs: Invalid value 0 for configuration log.roll.hours: Value must be at least 1"
     );
     assert_eq!(
         read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "cleanup.policy.max": "compact" } }] })),
@@ -285,12 +315,18 @@ fn a_topic_takes_every_property_of_a_topic_of_kafka_and_keeps_those_that_the_wor
     .expect("a world reads");
     let configs = world.topics()[0].configs();
 
-    assert_eq!(configs.min_insync_replicas, NonZeroU32::new(2));
     assert_eq!(
-        configs.others.get("cleanup.policy").map(String::as_str),
-        Some("compact")
+        configs.min_insync_replicas(&ClusterConfigs::default()),
+        NonZeroU32::new(2).expect("two")
     );
-    assert_eq!(configs.others.get("retention.ms").map(String::as_str), Some("86400000"));
+    assert_eq!(
+        configs.written().collect::<Vec<_>>(),
+        [
+            ("cleanup.policy", "compact"),
+            ("min.insync.replicas", "2"),
+            ("retention.ms", "86400000"),
+        ]
+    );
     let written = serde_json::to_value(&world).expect("a world writes");
     assert_eq!(
         written["topics"][0]["configs"],

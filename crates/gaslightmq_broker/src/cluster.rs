@@ -38,7 +38,7 @@ const BROKERS: i8 = 1;
 const CONTROLLERS: i8 = 2;
 
 /// What Kafka says with `INVALID_REQUEST` when it says nothing more precise: the message of that error.
-const INVALID_REQUEST: &str = "This most likely occurs because of a request being malformed by the client library or \
+pub(crate) const INVALID_REQUEST: &str = "This most likely occurs because of a request being malformed by the client library or \
                                the message was sent to an incompatible broker. See the broker logs for more details.";
 
 /// `FindCoordinator` asks for the coordinator of a group, of a transaction or of a share group.

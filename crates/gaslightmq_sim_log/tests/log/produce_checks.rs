@@ -26,11 +26,9 @@ fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyh
     let broker = BrokerId::from(1);
     let two = NonZeroU32::new(2).ok_or_else(|| anyhow::anyhow!("two"))?;
     let small = 100;
-    let orders_configs = TopicConfigs {
-        max_message_bytes: Some(small),
-        min_insync_replicas: Some(two),
-        ..TopicConfigs::default()
-    };
+    let orders_configs = TopicConfigs::default()
+        .with("max.message.bytes", &small.to_string())?
+        .with("min.insync.replicas", &two.to_string())?;
     let mut world = World::new(
         WorldStart::new(ClusterId::from_bytes([7; 16]))
             .with_nodes([1, 2].map(BrokerId::from))
@@ -123,10 +121,7 @@ fn a_topic_that_wants_more_replicas_in_sync_than_it_has_replicas_wants_all_that_
     let ledger_0 = ledger.partition(PartitionNumber::from(0));
     let broker = BrokerId::from(1);
     let two = NonZeroU32::new(2).ok_or_else(|| anyhow::anyhow!("two"))?;
-    let wants_two = TopicConfigs {
-        min_insync_replicas: Some(two),
-        ..TopicConfigs::default()
-    };
+    let wants_two = TopicConfigs::default().with("min.insync.replicas", &two.to_string())?;
     // One replica, on the one node of the cluster.
     let mut world = World::new(
         WorldStart::new(ClusterId::from_bytes([7; 16]))
@@ -157,10 +152,7 @@ fn the_log_writes_the_offset_and_the_leader_epoch_into_a_batch_and_the_time_of_t
     let orders: TopicName = "orders".parse()?;
     let orders_0 = orders.partition(PartitionNumber::from(0));
     let broker = BrokerId::from(1);
-    let append_time = TopicConfigs {
-        message_timestamp_type: TimestampType::LogAppendTime,
-        ..TopicConfigs::default()
-    };
+    let append_time = TopicConfigs::default().with("message.timestamp.type", TimestampType::LogAppendTime.name())?;
     let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
         .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?).with_configs(append_time));
     let started_at = i64::try_from(start.start.unix_millis())?;

@@ -24,6 +24,39 @@ use gaslightmq_world::{ClusterConfigs, World, WorldStart};
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const CONNECTION: ConnectionNumber = ConnectionNumber::new(1);
 
+/// The resource types of `DescribeConfigs`: a topic, a broker, a group, and one that Kafka does not have.
+const TOPIC: i8 = 2;
+const BROKER: i8 = 4;
+const GROUP: i8 = 32;
+const NO_SUCH_RESOURCE_TYPE: i8 = 99;
+
+/// Where the value of a property comes from, as Kafka writes it: the topic, the cluster while it runs, the brokers
+/// themselves, and the default.
+const DYNAMIC_TOPIC_CONFIG: i8 = 1;
+const DYNAMIC_DEFAULT_BROKER_CONFIG: i8 = 3;
+const STATIC_BROKER_CONFIG: i8 = 4;
+const DEFAULT_CONFIG: i8 = 5;
+
+/// The types of the values of properties, as Kafka writes them.
+const STRING: i8 = 2;
+const INT: i8 = 3;
+const LONG: i8 = 5;
+const LIST: i8 = 7;
+
+/// How many properties Kafka 4.4 shows for a topic that sets none of those that it keeps to itself.
+const TOPIC_PROPERTIES: usize = 37;
+
+/// The versions of the requests that the tests send: the latest of each.
+const CREATE_TOPICS_V7: i16 = 7;
+const DESCRIBE_CONFIGS_V4: i16 = 4;
+
+/// What Kafka says with `INVALID_REQUEST` when it says nothing more precise.
+const INVALID_REQUEST: &str = "This most likely occurs because of a request being malformed by the client library or \
+                               the message was sent to an incompatible broker. See the broker logs for more details.";
+
+/// A value that is one character longer than Kafka stores for a property.
+const TOO_LONG: usize = 32_768;
+
 /// The leader and the replicas of each partition of a topic.
 type Leaders = Vec<(i32, Vec<i32>)>;
 
@@ -80,6 +113,34 @@ fn creatable(topic: &str, partitions: i32, replication: i16) -> CreatableTopic {
         .with_name(name(topic))
         .with_num_partitions(partitions)
         .with_replication_factor(replication)
+}
+
+/// A property that a new topic sets, or names without a value.
+fn property(name: &str, value: Option<&str>) -> CreatableTopicConfig {
+    CreatableTopicConfig::default()
+        .with_name(StrBytes::from_string(name.to_owned()))
+        .with_value(value.map(|value| StrBytes::from_string(value.to_owned())))
+}
+
+/// A request for the properties of one resource: those of `keys`, or every one.
+fn resource(resource_type: i8, name: &str, keys: Option<&[&str]>) -> DescribeConfigsResource {
+    DescribeConfigsResource::default()
+        .with_resource_type(resource_type)
+        .with_resource_name(StrBytes::from_string(name.to_owned()))
+        .with_configuration_keys(keys.map(|keys| {
+            keys.iter()
+                .map(|key| StrBytes::from_string((*key).to_owned()))
+                .collect()
+        }))
+}
+
+/// The error and the message of each topic of an answer to `CreateTopics`.
+fn refusals(created: &CreateTopicsResponse) -> Vec<(i16, Option<&str>)> {
+    created
+        .topics
+        .iter()
+        .map(|topic| (topic.error_code, topic.error_message.as_deref()))
+        .collect()
 }
 
 #[test]
@@ -180,15 +241,6 @@ fn a_client_creates_topics_and_learns_of_them_from_metadata() -> anyhow::Result<
         Some("Topic 'orders' already exists.")
     );
     Ok(())
-}
-
-/// The error and the message of each topic of a `CreateTopics` answer.
-fn refusals(created: &CreateTopicsResponse) -> Vec<(i16, Option<&str>)> {
-    created
-        .topics
-        .iter()
-        .map(|topic| (topic.error_code, topic.error_message.as_deref()))
-        .collect()
 }
 
 #[test]
@@ -317,16 +369,8 @@ fn a_topic_with_replicas_placed_by_hand_and_a_property_of_its_own() -> anyhow::R
     };
     let placed = creatable("audit", -1, -1)
         .with_assignments(vec![assignment(1, [2, 1]), assignment(0, [3, 2])])
-        .with_configs(vec![
-            CreatableTopicConfig::default()
-                .with_name(StrBytes::from_static_str("max.message.bytes"))
-                .with_value(Some(StrBytes::from_static_str("2048"))),
-        ]);
-    let unknown_property = creatable("typo", 1, 1).with_configs(vec![
-        CreatableTopicConfig::default()
-            .with_name(StrBytes::from_static_str("cleanup.polcy"))
-            .with_value(Some(StrBytes::from_static_str("compact"))),
-    ]);
+        .with_configs(vec![property("max.message.bytes", Some("2048"))]);
+    let unknown_property = creatable("typo", 1, 1).with_configs(vec![property("cleanup.polcy", Some("compact"))]);
     let create = CreateTopicsRequest::default().with_topics(vec![placed, unknown_property]);
 
     let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, 7, &create)?;
@@ -354,18 +398,9 @@ fn a_topic_with_replicas_placed_by_hand_and_a_property_of_its_own() -> anyhow::R
 
     let describe = DescribeConfigsRequest::default()
         .with_resources(vec![
-            DescribeConfigsResource::default()
-                .with_resource_type(2)
-                .with_resource_name(StrBytes::from_static_str("audit"))
-                .with_configuration_keys(None),
-            DescribeConfigsResource::default()
-                .with_resource_type(4)
-                .with_resource_name(StrBytes::from_static_str("1"))
-                .with_configuration_keys(Some(vec![StrBytes::from_static_str("num.partitions")])),
-            DescribeConfigsResource::default()
-                .with_resource_type(4)
-                .with_resource_name(StrBytes::from_static_str("2"))
-                .with_configuration_keys(None),
+            resource(TOPIC, "audit", None),
+            resource(BROKER, "1", Some(&["num.partitions"])),
+            resource(BROKER, "2", None),
         ])
         .with_include_synonyms(true);
     let (described, _): (DescribeConfigsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 4, &describe)?;
@@ -380,26 +415,48 @@ fn a_topic_with_replicas_placed_by_hand_and_a_property_of_its_own() -> anyhow::R
             })
             .collect()
     };
+    let acted_on: Vec<(String, String, i8)> = entries(&described.results[0])
+        .into_iter()
+        .filter(|(name, _, _)| {
+            ["max.message.bytes", "message.timestamp.type", "min.insync.replicas"].contains(&name.as_str())
+        })
+        .collect();
     assert_eq!(
-        entries(&described.results[0]),
+        acted_on,
         [
-            ("max.message.bytes".to_owned(), "2048".to_owned(), 1),
-            ("message.timestamp.type".to_owned(), "CreateTime".to_owned(), 5),
-            ("min.insync.replicas".to_owned(), "1".to_owned(), 5),
+            ("max.message.bytes".to_owned(), "2048".to_owned(), DYNAMIC_TOPIC_CONFIG),
+            (
+                "message.timestamp.type".to_owned(),
+                "CreateTime".to_owned(),
+                DEFAULT_CONFIG
+            ),
+            (
+                "min.insync.replicas".to_owned(),
+                "1".to_owned(),
+                DYNAMIC_DEFAULT_BROKER_CONFIG
+            ),
         ]
     );
-    let synonyms: Vec<(String, i8)> = described.results[0].configs[0]
+    let max_message_bytes = described.results[0]
+        .configs
+        .iter()
+        .find(|config| config.name.as_str() == "max.message.bytes")
+        .ok_or_else(|| anyhow::anyhow!("max.message.bytes"))?;
+    let synonyms: Vec<(String, i8)> = max_message_bytes
         .synonyms
         .iter()
         .map(|synonym| (synonym.name.to_string(), synonym.source))
         .collect();
     assert_eq!(
         synonyms,
-        [("max.message.bytes".to_owned(), 1), ("message.max.bytes".to_owned(), 5)]
+        [
+            ("max.message.bytes".to_owned(), DYNAMIC_TOPIC_CONFIG),
+            ("message.max.bytes".to_owned(), DEFAULT_CONFIG)
+        ]
     );
     assert_eq!(
         entries(&described.results[1]),
-        [("num.partitions".to_owned(), "1".to_owned(), 5)]
+        [("num.partitions".to_owned(), "1".to_owned(), DEFAULT_CONFIG)]
     );
     assert_eq!(
         described.results[2].error_code,
@@ -842,7 +899,7 @@ fn a_property_that_the_broker_does_not_act_on_is_kept_and_shown() -> anyhow::Res
     assert_eq!(created.topics[1].error_code, ResponseError::InvalidConfig.code());
     assert_eq!(
         created.topics[1].error_message.as_deref(),
-        Some("Invalid value shred for configuration cleanup.policy: Valid values are: compact, delete")
+        Some("Invalid value shred for configuration cleanup.policy: String must be one of: compact, delete")
     );
 
     let describe = DescribeConfigsRequest::default().with_resources(vec![
@@ -852,9 +909,18 @@ fn a_property_that_the_broker_does_not_act_on_is_kept_and_shown() -> anyhow::Res
             .with_configuration_keys(None),
     ]);
     let (described, _): (DescribeConfigsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 4, &describe)?;
+    assert_eq!(described.results[0].configs.len(), TOPIC_PROPERTIES);
+    let shown = [
+        "cleanup.policy",
+        "max.message.bytes",
+        "message.timestamp.type",
+        "min.insync.replicas",
+        "retention.ms",
+    ];
     let entries: Vec<(String, String, i8, i8)> = described.results[0]
         .configs
         .iter()
+        .filter(|config| shown.contains(&config.name.as_str()))
         .map(|config| {
             let value = config.value.as_deref().unwrap_or_default().to_owned();
             (config.name.to_string(), value, config.config_source, config.config_type)
@@ -863,11 +929,285 @@ fn a_property_that_the_broker_does_not_act_on_is_kept_and_shown() -> anyhow::Res
     assert_eq!(
         entries,
         [
-            ("cleanup.policy".to_owned(), "compact".to_owned(), 1, 7),
-            ("max.message.bytes".to_owned(), "1048588".to_owned(), 5, 3),
-            ("message.timestamp.type".to_owned(), "CreateTime".to_owned(), 5, 2),
-            ("min.insync.replicas".to_owned(), "1".to_owned(), 5, 3),
-            ("retention.ms".to_owned(), "-1".to_owned(), 1, 5),
+            (
+                "cleanup.policy".to_owned(),
+                "compact".to_owned(),
+                DYNAMIC_TOPIC_CONFIG,
+                LIST
+            ),
+            (
+                "max.message.bytes".to_owned(),
+                "1048588".to_owned(),
+                DEFAULT_CONFIG,
+                INT
+            ),
+            (
+                "message.timestamp.type".to_owned(),
+                "CreateTime".to_owned(),
+                DEFAULT_CONFIG,
+                STRING
+            ),
+            (
+                "min.insync.replicas".to_owned(),
+                "1".to_owned(),
+                DYNAMIC_DEFAULT_BROKER_CONFIG,
+                INT
+            ),
+            ("retention.ms".to_owned(), "-1".to_owned(), DYNAMIC_TOPIC_CONFIG, LONG),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_topic_is_refused_for_its_properties_in_the_order_and_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let existing = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1)]);
+    ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, CREATE_TOPICS_V7, &existing)?;
+    let too_long = "1".repeat(TOO_LONG);
+    let with = |topic: &str, partitions: i32, configs: Vec<CreatableTopicConfig>| {
+        creatable(topic, partitions, 1).with_configs(configs)
+    };
+    let create = CreateTopicsRequest::default().with_topics(vec![
+        // The topic is there already, whatever its properties say.
+        with("orders", 1, vec![property("no.such.property", Some("1"))]),
+        // Properties without a value come before everything else that the properties say, and all of them at once.
+        with(
+            "no-values",
+            1,
+            vec![
+                property("retention.ms", None),
+                property("no.such.property", Some("1")),
+                property("cleanup.policy", None),
+            ],
+        ),
+        // A value that is too long comes before a name that Kafka does not know.
+        with(
+            "long-value",
+            1,
+            vec![
+                property("no.such.property", Some("1")),
+                property("retention.ms", Some(&too_long)),
+            ],
+        ),
+        // Every name comes before any value.
+        with(
+            "unknown-name",
+            1,
+            vec![
+                property("retention.ms", Some("soon")),
+                property("no.such.property", Some("1")),
+            ],
+        ),
+        // The properties come before the partitions and the replicas.
+        with("no-partitions", 0, vec![property("retention.ms", Some("soon"))]),
+        with(
+            "lags",
+            1,
+            vec![
+                property("min.compaction.lag.ms", Some("9")),
+                property("max.compaction.lag.ms", Some("3")),
+            ],
+        ),
+        with("tiered", 1, vec![property("remote.storage.enable", Some("TRUE"))]),
+        with(
+            "empty-policy",
+            1,
+            vec![property("cleanup.policy", Some("delete,,compact"))],
+        ),
+        with("ratio", 1, vec![property("min.cleanable.dirty.ratio", Some("2"))]),
+    ]);
+
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), CREATE_TOPICS_V7, &create)?;
+
+    let invalid_config = ResponseError::InvalidConfig.code();
+    assert_eq!(
+        refusals(&created),
+        [
+            (
+                ResponseError::TopicAlreadyExists.code(),
+                Some("topic orders exists already")
+            ),
+            (
+                invalid_config,
+                Some("Null value not supported for topic configs: retention.ms,cleanup.policy")
+            ),
+            (
+                invalid_config,
+                Some(
+                    "The configuration value cannot be added because it exceeds the maximum value size of 32767 \
+                     bytes."
+                )
+            ),
+            (invalid_config, Some("Unknown topic config name: no.such.property")),
+            (
+                invalid_config,
+                Some("Invalid value soon for configuration retention.ms: Not a number of type LONG")
+            ),
+            (
+                invalid_config,
+                Some("conflict topic config setting min.compaction.lag.ms (9) > max.compaction.lag.ms (3)")
+            ),
+            (
+                invalid_config,
+                Some(
+                    "Tiered Storage functionality is disabled in the broker. Topic cannot be configured with remote \
+                     log storage."
+                )
+            ),
+            (
+                invalid_config,
+                Some("Configuration 'cleanup.policy' values must not be empty.")
+            ),
+            (
+                invalid_config,
+                Some("Invalid value 2.0 for configuration min.cleanable.dirty.ratio: Value must be no more than 1")
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_created_topic_lists_every_property_as_the_controller_of_kafka_does() -> anyhow::Result<()> {
+    let mut configs = ClusterConfigs::default();
+    configs.topic_defaults.set("log.retention.ms", "-1")?;
+    let mut broker = three_nodes(configs)?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1).with_configs(vec![
+        property("preallocate", Some("TRUE")),
+        property("cleanup.policy", Some("")),
+        property("internal.segment.bytes", Some("1024")),
+    ])]);
+
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, CREATE_TOPICS_V7, &create)?;
+
+    assert_eq!(created.topics[0].error_code, 0, "{:?}", created.topics[0].error_message);
+    let listed = created.topics[0].configs.as_deref().unwrap_or_default();
+    let names: Vec<&str> = listed.iter().map(|config| config.name.as_str()).collect();
+    assert!(names.is_sorted(), "{names:?}");
+    // The property that Kafka keeps to itself is there, because the topic sets it.
+    assert_eq!(names.len(), TOPIC_PROPERTIES + 1);
+    let shown = |name: &str| {
+        listed
+            .iter()
+            .find(|config| config.name.as_str() == name)
+            .map(|config| (config.value.as_deref().unwrap_or_default(), config.config_source))
+    };
+    // A value that the topic sets is there as the client wrote it, and the others as their origin has them.
+    assert_eq!(shown("preallocate"), Some(("TRUE", DYNAMIC_TOPIC_CONFIG)));
+    assert_eq!(shown("cleanup.policy"), Some(("", DYNAMIC_TOPIC_CONFIG)));
+    assert_eq!(shown("internal.segment.bytes"), Some(("1024", DYNAMIC_TOPIC_CONFIG)));
+    assert_eq!(shown("retention.ms"), Some(("-1", STATIC_BROKER_CONFIG)));
+    assert_eq!(shown("min.insync.replicas"), Some(("1", DYNAMIC_DEFAULT_BROKER_CONFIG)));
+    assert_eq!(shown("segment.bytes"), Some(("1073741824", DEFAULT_CONFIG)));
+
+    // `DescribeConfigs` shows what Kafka read: `TRUE` is `true`.
+    let describe = DescribeConfigsRequest::default()
+        .with_resources(vec![resource(TOPIC, "orders", Some(&["preallocate", "retention.ms"]))])
+        .with_include_synonyms(true)
+        .with_include_documentation(true);
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST.next(), DESCRIBE_CONFIGS_V4, &describe)?;
+    let preallocate = &described.results[0].configs[0];
+    assert_eq!(preallocate.value.as_deref(), Some("true"));
+    assert_eq!(
+        preallocate.documentation.as_deref(),
+        Some("True if we should preallocate the file on disk when creating a new log segment.")
+    );
+    let retention = &described.results[0].configs[1];
+    let synonyms: Vec<(&str, &str, i8)> = retention
+        .synonyms
+        .iter()
+        .map(|synonym| {
+            (
+                synonym.name.as_str(),
+                synonym.value.as_deref().unwrap_or_default(),
+                synonym.source,
+            )
+        })
+        .collect();
+    assert_eq!(
+        synonyms,
+        [
+            ("log.retention.ms", "-1", STATIC_BROKER_CONFIG),
+            ("log.retention.hours", "168", DEFAULT_CONFIG)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn describe_configs_refuses_what_kafka_refuses_in_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1)]);
+    ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, CREATE_TOPICS_V7, &create)?;
+    let outcomes = |described: &DescribeConfigsResponse| -> Vec<(i16, String, usize)> {
+        described
+            .results
+            .iter()
+            .map(|result| {
+                (
+                    result.error_code,
+                    result.error_message.as_deref().unwrap_or_default().to_owned(),
+                    result.configs.len(),
+                )
+            })
+            .collect()
+    };
+    let invalid_request = ResponseError::InvalidRequest.code();
+
+    let describe = DescribeConfigsRequest::default().with_resources(vec![
+        // No name of a property asks for every property.
+        resource(TOPIC, "orders", Some(&[])),
+        resource(TOPIC, "missing", None),
+        resource(TOPIC, "not a topic!", None),
+        resource(BROKER, "one", None),
+        resource(BROKER, "9", None),
+        // What the cluster sets for every broker while it runs.
+        resource(BROKER, "", None),
+        resource(GROUP, "", None),
+    ]);
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST.next(), DESCRIBE_CONFIGS_V4, &describe)?;
+    assert_eq!(
+        outcomes(&described),
+        [
+            (0, String::new(), TOPIC_PROPERTIES),
+            (ResponseError::UnknownTopicOrPartition.code(), String::new(), 0),
+            (
+                ResponseError::InvalidTopicException.code(),
+                "Topic name is invalid: 'not a topic!' contains one or more characters other than ASCII \
+                 alphanumerics, '.', '_' and '-'"
+                    .to_owned(),
+                0
+            ),
+            (
+                invalid_request,
+                "Broker id must be an integer, but it is: one".to_owned(),
+                0
+            ),
+            (
+                invalid_request,
+                "Unexpected broker id, expected 1 or empty string, but received 9".to_owned(),
+                0
+            ),
+            (0, String::new(), 1),
+            (invalid_request, "Group name must not be empty".to_owned(), 0),
+        ]
+    );
+
+    // One resource of a type that Kafka does not have fails every resource of the request.
+    let describe = DescribeConfigsRequest::default().with_resources(vec![
+        resource(TOPIC, "orders", None),
+        resource(NO_SUCH_RESOURCE_TYPE, "orders", None),
+    ]);
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST.next().next(), DESCRIBE_CONFIGS_V4, &describe)?;
+    assert_eq!(
+        outcomes(&described),
+        [
+            (invalid_request, INVALID_REQUEST.to_owned(), 0),
+            (invalid_request, INVALID_REQUEST.to_owned(), 0)
         ]
     );
     Ok(())

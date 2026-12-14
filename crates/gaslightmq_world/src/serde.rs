@@ -17,7 +17,7 @@ use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+use crate::config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TopicConfigs, TopicDefaultsError};
 use crate::definition::{Brokers, TopicDefinition, WorldDefinition};
 use crate::name::{WorldName, WorldTitle};
 use crate::start::{default_start, instant_of};
@@ -347,8 +347,9 @@ impl Serialize for ClusterConfigs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let default = ClusterConfigs::default();
         let mut properties: Vec<(&str, Written)> = Vec::new();
+        // A property is written when the brokers set it: to another value than its default, or to the default.
         let mut differs = |name: &'static str, differs: bool, value: Written| {
-            if differs {
+            if differs || self.set_to_default.contains(name) {
                 properties.push((name, value));
             }
         };
@@ -417,6 +418,9 @@ impl Serialize for ClusterConfigs {
             self.group_consumer_assignors != default.group_consumer_assignors,
             Written::Text(assignors_text(&self.group_consumer_assignors)),
         );
+        for (name, value) in self.topic_defaults.written() {
+            properties.push((name, Written::Text(value.to_owned())));
+        }
         let mut map = serializer.serialize_map(Some(properties.len()))?;
         for (name, value) in &properties {
             map.serialize_entry(name, value)?;
@@ -425,8 +429,8 @@ impl Serialize for ClusterConfigs {
     }
 }
 
-/// Reads the properties of the cluster by their names in Kafka. A property that the broker does not act on is an
-/// error.
+/// Reads the properties of the cluster by their names in Kafka. A property that the broker neither acts on nor
+/// keeps for its topics is an error.
 impl<'de> Deserialize<'de> for ClusterConfigs {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Properties;
@@ -453,6 +457,7 @@ impl<'de> Deserialize<'de> for ClusterConfigs {
 
 /// Sets the property of that name, or says what is wrong with it.
 fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyValue) -> Result<(), String> {
+    let before = configs.clone();
     match name {
         AUTO_CREATE_TOPICS_ENABLE => configs.auto_create_topics_enable = value.boolean(name)?,
         NUM_PARTITIONS => {
@@ -487,33 +492,48 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
             })?;
         }
         _ => {
-            return Err(format!(
-                "`{name}` is no property of the cluster that the broker acts on"
-            ));
+            return configs
+                .topic_defaults
+                .set(name, &value.text())
+                .map_err(|error| match error {
+                    TopicDefaultsError::UnknownName { .. } => {
+                        format!(
+                            "`{name}` is no property of the cluster that the broker acts on or keeps for its topics"
+                        )
+                    }
+                    refused => refused.to_string(),
+                });
         }
+    }
+    // The file sets the property to what it was: to its default, which Kafka tells from a property that nobody set.
+    if *configs == before {
+        configs.set_to_default.insert(name.to_owned());
     }
     Ok(())
 }
 
 /// Writes the properties that the topic sets, by their names in Kafka: those that the World acts on, and then the
-/// others that it keeps, as their text.
+/// others that it keeps. A count of bytes or of replicas is a number, and every other value is its text.
 impl Serialize for TopicConfigs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let acted_on = [MAX_MESSAGE_BYTES, MIN_INSYNC_REPLICAS, MESSAGE_TIMESTAMP_TYPE];
+        let written = |value: &str| match value.parse::<u64>() {
+            Ok(number) if number.to_string() == value => Written::Number(number),
+            _ => Written::Text(value.to_owned()),
+        };
         let mut properties: Vec<(&str, Written)> = Vec::new();
-        if let Some(bytes) = self.max_message_bytes {
-            properties.push((MAX_MESSAGE_BYTES, Written::Number(u64::from(bytes))));
+        for acted_on in acted_on {
+            if let Some((name, value)) = self.written().find(|(name, _)| *name == acted_on) {
+                let value = if name == MESSAGE_TIMESTAMP_TYPE {
+                    Written::Text(value.to_owned())
+                } else {
+                    written(value)
+                };
+                properties.push((name, value));
+            }
         }
-        if let Some(replicas) = self.min_insync_replicas {
-            properties.push((MIN_INSYNC_REPLICAS, Written::Number(u64::from(replicas.get()))));
-        }
-        if self.message_timestamp_type != TimestampType::default() {
-            properties.push((
-                MESSAGE_TIMESTAMP_TYPE,
-                Written::Text(self.message_timestamp_type.name().to_owned()),
-            ));
-        }
-        for (name, value) in &self.others {
-            properties.push((name, Written::Text(value.clone())));
+        for (name, value) in self.written().filter(|(name, _)| !acted_on.contains(name)) {
+            properties.push((name, Written::Text(value.to_owned())));
         }
         let mut map = serializer.serialize_map(Some(properties.len()))?;
         for (name, value) in &properties {
