@@ -12,6 +12,7 @@
 //! | [`Topic`] | One topic of a cluster, with its partitions and its configs. |
 //! | [`PartitionLog`] | The log of one partition: write records to it, and read back what it holds. |
 //! | [`Transaction`] | A transaction that is open on the cluster. |
+//! | [`BrokerRequests`], [`Answer`] | Requests to one broker, of a cluster or of what imitates one, each at the version that the test names, and what the broker did with one: it answered, or it closed the connection. |
 //! | [`KafkaClusterError`] | Why a cluster or one of its handles could not do what it was asked to do. |
 //!
 //! A test of a Kafka client starts a cluster, sets it up through the cluster's own handles,
@@ -77,6 +78,7 @@
 //! of the same crate, as in the traits of `gaslightmq_kafka_client_api`.
 //! A topic name and a broker ID are the value objects of `gaslightmq_kernel`.
 
+mod broker_requests;
 mod cluster;
 mod configuration;
 mod docker;
@@ -92,11 +94,13 @@ mod transaction;
 
 use gaslightmq_clock::TimeSpan;
 
+pub use broker_requests::BrokerRequests;
 pub use cluster::{Broker, KafkaCluster};
 pub use configuration::{ContainerNetwork, KafkaClusterConfiguration, NetworkListener};
 pub use error::KafkaClusterError;
 pub use image::{KafkaImage, KafkaImageError};
 pub use partition::PartitionLog;
+pub use request::Answer;
 pub use topic::{NewTopic, Topic, Topics, unique_name};
 pub use transaction::Transaction;
 
