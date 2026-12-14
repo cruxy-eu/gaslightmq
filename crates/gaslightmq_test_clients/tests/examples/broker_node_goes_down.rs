@@ -1,6 +1,5 @@
 //! Example 08: an incident that changes the fake cluster.
 
-use gaslightmq_clock::TimeSpan;
 use gaslightmq_control_api::kernel::BrokerId;
 use gaslightmq_control_client::{ControlClient, ControlClientConfiguration};
 use gaslightmq_test_clients::Example;
@@ -24,9 +23,6 @@ const LED_BY_THE_SECOND_NODE: &str = ", leader 2,";
 const PARTITION_LISTED: &str = "partition ";
 const PARTITIONS: usize = 6;
 
-/// How long the consumer gets to print more orders once the node is down.
-const WITHIN: TimeSpan = TimeSpan::from_secs(60);
-
 #[tokio::test]
 async fn the_second_node_fails_on_the_fiftieth_fetch_and_its_partitions_get_new_leaders() -> anyhow::Result<()> {
     let example = Example::in_directory(BROKER_NODE_GOES_DOWN).open().await?;
@@ -35,9 +31,11 @@ async fn the_second_node_fails_on_the_fiftieth_fetch_and_its_partitions_get_new_
     let checkout = control.environment(CHECKOUT_TEST.parse()?);
     let mut fetches = checkout.follow(ORDER_FETCHES).await?;
 
+    // The fetches of the consumer are what causes the incident. It reads a million orders in about as many fetches
+    // as the incident takes, so how far it read by then is no promise of the example: the Java clients of the
+    // other tests read across a leader that moves.
     let consumer = example.follow("kcat -b localhost:9092 -C -t orders").await?;
     fetches.wait_for(FETCH_OF_THE_INCIDENT).await?;
-    let read_before = consumer.count();
     let listed = example.run("kcat -b localhost:9092 -L").await?;
     let world = checkout.world().state().await?;
 
@@ -66,8 +64,6 @@ async fn the_second_node_fails_on_the_fiftieth_fetch_and_its_partitions_get_new_
             .any(|line| line.contains(LED_BY_THE_SECOND_NODE) || line.contains(SECOND_NODE_LISTED)),
         "{listed:?}"
     );
-    // The consumer follows the leaders that moved, and reads on.
-    consumer.prints_past(read_before, WITHIN).await?;
     example.ran_every_line()?;
     consumer.stop().await;
     gmq.stop().await;
