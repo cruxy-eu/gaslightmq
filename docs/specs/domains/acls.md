@@ -244,9 +244,12 @@ principals:
   A client sends whatever `client.id` it likes, and nothing checks it.
   The principals of a World tell the clients of a test apart, and they keep nobody out.
 - **An entry that gives no principal is a reading error.**
-  A `principal` that is not `User:` and a name, the principal `User:*`, an empty `client.id` and an empty list each fail, with the path of the key.
+  A `principal` that is not `User:` and a name, the principal `User:*`, an entry without a `client.id` and a list without a value each fail, with the path of the key.
+  Authentication gives a client a `User:` principal, so a principal of another kind is one that it could never take over.
   `User:*` is every client in a binding, and no client is it.
   A definition with `principals` whose cluster names no authorizer fails too: nothing would ask who a client is.
+- **An entry may name `User:ANONYMOUS`.**
+  It keeps a `client.id` out of a pattern that stands below it.
 
 The principals stand in for authentication, and they give way to it.
 
