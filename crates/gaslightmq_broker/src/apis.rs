@@ -1,6 +1,6 @@
 //! The APIs that the broker speaks, with the versions it advertises, and its answer to `ApiVersions`.
 
-use gaslightmq_wire::messages::api_versions_response::ApiVersion;
+use gaslightmq_wire::messages::api_versions_response::{ApiVersion, FinalizedFeatureKey, SupportedFeatureKey};
 use gaslightmq_wire::messages::{self, ApiKey, ApiVersionsRequest, ApiVersionsResponse};
 use gaslightmq_wire::protocol::{Message, Request as KafkaRequest, VersionRange};
 use gaslightmq_wire::{Api, Request, Response, ResponseError};
@@ -27,10 +27,17 @@ struct Spoken {
     part: Part,
 }
 
-/// What a broker of Kafka 4.4 advertises for each API that the broker speaks.
+/// The lowest version of Produce that a broker of Kafka advertises, which is not the lowest that it speaks.
 ///
-/// The broker advertises the versions that both Kafka and its codec have: Kafka 4.4 advertises some that the codec
-/// cannot write yet, such as `ApiVersions` v5 and Produce v0 to v2.
+/// Kafka 4.0 removed Produce v0 to v2, and still advertises them: a client library that reads a minimum above 0
+/// takes the broker for one that is too new for it (KAFKA-18659). A Produce at one of those versions ends the
+/// connection, as every request at a version that the broker does not speak.
+const PRODUCE_ADVERTISED_FROM: i16 = 0;
+
+/// What a broker of Kafka 4.4 speaks for each API that the broker speaks.
+///
+/// The broker speaks the versions that both Kafka and its codec have: Kafka 4.4 speaks some that the codec cannot
+/// write yet, such as `ApiVersions` v5.
 const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::ApiVersions, 0, 5, Part::Cluster),
     spoken(ApiKey::Metadata, 0, 13, Part::Cluster),
@@ -41,7 +48,7 @@ const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::DeleteTopics, 1, 6, Part::Cluster),
     spoken(ApiKey::CreatePartitions, 0, 3, Part::Cluster),
     spoken(ApiKey::DescribeConfigs, 1, 4, Part::Cluster),
-    spoken(ApiKey::Produce, 0, 13, Part::Log),
+    spoken(ApiKey::Produce, 3, 13, Part::Log),
     spoken(ApiKey::Fetch, 4, 18, Part::Log),
     spoken(ApiKey::ListOffsets, 1, 11, Part::Log),
     spoken(ApiKey::OffsetForLeaderEpoch, 2, 4, Part::Log),
@@ -69,12 +76,22 @@ const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
 }
 
 impl Spoken {
-    /// The versions that the broker advertises, or `None` when Kafka and the codec have none in common.
-    fn advertised(&self) -> Option<(i16, i16)> {
+    /// The versions that the broker speaks, or `None` when Kafka and the codec have none in common.
+    fn answered(&self) -> Option<(i16, i16)> {
         let codec = codec_versions(self.key);
         let min = self.kafka.0.max(codec.min);
         let max = self.kafka.1.min(codec.max);
         (min <= max).then_some((min, max))
+    }
+
+    /// The versions that the broker advertises: those that it speaks, and for Produce the ones below them that
+    /// Kafka advertises without speaking them.
+    fn advertised(&self) -> Option<(i16, i16)> {
+        let (min, max) = self.answered()?;
+        match self.key {
+            ApiKey::Produce => Some((PRODUCE_ADVERTISED_FROM, max)),
+            _ => Some((min, max)),
+        }
     }
 }
 
@@ -139,27 +156,32 @@ fn advertised() -> Vec<ApiVersion> {
 pub(crate) fn part_of(api: Api) -> Option<Part> {
     let key = api.known()?;
     let spoken = SPOKEN.iter().find(|spoken| spoken.key == key)?;
-    let (min, max) = spoken.advertised()?;
+    let (min, max) = spoken.answered()?;
     (min..=max).contains(&api.version).then_some(spoken.part)
 }
 
 /// The answer to `ApiVersions`.
 ///
-/// A version that the broker does not know is answered with `UNSUPPORTED_VERSION` and the versions that it knows, at
-/// version 0, which every client reads. A client that names its software in a way that Kafka does not take is
+/// A version that the broker does not know is answered with `UNSUPPORTED_VERSION` and the versions of `ApiVersions`
+/// that it knows, at version 0, which every client reads. A client that names its software in a way that Kafka does not take is
 /// answered with `INVALID_REQUEST`.
 pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
     let api = request.api();
     let own = SPOKEN.iter().find(|spoken| spoken.key == ApiKey::ApiVersions);
-    let Some((min, max)) = own.and_then(Spoken::advertised) else {
+    let Some((min, max)) = own.and_then(Spoken::answered) else {
         return Err(Unanswered::NotBuilt {
             reason: "the codec writes no version of ApiVersions that Kafka advertises".to_owned(),
         });
     };
     if !(min..=max).contains(&api.version) {
+        // Kafka names one API in this answer: `ApiVersions` itself, which is all that the client needs to ask again.
+        let own_versions = advertised()
+            .into_iter()
+            .filter(|advertised| advertised.api_key == ApiKey::ApiVersions as i16)
+            .collect();
         let body = ApiVersionsResponse::default()
             .with_error_code(ResponseError::UnsupportedVersion.code())
-            .with_api_keys(advertised());
+            .with_api_keys(own_versions);
         return Response::new(Api::new(ApiKey::ApiVersions, 0), request.correlation_id(), &body)
             .map_err(Unanswered::not_built);
     }
@@ -172,10 +194,86 @@ pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
     };
     let invalid = api.version >= 3 && !(valid(&asked.client_software_name) && valid(&asked.client_software_version));
     let body = if invalid {
-        ApiVersionsResponse::default().with_error_code(ResponseError::InvalidRequest.code())
+        ApiVersionsResponse::default()
+            .with_error_code(ResponseError::InvalidRequest.code())
+            .with_finalized_features_epoch(NO_FEATURES_EPOCH)
     } else {
-        ApiVersionsResponse::default().with_api_keys(advertised())
-    }
-    .with_finalized_features_epoch(-1);
+        with_features(ApiVersionsResponse::default().with_api_keys(advertised()), api.version)
+    };
     request.response(&body).map_err(Unanswered::not_built)
+}
+
+/// A feature of a cluster of Kafka 4.4, as each of its brokers tells it in `ApiVersions`.
+struct Feature {
+    name: &'static str,
+    /// The lowest and the highest level that a broker supports.
+    supported: (i16, i16),
+    /// The level that a cluster finalizes when it is formatted with the defaults of that Kafka, or `None` for a
+    /// feature that such a cluster leaves at level 0, which no answer names.
+    finalized: Option<i16>,
+}
+
+/// The features of a cluster of Kafka 4.4 that was formatted with its defaults, as the real cluster of the tests
+/// tells them.
+///
+/// A client reads from them what the cluster can do beyond the versions of its APIs. The broker names them all, as
+/// a broker of Kafka does whatever its cluster is used for.
+const FEATURES: [Feature; 7] = [
+    feature("eligible.leader.replicas.version", (0, 1), Some(1)),
+    feature("group.version", (0, 1), Some(1)),
+    feature("kraft.version", (0, 1), None),
+    feature("metadata.version", (7, 33), Some(33)),
+    feature("share.version", (0, 2), Some(2)),
+    feature("streams.version", (0, 1), Some(1)),
+    feature("transaction.version", (0, 2), Some(2)),
+];
+
+const fn feature(name: &'static str, supported: (i16, i16), finalized: Option<i16>) -> Feature {
+    Feature {
+        name,
+        supported,
+        finalized,
+    }
+}
+
+/// The first version of `ApiVersions` that tells the features of the cluster, and the first that tells a feature
+/// whose lowest supported level is 0: an older client reads such a level as "not supported".
+const FEATURES_FROM: i16 = 3;
+const FEATURES_FROM_LEVEL_ZERO_FROM: i16 = 4;
+
+/// The epoch of the finalized features in an answer that tells none, and in the answer of the broker: a real cluster
+/// names the offset in its metadata log at which it finalized them, and a World starts with them.
+const NO_FEATURES_EPOCH: i64 = -1;
+const FEATURES_EPOCH: i64 = 0;
+
+/// `body` with the features of the cluster, as `version` of `ApiVersions` tells them.
+fn with_features(body: ApiVersionsResponse, version: i16) -> ApiVersionsResponse {
+    if version < FEATURES_FROM {
+        return body.with_finalized_features_epoch(NO_FEATURES_EPOCH);
+    }
+    let supported = FEATURES
+        .iter()
+        .filter(|feature| version >= FEATURES_FROM_LEVEL_ZERO_FROM || feature.supported.0 > 0)
+        .map(|feature| {
+            SupportedFeatureKey::default()
+                .with_name(feature.name.into())
+                .with_min_version(feature.supported.0)
+                .with_max_version(feature.supported.1)
+        })
+        .collect();
+    let finalized = FEATURES
+        .iter()
+        .filter_map(|feature| {
+            let level = feature.finalized?;
+            Some(
+                FinalizedFeatureKey::default()
+                    .with_name(feature.name.into())
+                    .with_min_version_level(level)
+                    .with_max_version_level(level),
+            )
+        })
+        .collect();
+    body.with_supported_features(supported)
+        .with_finalized_features(finalized)
+        .with_finalized_features_epoch(FEATURES_EPOCH)
 }

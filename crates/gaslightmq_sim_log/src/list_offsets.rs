@@ -20,6 +20,25 @@ const EARLIEST_LOCAL: i64 = -4;
 /// The timestamp that asks for the end of the records in tiered storage, which a World does not have.
 const LATEST_TIERED: i64 = -5;
 
+/// The timestamps that ask for an offset of the log itself, each with the first version of `ListOffsets` that knows
+/// it, as Kafka's `ReplicaManager` lists them. Another negative timestamp asks for nothing that a broker knows.
+const SPECIAL_TIMESTAMPS: [(i64, i16); 5] = [
+    (EARLIEST, 1),
+    (LATEST, 1),
+    (MAX_TIMESTAMP, 7),
+    (EARLIEST_LOCAL, 8),
+    (LATEST_TIERED, 9),
+];
+
+/// Whether a broker of Kafka refuses `timestamp` at `version` with `UNSUPPORTED_VERSION`: a negative timestamp that
+/// is no special one, or a special one that the version does not know yet.
+fn is_unsupported(timestamp: i64, version: i16) -> bool {
+    timestamp < 0
+        && !SPECIAL_TIMESTAMPS
+            .iter()
+            .any(|(special, since)| *special == timestamp && version >= *since)
+}
+
 /// An offset that a `ListOffsets` finds, with the timestamp and the leader epoch of its record, as far as known.
 struct Found {
     timestamp: i64,
@@ -67,6 +86,9 @@ pub(crate) fn list_offsets(
                     else {
                         return failed(answer, ErrorCode::UNKNOWN_TOPIC_OR_PARTITION);
                     };
+                    if is_unsupported(asked_for.timestamp, asked.version) {
+                        return failed(answer, ErrorCode::UNSUPPORTED_VERSION);
+                    }
                     let found = match led_by(world, asked.node, &partition, asked_for.current_leader_epoch) {
                         Ok(led) => find(led, topics.records(world, &partition), asked_for.timestamp),
                         Err(error) => return failed(answer, error),
