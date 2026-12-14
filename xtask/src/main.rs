@@ -20,6 +20,9 @@ mod error_messages;
 mod error_types;
 mod exhaustive_errors;
 mod internal_crates;
+mod kafka_definitions;
+mod kafka_parity;
+mod kafka_sample;
 mod manifest;
 mod no_c;
 mod sans_io;
@@ -84,10 +87,12 @@ enum Check {
     UiTokens,
     /// The theme of the UI gives every colour token a dark and a light value, both in OKLCH.
     UiTheme,
+    /// The codec and the broker follow Kafka's own definitions of its protocol.
+    KafkaParity,
 }
 
 impl Check {
-    const ALL: [Check; 18] = [
+    const ALL: [Check; 19] = [
         Check::Dependencies,
         Check::CrateNames,
         Check::WasmBoundary,
@@ -106,6 +111,7 @@ impl Check {
         Check::NoC,
         Check::UiTokens,
         Check::UiTheme,
+        Check::KafkaParity,
     ];
 
     fn name(self) -> &'static str {
@@ -128,6 +134,7 @@ impl Check {
             Check::NoC => "no-c",
             Check::UiTokens => "ui-tokens",
             Check::UiTheme => "ui-theme",
+            Check::KafkaParity => "kafka-parity",
         }
     }
 
@@ -152,6 +159,7 @@ impl Check {
             Check::NoC => "what ships compiles no unlisted C",
             Check::UiTokens => "the UI styles with theme tokens only",
             Check::UiTheme => "every theme token in OKLCH, dark and light",
+            Check::KafkaParity => "the codec and the broker follow Kafka's definitions",
         }
     }
 
@@ -231,6 +239,7 @@ impl Check {
                 let violations = ui_theme::violations(&workspace.root).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
+            Check::KafkaParity => kafka_parity::violations(&workspace.root).map_err(|error| error.to_string()),
         }
     }
 }
