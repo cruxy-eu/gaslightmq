@@ -26,8 +26,10 @@ const AT: &str = " at ";
 const RECORDS: u64 = 300;
 const KEYS: u32 = 12;
 
-/// The group of the consumer of a test.
+/// The group of the consumer of a test, and the property that has a member of a group without a commit start at
+/// the start of each partition: a consumer of librdkafka starts at the end unless it says so.
 const BILLING: &str = "billing";
+const FROM_THE_START: &str = "auto.offset.reset=earliest";
 
 /// How long a client gets for each thing that a test waits for.
 const WITHIN: TimeSpan = TimeSpan::from_secs(90);
@@ -118,9 +120,19 @@ async fn a_consumer_of_librdkafka_joins_a_group_reads_every_partition_and_commit
     let all = kcat
         .run(["-b", &gaslight.bootstrap_servers(), "-C", "-t", ORDERS, "-e"])
         .await?;
-    // A consumer of a group, unbuffered, so that the test sees each record as it is read.
+    // A consumer of a group that has committed nothing yet, from the start of each partition, and unbuffered, so
+    // that the test sees each record as it is read.
     let member = kcat
-        .start(["-b", &gaslight.bootstrap_servers(), "-u", "-G", BILLING, ORDERS])
+        .start([
+            "-b",
+            &gaslight.bootstrap_servers(),
+            "-u",
+            "-X",
+            FROM_THE_START,
+            "-G",
+            BILLING,
+            ORDERS,
+        ])
         .await?;
     let read = member
         .until(
