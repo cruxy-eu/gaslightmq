@@ -612,10 +612,11 @@ Nobody needs a rule for it: a person breaks a broker node in the UI, and a test 
 - **Incidents need a broker.**
   In front of a real cluster the backend rejects every incident, so the operation fails with `unsupported` there too, and the UI does not offer it.
 - **Bindings by hand are an incident too.**
-  `{ "incident": "acls-added", "deny": ["WRITE", "DELETE"], "resource": "topic:orders.eu" }` adds a [set of ACL bindings](../domains/acls.md#incidents), `acls-removed` takes one away,
+  `{ "incident": "acls-added", "deny": ["WRITE", "DELETE"], "resource": "topic:orders.eu" }` adds a [set of ACL bindings](../domains/acls.md#incidents), `acls-removed` takes a set away,
   and `acls-replaced` puts another set in the place of the bindings of a principal or of a resource.
   One request holds the whole set, however many entries and operations it has, and the journal records one entry for it.
   The answer holds every binding with one operation and with every part written out, as [`get-world`](#the-state-of-a-world) writes a binding.
+  The set of an `acls-added` and of an `acls-removed` in the answer is [what the incident changed](../domains/acls.md#the-set-of-an-incident): the bindings that were added, or that were removed, and not the ones that the request named in vain.
   The answer to a replacement says what went and what came: its `consequences` hold an `acls-removed` and an `acls-added`, as [the scope of a replacement](../domains/acls.md#the-scope-of-a-replacement) says.
 - **It is no change of what someone set.**
   The journal records it as `incident-applied`, with the surface of the request and no revision.

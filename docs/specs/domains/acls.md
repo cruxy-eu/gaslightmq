@@ -224,12 +224,19 @@ principals:
 | `client.id` | Required. | The `client.id` of these clients: a value, a list of values, or a [pattern](targeting.md#patterns). They are the forms of `is`, `is any of` and `matches` in the `match` of a [selector](targeting.md#selectors), plain or with the operator named, and there is no `is-not`. |
 
 - **The first entry that holds the `client.id` of a client gives its principal.**
-  The entries are asked in the order of the definition, so a value stands before the pattern that holds it too.
+  The entries are asked in the order of the definition.
+- **A value that can never give its principal is a reading error.**
+  A value that an entry above it holds, as a value or by a pattern, is never reached, and neither is a pattern that an entry above it has as the same text.
+  Each fails with the path of its key, and the reason names the entry that holds it.
+  Whoever wants one client out of a pattern writes its `client.id` above the pattern.
+  A pattern is held against no other pattern: of two patterns that overlap, the upper one decides where both hold.
 - **A client that no entry holds is `User:ANONYMOUS`**, as on a plain listener of Kafka.
   So is a client that sends no `client.id`: no value and no pattern holds what is not there.
   A binding for `User:ANONYMOUS` is then about the clients that the World does not know, and one for `User:*` about every client.
 - **A connection has one principal.**
   It follows from the `client.id` of the first request of the connection that the broker takes, and it stays for as long as the connection does.
+  A connection whose first request carries no `client.id` is `User:ANONYMOUS`, and stays it when a later request carries one.
+  A later request with another `client.id` changes nothing either.
   A principal of Kafka belongs to its connection in the same way, and a [session](session.md#lifecycle) keeps the `client.id` of its first request too.
   A request of a connection that the broker never heard open has its principal, and [no host](#who-a-client-is).
 - **Several clients can be one principal, and a client has one.**
@@ -247,6 +254,8 @@ principals:
   A `principal` that is not `User:` and a name, the principal `User:*`, an entry without a `client.id` and a list without a value each fail, with the path of the key.
   Authentication gives a client a `User:` principal, so a principal of another kind is one that it could never take over.
   `User:*` is every client in a binding, and no client is it.
+  The principal of an entry is therefore a value of its own, with an error of its own: the principal that a client can be.
+  The principal of a binding stays what Kafka takes there: any kind, and `User:*`.
   A definition with `principals` whose cluster names no authorizer fails too: nothing would ask who a client is.
 - **An entry may name `User:ANONYMOUS`.**
   It keeps a `client.id` out of a pattern that stands below it.
@@ -440,8 +449,10 @@ action:
 - **None of them ends a session or starts a rebalance.**
   Each client learns of the change from the answer to its next call.
 - **Nothing undoes an incident.**
-  The way back from "ACLs added" is "ACLs removed" with the same set, and the other way round.
-  The way back from a replacement is another replacement.
+  The way back from "ACLs added" is "ACLs removed" with the bindings that it added, and the other way round.
+  Those are the bindings of the incident [as the broker applied it](#the-set-of-an-incident), and not always the set that someone wrote:
+  "ACLs removed" with the written set also takes away a binding that was there before.
+  The way back from a replacement is another replacement, with the bindings that its scope held before, which its [consequences](#the-scope-of-a-replacement) tell.
   Disarming the rule that fired an incident leaves the bindings where they are.
 
 Kafka has no call that does what an incident does: see [what Kafka does not have](#what-kafka-does-not-have).
@@ -457,6 +468,10 @@ Kafka has no call that does what an incident does: see [what Kafka does not have
 - **An incident happens when it changes something.**
   "ACLs added" whose set the World has in part adds the rest, and "ACLs removed" removes the ones that are there.
   Either cannot happen only when nothing would change.
+- **An incident as applied holds what it changed.**
+  When the broker applies "ACLs added", it narrows the set to the bindings that the World did not have, and the set of "ACLs removed" to the ones that it had.
+  The journal and the answer to an [incident by hand](../architecture/control-plane.md#an-incident-by-hand) hold that set, so both say what the incident did, and "ACLs removed" with it takes back exactly that.
+  The set of a replacement is not narrowed: it says what its scope holds afterwards, and its [consequences](#the-scope-of-a-replacement) say what changed.
 - **"ACLs removed" names its bindings part by part, and no filter.**
   Whoever wants every binding of a principal or of a resource gone replaces them with none.
 - **A set without a binding is a reading error** for "ACLs added" and "ACLs removed".
@@ -489,8 +504,12 @@ Kafka has no call that does what an incident does: see [what Kafka does not have
 - **A replacement has its two halves as [consequences](lies-and-incidents.md#consequences).**
   "ACLs removed" holds the bindings of the scope that the set does not have, and "ACLs added" the bindings of the set that the World does not have.
   A half without a binding is left out, and a replacement without a half cannot happen.
-  The broker applies both in the one step.
   The journal and the answer to an [incident by hand](../architecture/control-plane.md#an-incident-by-hand) hold them, so both say what a client lost and what it got.
+- **A replacement is expanded when it is applied, and both happen in one step.**
+  The broker reads the bindings of the scope as the World holds them at that instant, and applies the two halves before it takes anything else: [an incident happens as a whole](../architecture/crates.md#the-broker-is-a-state-machine-too).
+  Whoever wrote or fired the replacement never worked the halves out, so they are never those of an older World.
+  A `CreateAcls` or a `DeleteAcls` of a client is a request, and the broker takes one thing at a time:
+  it comes before the replacement, which then replaces what it left, or after it, and never between what the replacement read and what it changed.
 
 ### Names from the call
 
@@ -587,7 +606,9 @@ Both need a World with an authorizer, and they take away writing alone in an [op
 Their bindings are for `User:*`, so they are about every client.
 
 A preset that replaces is one position of a switch.
-It leaves the same bindings whatever stood there before, so no press depends on the press before it:
+It leaves the same bindings whatever stood there before, so what a press leaves does not depend on the press before it.
+A press on the position that the switch already stands in changes nothing:
+its incident cannot happen, as every incident that would change nothing, and the World stays as it is.
 
 ```yaml
 name: orders-producer-read-only
