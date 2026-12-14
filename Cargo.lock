@@ -2016,6 +2016,14 @@ dependencies = [
 name = "gaslightmq_checks"
 version = "0.3.0"
 dependencies = [
+ "bytes",
+ "gaslightmq_backend",
+ "gaslightmq_broker",
+ "gaslightmq_call",
+ "gaslightmq_field",
+ "gaslightmq_kernel",
+ "gaslightmq_wire",
+ "gaslightmq_world",
  "proc-macro2",
  "serde",
  "serde-saphyr",
