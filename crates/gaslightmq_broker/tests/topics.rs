@@ -290,7 +290,7 @@ fn metadata_creates_a_topic_it_names_while_the_cluster_lets_it() -> anyhow::Resu
     assert!(changed);
     assert_eq!(
         first.topics[0].error_code,
-        ResponseError::LeaderNotAvailable.code(),
+        ResponseError::UnknownTopicOrPartition.code(),
         "as in Kafka, the client learns of the topic when it asks again"
     );
 

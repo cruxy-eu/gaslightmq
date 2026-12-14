@@ -261,13 +261,17 @@ fn read_partition(
 }
 
 /// The answer for a partition that the Fetch cannot read.
+///
+/// A broker of Kafka refuses a partition that it does not know before it reads anything, and that answer holds an
+/// empty list of aborted transactions. An error of the read itself holds none.
 fn failed(index: i32, error: ErrorCode) -> PartitionData {
+    let unknown = [ErrorCode::UNKNOWN_TOPIC_OR_PARTITION, ErrorCode::UNKNOWN_TOPIC_ID].contains(&error);
     PartitionData::default()
         .with_partition_index(index)
         .with_error_code(code(error))
         .with_high_watermark(NONE)
         .with_last_stable_offset(NONE)
         .with_log_start_offset(NONE)
-        .with_aborted_transactions(None)
+        .with_aborted_transactions(unknown.then(Vec::new))
         .with_records(Some(Bytes::new()))
 }

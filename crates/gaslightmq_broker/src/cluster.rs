@@ -32,8 +32,13 @@ const CLUSTER_OPERATIONS: i32 = 1 << 5 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 10 | 1 
 /// What Kafka writes for operations that nobody asked for.
 const NOT_ASKED: i32 = i32::MIN;
 
-/// `DescribeCluster` asks for the brokers.
+/// `DescribeCluster` asks for the brokers, or for the controllers, which no broker describes.
 const BROKERS: i8 = 1;
+const CONTROLLERS: i8 = 2;
+
+/// What Kafka says with `INVALID_REQUEST` when it says nothing more precise: the message of that error.
+const INVALID_REQUEST: &str = "This most likely occurs because of a request being malformed by the client library or \
+                               the message was sent to an incompatible broker. See the broker logs for more details.";
 
 /// `FindCoordinator` asks for the coordinator of a group, of a transaction or of a share group.
 const GROUP: i8 = 0;
@@ -164,8 +169,9 @@ impl Broker {
                 replication: None,
             },
         ) {
-            // As in Kafka, the client learns of the topic once it asks again.
-            Ok(()) => missing.with_error_code(ResponseError::LeaderNotAvailable.code()),
+            // As in Kafka, the client learns of the topic once it asks again: a broker of Kafka answers before its
+            // controller has created the topic, so the first answer does not know it yet.
+            Ok(()) => missing.with_error_code(ResponseError::UnknownTopicOrPartition.code()),
             Err(error) => missing.with_error_code(error.code()),
         }
     }
@@ -224,18 +230,23 @@ impl Broker {
 
     pub(crate) fn describe_cluster(&self, request: &Request) -> Result<Response, Unanswered> {
         let asked: DescribeClusterRequest = request.body().map_err(Unanswered::closed)?;
-        let mut body = DescribeClusterResponse::default()
-            .with_endpoint_type(asked.endpoint_type)
-            .with_cluster_id(text(self.world().cluster_id().to_string()));
         if asked.endpoint_type != BROKERS {
-            body = body
+            // Kafka's answer names no cluster here, and keeps the endpoint type of a broker.
+            let wanted = if asked.endpoint_type == CONTROLLERS {
+                "CONTROLLER"
+            } else {
+                "UNKNOWN"
+            };
+            let body = DescribeClusterResponse::default()
                 .with_error_code(ResponseError::MismatchedEndpointType.code())
                 .with_error_message(Some(text(format!(
-                    "the request was sent to an endpoint of type BROKER, and asked for the endpoint type {}",
-                    asked.endpoint_type
+                    "The request was sent to an endpoint of type BROKER, but we wanted an endpoint of type {wanted}"
                 ))));
             return request.response(&body).map_err(Unanswered::not_built);
         }
+        let body = DescribeClusterResponse::default()
+            .with_endpoint_type(asked.endpoint_type)
+            .with_cluster_id(text(self.world().cluster_id().to_string()));
         let brokers = self
             .named_nodes()
             .into_iter()
@@ -362,9 +373,15 @@ impl Broker {
         let asked: FindCoordinatorRequest = request.body().map_err(Unanswered::closed)?;
         if version < 4 {
             let found = self.coordinator_of(asked.key.as_str(), asked.key_type);
+            // Up to version 3 an answer without an error says so in words: the message of Kafka's `Errors.NONE`.
+            let message = if found.error_code == 0 && version >= 1 {
+                Some(text("NONE"))
+            } else {
+                found.error_message
+            };
             let body = FindCoordinatorResponse::default()
                 .with_error_code(found.error_code)
-                .with_error_message(found.error_message)
+                .with_error_message(message)
                 .with_node_id(found.node_id)
                 .with_host(found.host)
                 .with_port(found.port);
@@ -400,10 +417,7 @@ impl Broker {
                 return refused(ResponseError::UnsupportedVersion, "the cluster has no transactions");
             }
             _ => {
-                return refused(
-                    ResponseError::InvalidRequest,
-                    "the cluster has no coordinators of this key type",
-                );
+                return refused(ResponseError::InvalidRequest, INVALID_REQUEST);
             }
         }
         let Ok(group) = GroupId::new(key) else {

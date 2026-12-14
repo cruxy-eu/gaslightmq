@@ -101,6 +101,7 @@ async fn a_consumer_joins_heartbeats_and_leaves_a_consumer_group_as_in_kafka_at_
     for version in both.versions_of::<ConsumerGroupHeartbeatRequest>()? {
         let describe = both.version_beside::<ConsumerGroupDescribeRequest>(version)?;
         let group = format!("consuming-at-v{version}");
+        both.wait_for_coordinator(&group).await?;
         let new = Consumer::new_to(version, &group);
 
         // The first heartbeat joins the group, and its answer assigns every partition to its only member.
@@ -180,6 +181,7 @@ async fn a_coordinator_refuses_a_heartbeat_as_kafka_does_at_every_version() -> a
 
     for version in both.versions_of::<ConsumerGroupHeartbeatRequest>()? {
         let group = format!("refusing-at-v{version}");
+        both.wait_for_coordinator(&group).await?;
         let new = Consumer::new_to(version, &group);
 
         // A heartbeat that joins says everything about its member, and names a group.
@@ -224,6 +226,7 @@ async fn a_coordinator_refuses_a_heartbeat_as_kafka_does_at_every_version() -> a
             (UNIFORM_ASSIGNOR, NO_SUCH_TOPIC),
         ] {
             let group = format!("with-{assignor}-on-{topic}-at-v{version}");
+            both.wait_for_coordinator(&group).await?;
             let new = Consumer::new_to(version, &group);
             let told = both
                 .ask(
