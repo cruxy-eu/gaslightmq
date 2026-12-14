@@ -22,6 +22,53 @@ use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::heartbeat::known_member;
 use crate::response::{code, generation, text};
 
+/// Whose offsets an `OffsetCommit` or an `OffsetFetch` is about: those of a group, or those that clients keep under
+/// the empty group ID.
+///
+/// Kafka takes the empty group ID for offsets, as the clients from before groups used it, and for nothing that a
+/// member does: no member joins under it.
+enum Owner {
+    /// A group, by its ID.
+    Group(GroupId),
+    /// The empty group ID.
+    NoGroup,
+}
+
+impl Owner {
+    /// Whose offsets a request that names `group` is about, when `node` coordinates them.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`coordinated`]: `NOT_COORDINATOR` on a node that does not coordinate them.
+    fn named(world: &mut World, node: BrokerId, group: &str) -> Result<Owner, ErrorCode> {
+        if !group.is_empty() {
+            return coordinated(world, node, group).map(Owner::Group);
+        }
+        if world.unnamed_group_or_insert().coordinator() == node {
+            Ok(Owner::NoGroup)
+        } else {
+            Err(ErrorCode::NOT_COORDINATOR)
+        }
+    }
+
+    /// The group that holds the offsets, which the World adds when nothing named it before.
+    fn group<'w>(&self, world: &'w mut World) -> &'w mut Group {
+        match self {
+            Owner::Group(id) => world.group_or_insert(id),
+            Owner::NoGroup => world.unnamed_group_or_insert(),
+        }
+    }
+
+    /// The offsets, by partition.
+    fn committed(&self, world: &World) -> BTreeMap<TopicPartition, CommittedOffset> {
+        let group = match self {
+            Owner::Group(id) => world.group(id),
+            Owner::NoGroup => world.unnamed_group(),
+        };
+        group.map(Group::committed).cloned().unwrap_or_default()
+    }
+}
+
 impl GroupCoordinator {
     /// `OffsetCommit`: the group commits offsets.
     ///
@@ -30,6 +77,8 @@ impl GroupCoordinator {
     /// A commit of a group that never existed with a generation is `ILLEGAL_GENERATION`, and from version 9
     /// `GROUP_ID_NOT_FOUND`. A partition that the World does not have is `UNKNOWN_TOPIC_OR_PARTITION`.
     /// From version 10 a request names its topics by their IDs, and an ID that no topic has is `UNKNOWN_TOPIC_ID`.
+    /// Metadata longer than `offset.metadata.max.bytes` is `OFFSET_METADATA_TOO_LARGE`, and the other offsets of the
+    /// request are committed.
     ///
     /// A broker of Kafka refuses the partitions that it does not have itself, and asks its coordinator about the rest.
     /// So the answer names a topic once, with its refused partitions first. With nothing refused the answer is the one
@@ -101,7 +150,7 @@ impl GroupCoordinator {
                 .into_iter()
                 .map(|partition| {
                     let error = match &allowed {
-                        Ok(id) => commit(world, id, name.as_str(), arrived.version, partition).err(),
+                        Ok(owner) => commit(world, owner, name.as_str(), arrived.version, partition).err(),
                         Err(error) => Some(*error),
                     };
                     answered_partition(partition.partition_index, error)
@@ -123,8 +172,8 @@ impl GroupCoordinator {
         world: &mut World,
         arrived: &Arrived,
         request: &OffsetCommitRequest,
-    ) -> Result<GroupId, ErrorCode> {
-        let id = coordinated(world, arrived.node, &request.group_id)?;
+    ) -> Result<Owner, ErrorCode> {
+        let owner = Owner::named(world, arrived.node, &request.group_id)?;
         let asked = request.generation_id_or_member_epoch;
         let member = MemberId::from_wire(&request.member_id).map_err(|_| ErrorCode::UNKNOWN_MEMBER_ID)?;
         let instance = request
@@ -133,7 +182,7 @@ impl GroupCoordinator {
             .map(GroupInstanceId::new)
             .transpose()
             .map_err(|_| ErrorCode::UNKNOWN_MEMBER_ID)?;
-        let group = world.group_or_insert(&id);
+        let group = owner.group(world);
         if !group.exists() && asked >= 0 {
             return Err(if arrived.version >= 9 {
                 ErrorCode::GROUP_ID_NOT_FOUND
@@ -146,12 +195,12 @@ impl GroupCoordinator {
             Some(GroupMembers::Classic(classic)) => Some(classic),
             Some(GroupMembers::Consumer(consumer)) => {
                 consumer_may_commit(consumer, member.as_ref(), asked, arrived.version)?;
-                return Ok(id);
+                return Ok(owner);
             }
         };
         let empty = classic.is_none_or(|classic| classic.members.is_empty());
         if asked < 0 && empty {
-            return Ok(id);
+            return Ok(owner);
         }
         let Some(classic) = classic else {
             return Err(ErrorCode::UNKNOWN_MEMBER_ID);
@@ -174,13 +223,14 @@ impl GroupCoordinator {
         // A commit that the coordinator takes keeps the session of its member, as a heartbeat does. One that it
         // refuses does not.
         if let Some(member) = committing
-            && let Some(run) = self.groups.get_mut(&id)
+            && let Owner::Group(id) = &owner
+            && let Some(run) = self.groups.get_mut(id)
             && run.hosted_on.is_some()
             && let Some(known) = classic.members.get(&member)
         {
             run.sessions.insert(member, arrived.at + known.session_timeout);
         }
-        Ok(id)
+        Ok(owner)
     }
 
     /// `OffsetFetch`: the offsets that a group committed, on the partitions that the request names, or on every
@@ -528,8 +578,7 @@ fn fetched(
     group: &str,
     asked: Option<Vec<(WireTopicName, Vec<i32>)>>,
 ) -> Result<Vec<TopicOffsets>, ErrorCode> {
-    let id = coordinated(world, node, group)?;
-    let committed = world.group(&id).map(Group::committed).cloned().unwrap_or_default();
+    let committed = Owner::named(world, node, group)?.committed(world);
     let offset = |topic: &str, partition: i32| -> Option<CommittedOffset> {
         let topic = TopicName::new(topic).ok()?;
         let partition = PartitionNumber::try_from(partition).ok()?;
@@ -569,10 +618,11 @@ fn fetched(
 ///
 /// # Errors
 ///
-/// `UNKNOWN_TOPIC_OR_PARTITION` for a partition that the World does not have.
+/// `UNKNOWN_TOPIC_OR_PARTITION` for a partition that the World does not have, and `OFFSET_METADATA_TOO_LARGE` for
+/// metadata that is longer than `offset.metadata.max.bytes`.
 fn commit(
     world: &mut World,
-    group: &GroupId,
+    owner: &Owner,
     topic: &str,
     version: i16,
     asked: &OffsetCommitRequestPartition,
@@ -585,7 +635,13 @@ fn commit(
     if world.partition(&partition).is_none() {
         return Err(unknown);
     }
-    let group = world.group_or_insert(group);
+    let metadata = asked.committed_metadata.as_deref().unwrap_or_default();
+    // Kafka counts the metadata as Java counts the length of a string, in UTF-16 code units.
+    let max = usize::try_from(world.configs().offset_metadata_max_bytes).unwrap_or(usize::MAX);
+    if metadata.encode_utf16().count() > max {
+        return Err(ErrorCode::OFFSET_METADATA_TOO_LARGE);
+    }
+    let group = owner.group(world);
     match Offset::from_wire(offset) {
         Ok(Some(offset)) => {
             let leader_epoch = if version >= 6 {
@@ -596,7 +652,7 @@ fn commit(
             let committed = CommittedOffset {
                 offset,
                 leader_epoch,
-                metadata: asked.committed_metadata.as_deref().unwrap_or_default().to_owned(),
+                metadata: metadata.to_owned(),
             };
             group.commit(partition, committed);
         }

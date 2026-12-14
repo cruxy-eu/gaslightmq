@@ -654,9 +654,8 @@ impl Group {
 /// Kafka takes the hash of the group ID as Java computes the hash of a string, makes it positive as its
 /// `Utils.abs` does, and takes the rest after a division by the number of partitions of `__consumer_offsets`.
 /// A World counts its nodes in place of those partitions.
-pub(crate) fn coordinator_by_hash(group: &GroupId, nodes: &[BrokerId]) -> Option<BrokerId> {
+pub(crate) fn coordinator_by_hash(group: &str, nodes: &[BrokerId]) -> Option<BrokerId> {
     let hash = group
-        .as_str()
         .encode_utf16()
         .fold(0i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)));
     let positive = if hash == i32::MIN { 0 } else { hash.unsigned_abs() };
@@ -678,16 +677,19 @@ mod tests {
         // "payments".hashCode() is 1382682413 in Java, and 1382682413 mod 3 is 2: the third node.
         let payments = GroupId::new("payments").unwrap();
         assert_eq!(
-            coordinator_by_hash(&payments, &nodes(&[1, 2, 3])),
+            coordinator_by_hash(payments.as_str(), &nodes(&[1, 2, 3])),
             Some(BrokerId::from(3))
         );
-        assert_eq!(coordinator_by_hash(&payments, &nodes(&[1])), Some(BrokerId::from(1)));
-        assert_eq!(coordinator_by_hash(&payments, &[]), None);
+        assert_eq!(
+            coordinator_by_hash(payments.as_str(), &nodes(&[1])),
+            Some(BrokerId::from(1))
+        );
+        assert_eq!(coordinator_by_hash(payments.as_str(), &[]), None);
 
         // "analytics-etl".hashCode() is -1345886506, which Kafka's Utils.abs makes 1345886506. Mod 3 is 1.
         let analytics = GroupId::new("analytics-etl").unwrap();
         assert_eq!(
-            coordinator_by_hash(&analytics, &nodes(&[1, 2, 3])),
+            coordinator_by_hash(analytics.as_str(), &nodes(&[1, 2, 3])),
             Some(BrokerId::from(2))
         );
     }

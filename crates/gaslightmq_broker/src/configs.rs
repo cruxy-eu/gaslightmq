@@ -84,6 +84,10 @@ fn assignors(assignors: &[ConsumerAssignor]) -> String {
 }
 
 /// The properties of the cluster, in the order of their names.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the table of the properties of the cluster: an entry for each, with the words of Kafka"
+)]
 fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
     let default = ClusterConfigs::default();
     let mut entries = vec![
@@ -123,6 +127,13 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
              sets acks to all.",
             &configs.min_insync_replicas,
             &default.min_insync_replicas,
+        ),
+        of_cluster(
+            "offset.metadata.max.bytes",
+            INT,
+            "The maximum size for a metadata entry associated with an offset commit.",
+            &configs.offset_metadata_max_bytes,
+            &default.offset_metadata_max_bytes,
         ),
         of_cluster(
             "group.initial.rebalance.delay.ms",

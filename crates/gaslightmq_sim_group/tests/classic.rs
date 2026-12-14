@@ -50,6 +50,8 @@ const PAYMENTS_HOST: &str = "10.0.4.27";
 /// What a consumer commits with its offsets.
 const COMMITTED_LEADER_EPOCH: i32 = 4;
 const COMMITTED_METADATA: &str = "after order 41";
+/// The group ID of a client that names no group.
+const NO_GROUP: &str = "";
 const SUBSCRIPTION: &[u8] = b"subscribes to orders";
 const ASSIGNMENT_ONE: &[u8] = b"orders/0";
 const ASSIGNMENT_TWO: &[u8] = b"orders/1";
@@ -1014,6 +1016,134 @@ fn a_commit_that_the_coordinator_refuses_leaves_the_session_of_its_member() -> a
         )]
     );
     assert_eq!(coordinator.waits_until(), Some(joined_at + SESSION_TIMEOUT));
+    Ok(())
+}
+
+/// A commit of `offset` on partition 0 of the orders, by a client outside every group, under the group ID `group`,
+/// with `metadata` beside the offset.
+fn commit_outside_a_group(group: &str, offset: i64, metadata: &str) -> OffsetCommitRequest {
+    OffsetCommitRequest::default()
+        .with_group_id(WireGroupId(text(group)))
+        .with_generation_id_or_member_epoch(NO_GENERATION)
+        .with_topics(vec![
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(StrBytes::from_static_str("orders")))
+                .with_partitions(vec![
+                    OffsetCommitRequestPartition::default()
+                        .with_partition_index(0)
+                        .with_committed_offset(offset)
+                        .with_committed_metadata(Some(text(metadata))),
+                ]),
+        ])
+}
+
+#[test]
+fn metadata_over_the_limit_of_the_cluster_is_refused_and_the_offset_stays() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER).with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    let payments = GroupId::new("payments")?;
+    let commit_at = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let limit = usize::try_from(world.configs().offset_metadata_max_bytes)?;
+    let error =
+        |response: &gaslightmq_wire::messages::OffsetCommitResponse| response.topics[0].partitions[0].error_code;
+
+    let at_the_limit = "x".repeat(limit);
+    let fits = commit_outside_a_group("payments", 42, &at_the_limit);
+    assert_eq!(error(&coordinator.commit_offsets(&mut world, &commit_at, &fits)), 0);
+    let too_long = commit_outside_a_group("payments", 43, &"x".repeat(limit + 1));
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &commit_at, &too_long)),
+        ErrorCode::OFFSET_METADATA_TOO_LARGE.value()
+    );
+
+    let committed = world
+        .group(&payments)
+        .map(Group::committed)
+        .cloned()
+        .unwrap_or_default();
+    let forty_two = CommittedOffset {
+        offset: Offset::from(42),
+        leader_epoch: None,
+        metadata: at_the_limit,
+    };
+    assert_eq!(
+        committed,
+        [(orders.partition(PartitionNumber::from(0)), forty_two)].into()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_client_that_names_no_group_commits_and_fetches_its_offsets() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER)
+        .with_nodes([BrokerId::from(1), BrokerId::from(2)])
+        .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    // Kafka's hash of the empty group ID is 0: the first node coordinates it.
+    let commit_at = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let elsewhere = Arrived {
+        node: BrokerId::from(2),
+        ..commit_at.clone()
+    };
+    let error =
+        |response: &gaslightmq_wire::messages::OffsetCommitResponse| response.topics[0].partitions[0].error_code;
+    let commit = commit_outside_a_group(NO_GROUP, 42, COMMITTED_METADATA);
+
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &elsewhere, &commit)),
+        ErrorCode::NOT_COORDINATOR.value()
+    );
+    assert_eq!(error(&coordinator.commit_offsets(&mut world, &commit_at, &commit)), 0);
+    // Nobody joins under the empty group ID, so nobody is a member of it.
+    let as_a_member = commit
+        .clone()
+        .with_generation_id_or_member_epoch(1)
+        .with_member_id(StrBytes::from_static_str(PAYMENTS_CONSUMER));
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &commit_at, &as_a_member)),
+        ErrorCode::UNKNOWN_MEMBER_ID.value()
+    );
+
+    let fetch_at = Arrived {
+        version: FETCH_VERSION,
+        ..commit_at
+    };
+    let fetch = OffsetFetchRequest::default().with_groups(vec![
+        OffsetFetchRequestGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_topics(None),
+    ]);
+    let response = coordinator.fetch_offsets(&mut world, &fetch_at, &fetch);
+    assert_eq!(response.groups[0].error_code, 0);
+    let partition = &response.groups[0].topics[0].partitions[0];
+    assert_eq!(
+        (
+            partition.partition_index,
+            partition.committed_offset,
+            partition.metadata.as_deref()
+        ),
+        (0, 42, Some(COMMITTED_METADATA))
+    );
+    assert!(
+        world.groups().is_empty(),
+        "the offsets are those of no group with an ID"
+    );
     Ok(())
 }
 

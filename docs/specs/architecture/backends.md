@@ -394,6 +394,10 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   `InitProducerId` without a transactional ID gives a producer its ID and its epoch.
   With a transactional ID it is answered with `UNSUPPORTED_VERSION`, and so is a `FindCoordinator` for a transaction:
   that error ends the attempt, where a coordinator that is "not available" would keep the client waiting until its own timeout.
+- **The empty group ID holds offsets, and no members.**
+  A broker of Kafka takes an `OffsetCommit` and an `OffsetFetch` under the empty group ID, as the clients from before groups used it, and lets no member join under it.
+  The broker does the same: the World keeps those offsets beside its groups, and the node that Kafka's hash of the empty ID picks coordinates them.
+  `DescribeGroups` and `DeleteGroups`, which Kafka answers under that ID too, still refuse it with `INVALID_GROUP_ID`.
 - **A call waits on the clock of the broker.**
   A Fetch waits for its minimum of bytes for as long as it says.
   A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.
@@ -447,6 +451,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `default.replication.factor` | `1` | Gives a partition that many replicas when nobody says how many. |
 | `message.max.bytes` | `1048588` | Is the `max.message.bytes` of a topic that sets none. |
 | `min.insync.replicas` | `1` | Is the `min.insync.replicas` of a topic that sets none. |
+| `offset.metadata.max.bytes` | `4096` | Refuses the offset of an `OffsetCommit` whose metadata is longer with `OFFSET_METADATA_TOO_LARGE`, and commits the other offsets of the request. |
 | `group.initial.rebalance.delay.ms` | `3000` | Waits that long for more members before the first rebalance of an empty group. |
 | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
 | `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |

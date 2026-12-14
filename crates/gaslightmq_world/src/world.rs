@@ -38,6 +38,8 @@ pub struct World {
     /// gone, and one for every topic that a client only had checked.
     named: BTreeMap<TopicName, u64>,
     groups: BTreeMap<GroupId, Group>,
+    /// The offsets that clients committed under the empty group ID, once one did.
+    unnamed_group: Option<Group>,
     producers: Producers,
 }
 
@@ -85,6 +87,7 @@ impl World {
             topics: BTreeMap::new(),
             named: BTreeMap::new(),
             groups: BTreeMap::new(),
+            unnamed_group: None,
             producers: Producers::new(),
         };
 
@@ -119,6 +122,7 @@ impl World {
             topics: BTreeMap::new(),
             named: BTreeMap::new(),
             groups: BTreeMap::new(),
+            unnamed_group: None,
             producers: Producers::new(),
         }
     }
@@ -307,7 +311,7 @@ impl World {
     /// it. It returns the topic that is gone, or `None` when the World has no such topic.
     pub fn delete_topic(&mut self, topic: &TopicName) -> Option<Topic> {
         let deleted = self.topics.remove(topic)?;
-        for group in self.groups.values_mut() {
+        for group in self.groups.values_mut().chain(&mut self.unnamed_group) {
             group.forget_topic(topic);
         }
         self.producers.forget_topic(topic);
@@ -547,10 +551,29 @@ impl World {
     pub fn group_or_insert(&mut self, group: &GroupId) -> &mut Group {
         let nodes: Vec<BrokerId> = self.nodes.iter().map(Node::id).collect();
         // A World has a node, so the hash always picks one.
-        let coordinator = coordinator_by_hash(group, &nodes).unwrap_or(BrokerId::from(0));
+        let coordinator = coordinator_by_hash(group.as_str(), &nodes).unwrap_or(BrokerId::from(0));
         self.groups
             .entry(group.clone())
             .or_insert_with(|| Group::empty(coordinator))
+    }
+
+    /// The group without a name: the offsets that clients committed under the empty group ID.
+    ///
+    /// Kafka takes the empty group ID for offsets, as the clients from before groups used it, and lets no member
+    /// join under it. `None` while no client named it.
+    pub fn unnamed_group(&self) -> Option<&Group> {
+        self.unnamed_group.as_ref()
+    }
+
+    /// The group without a name, which the World adds when no client named it before.
+    ///
+    /// Its coordinator is the node that Kafka's hash of the empty group ID picks, as for
+    /// [every group](Self::group_or_insert): the first one, in the order of the IDs.
+    pub fn unnamed_group_or_insert(&mut self) -> &mut Group {
+        let nodes: Vec<BrokerId> = self.nodes.iter().map(Node::id).collect();
+        // A World has a node, so the hash always picks one.
+        let coordinator = coordinator_by_hash("", &nodes).unwrap_or(BrokerId::from(0));
+        self.unnamed_group.get_or_insert_with(|| Group::empty(coordinator))
     }
 
     /// The idempotent producers.
