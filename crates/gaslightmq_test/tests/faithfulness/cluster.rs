@@ -7,7 +7,7 @@ use gaslightmq_wire::messages::{
     DescribeTopicPartitionsRequest, FindCoordinatorRequest, MetadataRequest,
 };
 
-use crate::both::Both;
+use crate::both::{Both, Each};
 use crate::requests::{
     CreatePartitions, CreateTopics, DeleteTopics, DescribeCluster, DescribeConfigs, DescribeTopicPartitions,
     FindCoordinator, Metadata,
@@ -499,29 +499,34 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
 
     for version in both.versions_of::<DescribeConfigsRequest>()? {
+        let mut asked = Vec::new();
         for topic in [ORDERS, PAYMENTS] {
-            both.ask(version, &DescribeConfigs::of_topic(topic, &TOPIC_PROPERTIES))
-                .await;
-            both.ask(
+            asked.push(DescribeConfigs::of_topic(topic, &TOPIC_PROPERTIES));
+            asked.push(DescribeConfigs::of_topic_in_detail(version, topic, &TOPIC_PROPERTIES));
+            asked.push(DescribeConfigs::of_every_property_of_topic(topic));
+        }
+        asked.push(DescribeConfigs::of_topic(ORDERS, &[NO_SUCH_PROPERTY]));
+        asked.push(DescribeConfigs::of_topic(ORDERS, &[]));
+        asked.push(DescribeConfigs::of_topic(NO_SUCH_TOPIC, &TOPIC_PROPERTIES));
+        asked.push(DescribeConfigs::of_topic(NOT_A_TOPIC_NAME, &TOPIC_PROPERTIES));
+        asked.push(DescribeConfigs::of_broker(ONLY_BROKER, &BROKER_PROPERTIES));
+        asked.push(DescribeConfigs::of_broker(NO_SUCH_BROKER, &BROKER_PROPERTIES));
+        asked.push(DescribeConfigs::of_no_such_resource(ORDERS));
+        // A broker lists the properties of a resource in no order: they come by their names here. The properties
+        // that one falls back to keep the order that the broker gives them, which is the order it falls back in.
+        for request in asked {
+            both.ask_in_order(
                 version,
-                &DescribeConfigs::of_topic_in_detail(version, topic, &TOPIC_PROPERTIES),
+                &Each::same(()),
+                |()| request.clone(),
+                |(), told| {
+                    for resource in &mut told.results {
+                        resource.configs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+                    }
+                },
             )
             .await;
-            both.ask(version, &DescribeConfigs::of_every_property_of_topic(topic))
-                .await;
         }
-        both.ask(version, &DescribeConfigs::of_topic(ORDERS, &[NO_SUCH_PROPERTY]))
-            .await;
-        both.ask(version, &DescribeConfigs::of_topic(ORDERS, &[])).await;
-        both.ask(version, &DescribeConfigs::of_topic(NO_SUCH_TOPIC, &TOPIC_PROPERTIES))
-            .await;
-        both.ask(version, &DescribeConfigs::of_topic(NOT_A_TOPIC_NAME, &TOPIC_PROPERTIES))
-            .await;
-        both.ask(version, &DescribeConfigs::of_broker(ONLY_BROKER, &BROKER_PROPERTIES))
-            .await;
-        both.ask(version, &DescribeConfigs::of_broker(NO_SUCH_BROKER, &BROKER_PROPERTIES))
-            .await;
-        both.ask(version, &DescribeConfigs::of_no_such_resource(ORDERS)).await;
     }
 
     both.agree()
