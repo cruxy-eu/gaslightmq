@@ -158,7 +158,6 @@ async fn describe_cluster_is_what_kafka_answers_at_every_version() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "PR B: an unknown topic gets no authorized operations, a name that is no topic name is UNKNOWN_TOPIC_OR_PARTITION where Kafka says INVALID_TOPIC_EXCEPTION, and a cursor past the topics is not refused"]
 async fn describe_topic_partitions_is_what_kafka_answers_page_by_page() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")

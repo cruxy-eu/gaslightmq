@@ -736,6 +736,93 @@ fn describe_topic_partitions_pages_with_a_cursor() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What a client may do with a topic of a cluster without an authorizer, as Kafka writes it in a field of bits:
+/// read, write, create, delete, alter, describe, describe the configs and alter the configs.
+const EVERY_TOPIC_OPERATION: i32 = 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 10 | 1 << 11;
+
+/// What Kafka writes for operations that it does not tell.
+const NO_OPERATIONS: i32 = i32::MIN;
+
+#[test]
+fn describe_topic_partitions_refuses_what_kafka_refuses() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let create = CreateTopicsRequest::default().with_topics(vec![creatable("a", 2, 1), creatable("c", 1, 1)]);
+    ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, 7, &create)?;
+    let of = |topics: &[&str], limit: i32| {
+        DescribeTopicPartitionsRequest::default()
+            .with_topics(
+                topics
+                    .iter()
+                    .map(|topic| TopicRequest::default().with_name(name(topic)))
+                    .collect(),
+            )
+            .with_response_partition_limit(limit)
+    };
+    let from = |topic: &str, partition: i32| {
+        Some(
+            messages::describe_topic_partitions_request::Cursor::default()
+                .with_topic_name(name(topic))
+                .with_partition_index(partition),
+        )
+    };
+    let shown = |response: &DescribeTopicPartitionsResponse| -> Vec<(String, i16, usize, i32)> {
+        response
+            .topics
+            .iter()
+            .map(|topic| {
+                (
+                    topic.name.as_ref().map_or_else(String::new, |name| name.0.to_string()),
+                    topic.error_code,
+                    topic.partitions.len(),
+                    topic.topic_authorized_operations,
+                )
+            })
+            .collect()
+    };
+
+    // Kafka tells the operations of a topic that it does not have, and knows a name that is none.
+    let unknown = of(&["b", "not a topic!"], 10);
+    let (told, _): (DescribeTopicPartitionsResponse, bool) = ask(&mut broker, CallId::FIRST.next(), 0, &unknown)?;
+    assert_eq!(
+        shown(&told),
+        [
+            (
+                "b".to_owned(),
+                ResponseError::UnknownTopicOrPartition.code(),
+                0,
+                EVERY_TOPIC_OPERATION
+            ),
+            (
+                "not a topic!".to_owned(),
+                ResponseError::InvalidTopicException.code(),
+                0,
+                EVERY_TOPIC_OPERATION
+            ),
+        ]
+    );
+
+    // A full page ends before the next topic, whether the cluster has that topic or not.
+    let full = of(&["a", "b", "c"], 2);
+    let (told, _): (DescribeTopicPartitionsResponse, bool) = ask(&mut broker, CallId::new(3)?, 0, &full)?;
+    assert_eq!(shown(&told), [("a".to_owned(), 0, 2, EVERY_TOPIC_OPERATION)]);
+    let cursor = told.next_cursor.ok_or_else(|| anyhow::anyhow!("a cursor"))?;
+    assert_eq!((cursor.topic_name.0.as_str(), cursor.partition_index), ("b", 0));
+
+    // A cursor points at a topic of the request, and at a partition that a topic can have.
+    for (cursor, call) in [from("c", 0), from("a", -1)].into_iter().zip(4..) {
+        let past = of(&["a", "a"], 2).with_cursor(cursor);
+        let (told, _): (DescribeTopicPartitionsResponse, bool) = ask(&mut broker, CallId::new(call)?, 0, &past)?;
+        let refused = ("a".to_owned(), ResponseError::InvalidRequest.code(), 0, NO_OPERATIONS);
+        assert_eq!(
+            shown(&told),
+            [refused.clone(), refused],
+            "once for each topic that the request names"
+        );
+        assert!(told.next_cursor.is_none());
+    }
+    Ok(())
+}
+
 #[test]
 fn a_property_that_the_broker_does_not_act_on_is_kept_and_shown() -> anyhow::Result<()> {
     let mut broker = three_nodes(ClusterConfigs::default())?;
