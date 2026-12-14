@@ -27,10 +27,17 @@ struct Spoken {
     part: Part,
 }
 
-/// What a broker of Kafka 4.4 advertises for each API that the broker speaks.
+/// The lowest version of Produce that a broker of Kafka advertises, which is not the lowest that it speaks.
 ///
-/// The broker advertises the versions that both Kafka and its codec have: Kafka 4.4 advertises some that the codec
-/// cannot write yet, such as `ApiVersions` v5 and Produce v0 to v2.
+/// Kafka 4.0 removed Produce v0 to v2, and still advertises them: a client library that reads a minimum above 0
+/// takes the broker for one that is too new for it (KAFKA-18659). A Produce at one of those versions ends the
+/// connection, as every request at a version that the broker does not speak.
+const PRODUCE_ADVERTISED_FROM: i16 = 0;
+
+/// What a broker of Kafka 4.4 speaks for each API that the broker speaks.
+///
+/// The broker speaks the versions that both Kafka and its codec have: Kafka 4.4 speaks some that the codec cannot
+/// write yet, such as `ApiVersions` v5.
 const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::ApiVersions, 0, 5, Part::Cluster),
     spoken(ApiKey::Metadata, 0, 13, Part::Cluster),
@@ -41,7 +48,7 @@ const SPOKEN: [Spoken; 26] = [
     spoken(ApiKey::DeleteTopics, 1, 6, Part::Cluster),
     spoken(ApiKey::CreatePartitions, 0, 3, Part::Cluster),
     spoken(ApiKey::DescribeConfigs, 1, 4, Part::Cluster),
-    spoken(ApiKey::Produce, 0, 13, Part::Log),
+    spoken(ApiKey::Produce, 3, 13, Part::Log),
     spoken(ApiKey::Fetch, 4, 18, Part::Log),
     spoken(ApiKey::ListOffsets, 1, 11, Part::Log),
     spoken(ApiKey::OffsetForLeaderEpoch, 2, 4, Part::Log),
@@ -69,12 +76,22 @@ const fn spoken(key: ApiKey, min: i16, max: i16, part: Part) -> Spoken {
 }
 
 impl Spoken {
-    /// The versions that the broker advertises, or `None` when Kafka and the codec have none in common.
-    fn advertised(&self) -> Option<(i16, i16)> {
+    /// The versions that the broker speaks, or `None` when Kafka and the codec have none in common.
+    fn answered(&self) -> Option<(i16, i16)> {
         let codec = codec_versions(self.key);
         let min = self.kafka.0.max(codec.min);
         let max = self.kafka.1.min(codec.max);
         (min <= max).then_some((min, max))
+    }
+
+    /// The versions that the broker advertises: those that it speaks, and for Produce the ones below them that
+    /// Kafka advertises without speaking them.
+    fn advertised(&self) -> Option<(i16, i16)> {
+        let (min, max) = self.answered()?;
+        match self.key {
+            ApiKey::Produce => Some((PRODUCE_ADVERTISED_FROM, max)),
+            _ => Some((min, max)),
+        }
     }
 }
 
@@ -139,7 +156,7 @@ fn advertised() -> Vec<ApiVersion> {
 pub(crate) fn part_of(api: Api) -> Option<Part> {
     let key = api.known()?;
     let spoken = SPOKEN.iter().find(|spoken| spoken.key == key)?;
-    let (min, max) = spoken.advertised()?;
+    let (min, max) = spoken.answered()?;
     (min..=max).contains(&api.version).then_some(spoken.part)
 }
 
@@ -151,7 +168,7 @@ pub(crate) fn part_of(api: Api) -> Option<Part> {
 pub(crate) fn api_versions(request: &Request) -> Result<Response, Unanswered> {
     let api = request.api();
     let own = SPOKEN.iter().find(|spoken| spoken.key == ApiKey::ApiVersions);
-    let Some((min, max)) = own.and_then(Spoken::advertised) else {
+    let Some((min, max)) = own.and_then(Spoken::answered) else {
         return Err(Unanswered::NotBuilt {
             reason: "the codec writes no version of ApiVersions that Kafka advertises".to_owned(),
         });
