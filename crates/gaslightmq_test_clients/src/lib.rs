@@ -9,8 +9,9 @@
 //! | [`VerifiableConsumer`], [`VerifiableProducer`] | Kafka's verifiable consumer and producer: the Java clients, which print what they did as events. |
 //! | [`ConsumerEvents`], [`ProducerEvents`] | The events that a tool printed, with what a test asks of them: an assignment, the commits, the acknowledged records. |
 //! | [`Printed`], [`Following`] | What a program printed until it ended, and a program that runs on. |
+//! | [`WorkflowStep`], [`StartedByAStep`] | A step of the CI file of an example, as its runner runs it, and the container that it started. |
 //! | [`ContainerImage`] | The image of a program, pinned to its content. |
-//! | [`ProgramError`], [`ExampleError`] | Why a program did not do what the test asked of it, and why an example did not open or run a line. |
+//! | [`ProgramError`], [`ExampleError`], [`WorkflowStepError`] | Why a program did not do what the test asked of it, why an example did not open or run a line, and why a step was not read or did not run. |
 //!
 //! GaslightMQ holds itself to one promise: a client cannot tell its broker from a real Kafka cluster.
 //! The clients of this workspace share its codec, so a bug that the codec makes the same way in both directions
@@ -51,7 +52,9 @@
 //!
 //! # What the machine needs
 //!
-//! A container runtime with the `docker` command. Without one, every start returns an error that says so.
+//! A container runtime, such as Docker: the crate starts its containers with `testcontainers`, as
+//! `gaslightmq_testcontainers` starts the image of GaslightMQ. Without one, every start returns an error that says
+//! so. A [`WorkflowStep`] runs the script of its file, which names the tools that it needs.
 //! The tests of this crate need the image of GaslightMQ too: `just test-clients` builds it, and names it in
 //! [`GASLIGHTMQ_IMAGE`](ContainerImage::GASLIGHTMQ_VARIABLE).
 //!
@@ -76,6 +79,7 @@ mod image;
 mod readme;
 mod runtime;
 mod verifiable;
+mod workflow;
 
 pub use client::{Following, Printed};
 pub use configuration::{
@@ -89,3 +93,4 @@ pub use events::{
 pub use example::{Example, Gmq};
 pub use image::{ContainerImage, ContainerImageError};
 pub use verifiable::{VerifiableConsumer, VerifiableProducer};
+pub use workflow::{StartedByAStep, WorkflowStep, WorkflowStepError};

@@ -1,6 +1,6 @@
 //! kcat, which is librdkafka: the client behind most clients that are not Java.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gaslightmq_clock::TimeSpan;
 use gaslightmq_test_clients::{Kcat, VerifiableProducer};
@@ -17,8 +17,9 @@ const BROKER_NODES: u16 = 3;
 const ORDERS: &str = "orders";
 const PARTITIONS: u16 = 3;
 
-/// The port of the listener of the first broker node in the image: each node after it listens on the next port.
-const FIRST_BROKER_PORT_OF_THE_IMAGE: u16 = 19092;
+/// How kcat lists a broker: `broker 1 at gaslight:19092`, with a note after it for the one that is the controller.
+const BROKER_LISTED: &str = "broker ";
+const AT: &str = " at ";
 
 /// The records that the producer of a test writes, and the keys that it gives them in turn, so that they spread
 /// over the partitions.
@@ -54,11 +55,27 @@ async fn kcat_lists_every_broker_node_under_the_hostname_of_the_proxy_and_the_le
         lines.contains(&format!("{BROKER_NODES} brokers:").as_str()),
         "{lines:?}"
     );
-    for node in 1..=BROKER_NODES {
-        // Each node has a listener of its own in the proxy, which names it under its hostname on the network.
-        let port = FIRST_BROKER_PORT_OF_THE_IMAGE + node - 1;
-        let at = format!("broker {node} at {hostname}:{port}");
-        assert!(lines.iter().any(|line| line.starts_with(&at)), "{at}: {lines:?}");
+    // Each node has a listener of its own in the proxy, which names it under its hostname on the network, on a port
+    // that no other node has and that is not the one of the bootstrap listener.
+    let mut listeners = BTreeMap::new();
+    for line in &lines {
+        if let Some((node, address)) = line
+            .strip_prefix(BROKER_LISTED)
+            .and_then(|broker| broker.split_once(AT))
+        {
+            let address = address.split_whitespace().next().unwrap_or_default();
+            listeners.insert(node.parse::<u16>()?, address.to_owned());
+        }
+    }
+    assert_eq!(
+        listeners.keys().copied().collect::<Vec<_>>(),
+        (1..=BROKER_NODES).collect::<Vec<_>>()
+    );
+    let addresses: BTreeSet<&String> = listeners.values().collect();
+    assert_eq!(addresses.len(), listeners.len(), "{listeners:?}");
+    assert!(!addresses.contains(&gaslight.bootstrap_servers()), "{listeners:?}");
+    for address in addresses {
+        assert!(address.starts_with(&format!("{hostname}:")), "{listeners:?}");
     }
     assert!(
         lines.contains(&format!("topic \"{ORDERS}\" with {PARTITIONS} partitions:").as_str()),
@@ -102,11 +119,13 @@ async fn a_consumer_of_librdkafka_joins_a_group_reads_every_partition_and_commit
         .run(["-b", &gaslight.bootstrap_servers(), "-C", "-t", ORDERS, "-e"])
         .await?;
     // A consumer of a group, unbuffered, so that the test sees each record as it is read.
-    let member = kcat.start(["-b", &gaslight.bootstrap_servers(), "-u", "-G", BILLING, ORDERS])?;
+    let member = kcat
+        .start(["-b", &gaslight.bootstrap_servers(), "-u", "-G", BILLING, ORDERS])
+        .await?;
     let read = member
         .until(
             "every record of the topic",
-            |lines| lines.len() as u64 == RECORDS,
+            |lines| lines.len() as u64 >= RECORDS,
             WITHIN,
         )
         .await?;

@@ -33,6 +33,7 @@ async fn the_consumer_jumps_to_offset_thirty_million_and_prints_the_same_three_o
     // The broker stores nothing: it makes each order up from the world file, the partition and the offset.
     assert_eq!(ids, ORDERS_AT_THIRTY_MILLION);
     assert_eq!(again, consumer);
+    example.ran_every_line()?;
     gmq.stop().await;
     Ok(())
 }

@@ -62,6 +62,7 @@ async fn one_process_serves_the_fake_cluster_and_the_real_one_each_on_its_own_po
     assert!(listed(real.lines(), ONE_BROKER), "{real:?}");
     assert!(listed(real.lines(), PAYMENTS_LISTED), "{real:?}");
     assert!(!listed(real.lines(), ORDERS_LISTED), "{real:?}");
+    example.ran_every_line()?;
     gmq.stop().await;
     Ok(())
 }

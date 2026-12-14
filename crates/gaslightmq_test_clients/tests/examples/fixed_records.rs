@@ -32,6 +32,7 @@ async fn the_consumer_prints_the_payments_of_the_file_and_stops_at_the_end_of_th
     assert_eq!(printed, in_the_file);
     // Every run prints the same records.
     assert_eq!(again, consumer);
+    example.ran_every_line()?;
     gmq.stop().await;
     Ok(())
 }

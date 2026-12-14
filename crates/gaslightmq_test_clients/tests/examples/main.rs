@@ -3,7 +3,8 @@
 //! A test opens an [`Example`](gaslightmq_test_clients::Example) on the directory of its example, and runs the lines
 //! of the README as they are written: `gmq` from the image of GaslightMQ, and `kcat` and `curl` next to it, on a
 //! machine of its own, so each example has the ports that its files name. A line that the README does not hold fails
-//! the test, so the README and its test say the same.
+//! the test, and so does a line of the README that the test did not run, so the README and its test say the same.
+//! Example 11 hands its reader a Compose file and a CI file, and no line for a client: its tests run those files.
 //!
 //! The tests need Docker and the image of GaslightMQ: `just test-clients` builds it, and names it in
 //! `GASLIGHTMQ_IMAGE`. What a README promises and no line of it shows, a test reads from the control plane of

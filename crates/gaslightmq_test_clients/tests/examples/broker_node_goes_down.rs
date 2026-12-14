@@ -35,7 +35,7 @@ async fn the_second_node_fails_on_the_fiftieth_fetch_and_its_partitions_get_new_
     let checkout = control.environment(CHECKOUT_TEST.parse()?);
     let mut fetches = checkout.follow(ORDER_FETCHES).await?;
 
-    let consumer = example.follow("kcat -b localhost:9092 -C -t orders")?;
+    let consumer = example.follow("kcat -b localhost:9092 -C -t orders").await?;
     fetches.wait_for(FETCH_OF_THE_INCIDENT).await?;
     let read_before = consumer.count();
     let listed = example.run("kcat -b localhost:9092 -L").await?;
@@ -68,6 +68,7 @@ async fn the_second_node_fails_on_the_fiftieth_fetch_and_its_partitions_get_new_
     );
     // The consumer follows the leaders that moved, and reads on.
     consumer.prints_past(read_before, WITHIN).await?;
+    example.ran_every_line()?;
     consumer.stop().await;
     gmq.stop().await;
     Ok(())

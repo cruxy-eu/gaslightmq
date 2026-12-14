@@ -43,6 +43,7 @@ async fn every_record_that_the_producer_sends_is_written_once_whatever_the_proxy
         .collect();
     let records: u64 = written.iter().map(|end| u64::from(*end)).sum();
     assert_eq!(records, SENDS, "{written:?}");
+    example.ran_every_line()?;
     gmq.stop().await;
     Ok(())
 }

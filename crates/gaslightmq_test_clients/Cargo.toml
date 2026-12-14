@@ -14,12 +14,18 @@ sans_io_modules = ["configuration", "error", "events", "image", "readme"]
 test_support = true
 
 [dependencies]
+# The output of a program, which arrives as a stream.
+futures.workspace = true
 gaslightmq_clock.workspace = true
 # The events that Kafka's verifiable tools print, one JSON object per line.
 serde.workspace = true
 serde_json.workspace = true
+# The CI file of an example, whose step a test runs.
+serde-saphyr.workspace = true
+# The containers of the clients and of the examples, started as `gaslightmq_testcontainers` starts the image.
+testcontainers.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 anyhow.workspace = true
@@ -34,6 +40,6 @@ gaslightmq_test_kafka.workspace = true
 # The fake cluster that the third-party clients of a network run against.
 gaslightmq_testcontainers = { workspace = true, features = ["rustls-aws-lc-rs"] }
 gaslightmq_wire.workspace = true
-# The CI file of example 11, whose step a test runs.
-serde-saphyr.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "process"] }
+# The Compose file of example 11, which a test brings up as its README says.
+testcontainers = { workspace = true, features = ["docker-compose"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }

@@ -4,16 +4,13 @@ use std::marker::PhantomData;
 
 use gaslightmq_clock::TimeSpan;
 
+use crate::client::SUCCESS;
 use crate::events::Events;
 use crate::runtime::{Joins, Keeps, Program, Start};
 use crate::{
     ConsumerEvent, ConsumerEvents, ContainerImage, ProducerEvent, ProducerEvents, ProgramError,
     VerifiableConsumerConfiguration, VerifiableProducerConfiguration,
 };
-
-/// What the container of each tool is for, in its name.
-const CONSUMER: &str = "verifiable-consumer";
-const PRODUCER: &str = "verifiable-producer";
 
 /// The shell that runs the command of a tool, and the flag that hands it the command.
 const SHELL: &str = "sh";
@@ -26,7 +23,6 @@ const EVENT: char = '{';
 const ITS_START: &str = "it said that it started";
 
 /// A tool of Kafka that runs, and prints its events.
-#[derive(Debug)]
 struct Tool<E> {
     program: Program,
     stop_timeout: TimeSpan,
@@ -36,7 +32,6 @@ struct Tool<E> {
 /// What a tool starts with.
 struct ToolToStart<'a> {
     image: &'a ContainerImage,
-    role: &'a str,
     network: Option<&'a str>,
     command: String,
     events_kept: usize,
@@ -45,11 +40,10 @@ struct ToolToStart<'a> {
 }
 
 impl<E: Events> Tool<E> {
-    fn start(tool: &ToolToStart<'_>) -> Result<Self, ProgramError> {
+    async fn start(tool: &ToolToStart<'_>) -> Result<Self, ProgramError> {
         let arguments = [COMMAND.to_owned(), tool.command.clone()];
         let program = Program::start(Start {
             image: tool.image,
-            role: tool.role,
             program: &tool.command,
             joins: tool.network.map_or(Joins::Nothing, Joins::Network),
             user: None,
@@ -60,7 +54,8 @@ impl<E: Events> Tool<E> {
                 lines: tool.events_kept,
                 log_lines: tool.log_lines_in_errors,
             },
-        })?;
+        })
+        .await?;
         Ok(Self {
             program,
             stop_timeout: tool.stop_timeout,
@@ -110,9 +105,9 @@ impl<E: Events> Tool<E> {
     }
 
     /// Wait until the tool ended by itself, for at most `within`, and return every event it printed.
-    async fn ended(mut self, within: TimeSpan) -> Result<E, ProgramError> {
+    async fn ended(self, within: TimeSpan) -> Result<E, ProgramError> {
         let status = self.program.ends(within).await?;
-        if status.success() {
+        if status == SUCCESS {
             self.events()
         } else {
             Err(self.program.failed(status))
@@ -140,7 +135,6 @@ impl<E: Events> Tool<E> {
 ///
 /// It is the client that the tests of Kafka itself hold a broker to. It runs in a container, from
 /// [`start`](VerifiableConsumerConfiguration::start) until the test [stops](Self::stop) it or lets go of it.
-#[derive(Debug)]
 pub struct VerifiableConsumer {
     tool: Tool<ConsumerEvents>,
 }
@@ -208,13 +202,13 @@ impl VerifiableConsumerConfiguration {
     pub async fn start(self) -> Result<VerifiableConsumer, ProgramError> {
         let tool = Tool::start(&ToolToStart {
             image: &self.image,
-            role: CONSUMER,
             network: self.network.as_deref(),
             command: self.command(),
             events_kept: self.events_kept,
             log_lines_in_errors: self.log_lines_in_errors,
             stop_timeout: self.stop_timeout,
-        })?;
+        })
+        .await?;
         let started = |events: &ConsumerEvents| events.all().contains(&ConsumerEvent::StartupComplete);
         tool.until(ITS_START, started, self.start_timeout).await?;
         Ok(VerifiableConsumer { tool })
@@ -227,7 +221,6 @@ impl VerifiableConsumerConfiguration {
 /// The Java producer is idempotent unless its properties say otherwise. It runs in a container, from
 /// [`start`](VerifiableProducerConfiguration::start) until it sent what it was asked to, or the test
 /// [stops](Self::stop) it or lets go of it.
-#[derive(Debug)]
 pub struct VerifiableProducer {
     tool: Tool<ProducerEvents>,
 }
@@ -295,13 +288,13 @@ impl VerifiableProducerConfiguration {
     pub async fn start(self) -> Result<VerifiableProducer, ProgramError> {
         let tool = Tool::start(&ToolToStart {
             image: &self.image,
-            role: PRODUCER,
             network: self.network.as_deref(),
             command: self.command(),
             events_kept: self.events_kept,
             log_lines_in_errors: self.log_lines_in_errors,
             stop_timeout: self.stop_timeout,
-        })?;
+        })
+        .await?;
         let started = |events: &ProducerEvents| events.all().contains(&ProducerEvent::StartupComplete);
         tool.until(ITS_START, started, self.start_timeout).await?;
         Ok(VerifiableProducer { tool })

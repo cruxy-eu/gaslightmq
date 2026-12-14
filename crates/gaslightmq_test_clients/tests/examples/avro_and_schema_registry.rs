@@ -58,6 +58,7 @@ async fn the_registry_lists_the_subject_and_the_consumer_decodes_three_orders_wi
     }
     // The schema has the same ID in every run, and the broker makes up the same orders.
     assert_eq!(again, consumer);
+    example.ran_every_line()?;
     gmq.stop().await;
     Ok(())
 }

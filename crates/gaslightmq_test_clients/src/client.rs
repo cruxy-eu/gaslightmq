@@ -5,8 +5,11 @@ use gaslightmq_clock::TimeSpan;
 use crate::runtime::{Joins, Keeps, Program, Start};
 use crate::{Kcat, ProgramError};
 
-/// What a container of kcat is for, in its name.
+/// The program of a container of kcat, for the errors.
 const KCAT: &str = "kcat";
+
+/// The status of a program that ended with success.
+pub(crate) const SUCCESS: i64 = 0;
 
 /// What a program printed until it ended: its lines, in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,9 +19,9 @@ pub struct Printed {
 
 impl Printed {
     /// What `program` printed, once it ended with success within `within`.
-    pub(crate) async fn by(mut program: Program, within: TimeSpan) -> Result<Self, ProgramError> {
+    pub(crate) async fn by(program: Program, within: TimeSpan) -> Result<Self, ProgramError> {
         let status = program.ends(within).await?;
-        if status.success() {
+        if status == SUCCESS {
             Ok(Self { lines: program.lines() })
         } else {
             Err(program.failed(status))
@@ -34,7 +37,6 @@ impl Printed {
 /// A program that runs on while the test does something else, such as a consumer that waits for more records.
 ///
 /// It runs until the test [stops](Self::stop) it or lets go of it.
-#[derive(Debug)]
 pub struct Following {
     program: Program,
     stop_timeout: TimeSpan,
@@ -117,7 +119,7 @@ impl Kcat {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Printed::by(self.program(arguments)?, self.run_timeout).await
+        Printed::by(self.program(arguments).await?, self.run_timeout).await
     }
 
     /// Start kcat with `arguments`, for a run that does not end by itself, such as a consumer of a group.
@@ -125,15 +127,15 @@ impl Kcat {
     /// # Errors
     ///
     /// [`ProgramError`] when kcat did not start.
-    pub fn start<I, S>(&self, arguments: I) -> Result<Following, ProgramError>
+    pub async fn start<I, S>(&self, arguments: I) -> Result<Following, ProgramError>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Ok(Following::of(self.program(arguments)?, self.stop_timeout))
+        Ok(Following::of(self.program(arguments).await?, self.stop_timeout))
     }
 
-    fn program<I, S>(&self, arguments: I) -> Result<Program, ProgramError>
+    async fn program<I, S>(&self, arguments: I) -> Result<Program, ProgramError>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -141,7 +143,6 @@ impl Kcat {
         let arguments: Vec<String> = arguments.into_iter().map(Into::into).collect();
         Program::start(Start {
             image: &self.image,
-            role: KCAT,
             program: &format!("{KCAT} {}", arguments.join(" ")),
             joins: Joins::Network(&self.network),
             user: None,
@@ -153,5 +154,6 @@ impl Kcat {
                 log_lines: self.log_lines_in_errors,
             },
         })
+        .await
     }
 }

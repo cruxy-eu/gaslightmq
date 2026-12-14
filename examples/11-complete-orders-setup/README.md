@@ -74,12 +74,13 @@ The commands below name the scenario to activate at start.
 
 ## Run it with Docker Compose
 
+The service `order-consumer` of the Compose file stands for your application.
+Give it your image first.
+
 ```sh
-docker compose up gaslightmq
+docker compose up
 ```
 
-This starts the fake cluster alone.
-The service `order-consumer` of the Compose file stands for your application: give it your image, and `docker compose up` starts both.
 Your application connects to `gaslightmq:9092` for Kafka
 and to `http://gaslightmq:8081` for the schema registry.
 The UI is at `http://localhost:7092`.

@@ -1,11 +1,24 @@
 //! Example 11: the fake cluster of a complete setup, as its Compose file and its CI file start it.
 //!
-//! Both files publish the ports of the fake cluster on the machine that runs them, so these two tests run on the
-//! machine of the test, with the image `ghcr.io/cruxy-eu/gaslightmq:latest` that the files name and `just image`
-//! builds, and one after the other. The proxy in front of a real cluster, `staging-proxy`, waits for TLS and SASL.
+//! This example hands its reader two files to run with tools of the machine, and no line for a client, so its
+//! tests run those files, and say here what stands for which line of the README.
+//!
+//! - **"Run it with Docker Compose": `docker compose up`.** The test brings the Compose file up with
+//!   `testcontainers`, which runs `docker compose --project-name <a name of its own> up -d --wait`: detached and
+//!   waiting, so the test goes on once the fake cluster is healthy, and in a project of its own, so tests run side
+//!   by side. The README tells its reader to give `order-consumer` an image first: `order-consumer.compose.yaml`
+//!   next to this file is that image, and it takes the published ports away, which the application does not use.
+//! - **"Run a scenario in CI": `ci/github-actions.yaml`.** The test runs the script of the step that starts the
+//!   fake cluster, as the file writes it. That step names its container `gaslightmq` and publishes the ports of the
+//!   fake cluster on its runner, because the tests of a runner connect to `localhost`: the test needs that name and
+//!   those ports free on its machine, and the step says so when they are not. The test removes the container that
+//!   the step started, by the ID that the step printed, and nothing else.
+//! - **"Run it on Kubernetes"** starts `staging-proxy`, the proxy in front of a real cluster, which waits for TLS
+//!   and SASL.
+//!
+//! Both tests run the image `ghcr.io/cruxy-eu/gaslightmq:latest`, which the files name and `just image` builds.
 
-use std::collections::BTreeMap;
-use std::process::Stdio;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -14,34 +27,38 @@ use gaslightmq_control_client::{ControlClient, ControlClientConfiguration, Contr
 use gaslightmq_kafka_client_native::{
     BootstrapServers, ConsumerConfiguration, KafkaConsumer, KafkaProducer, ProducerConfiguration,
 };
-use gaslightmq_test_clients::Kcat;
+use gaslightmq_test_clients::{ContainerImage, WorkflowStep};
 use gaslightmq_wire::{Offset, Partition, Record};
-use serde::Deserialize;
 use serde_json::Value;
-use tokio::process::Command;
-use tokio::sync::Mutex;
+use testcontainers::compose::DockerCompose;
+use tokio::io::AsyncBufReadExt;
 
 /// The directory of the example, and the root of the repository, which the step of the CI file runs in.
 const COMPLETE_ORDERS_SETUP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/11-complete-orders-setup");
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
+/// The Compose file of the example, and the file of the test that gives its application an image.
+const COMPOSE_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/11-complete-orders-setup/docker-compose.yaml"
+);
+const APPLICATION_OF_THE_TEST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/examples/order-consumer.compose.yaml"
+);
+
+/// The service of the application in the Compose file, the variable that the file of the test reads its image
+/// from, and what the application prints once it read everything.
+const ORDER_CONSUMER: &str = "order-consumer";
+const ORDER_CONSUMER_IMAGE: &str = "ORDER_CONSUMER_IMAGE";
+const READ_EVERYTHING: &str = "the application read everything";
+
 /// The CI file of the example, and the step of it that starts the fake cluster.
-const CI_FILE: &str = "ci/github-actions.yaml";
+const CI_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/11-complete-orders-setup/ci/github-actions.yaml"
+);
 const START_OF_THE_FAKE_CLUSTER: &str = "Start the fake cluster and activate the scenario";
-
-/// The container that the step of the CI file starts, by the name that the step gives it.
-const CONTAINER_OF_THE_STEP: &str = "gaslightmq";
-
-/// What the name of the Compose project of a test starts with, the service of the fake cluster in the Compose file,
-/// and what Compose calls the network of a project after the name of the project.
-const PROJECT: &str = "complete-orders-setup";
-const GASLIGHTMQ: &str = "gaslightmq";
-const NETWORK_OF_A_PROJECT: &str = "_default";
-
-/// Where the Compose file tells an application to connect: its `KAFKA_BOOTSTRAP_SERVERS` and its
-/// `SCHEMA_REGISTRY_URL`.
-const KAFKA_ON_THE_NETWORK: &str = "gaslightmq:9092";
-const REGISTRY_ON_THE_NETWORK: &str = "http://gaslightmq:8081";
 
 /// Where the CI file tells the tests of the runner to connect, its `KAFKA_BOOTSTRAP_SERVERS`, and where the README
 /// says the UI and the control plane are.
@@ -52,14 +69,13 @@ const CONTROL_PLANE_ON_THE_RUNNER: &str = "http://localhost:7092";
 const ORDERS_SIM: &str = "orders-sim";
 const LEADER_CHURN: &str = "consumer-survives-leader-churn";
 
-/// The topics of the world that the tests read: a fixed set of payments with its file, a topic of Avro orders
-/// that the broker makes up from the schema alone, and the topic that holds what an application produces.
-const PAYMENTS: &str = "payments.settled";
+/// The file of the payments, below the directory of the example: a record on each line, with its value under
+/// `value`. And the topic that holds what an application produces.
 const PAYMENTS_FILE: &str = "gaslight/data/payments.jsonl";
-const ORDERS_US: &str = "orders.us";
+const VALUE: &str = "value";
 const AUDIT_LOG: &str = "audit.log";
 
-/// The orders that the application of a test reads.
+/// The orders that the application of the test reads: `-c 3` of its line.
 const ORDERS_READ: usize = 3;
 
 /// The record that the tests of the runner write to the audit log: its key, its value, and when it was written, in
@@ -68,135 +84,71 @@ const AUDIT_KEY: &str = "order-17";
 const AUDITED: &str = "refund approved";
 const AUDITED_AT: i64 = 1_700_000_000_000;
 
-/// How long the fake cluster of the CI file gets until its control plane says that it runs, and how long the test
-/// waits between two questions.
+/// How long the application gets to read everything, how long the fake cluster of the CI file gets until its
+/// control plane says that it runs, and how long the test waits between two questions.
+const READS_WITHIN: Duration = Duration::from_secs(120);
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const ASKS_AGAIN_AFTER: Duration = Duration::from_millis(250);
 
-/// The ports of the machine that both files publish: the tests take them in turn.
-static PORTS_OF_THE_MACHINE: Mutex<()> = Mutex::const_new(());
-
-/// What a file of the example started on the machine of the test, which this command removes once the test ends,
-/// also when it fails.
-struct RemovedAtTheEnd(std::process::Command);
-
-impl Drop for RemovedAtTheEnd {
-    fn drop(&mut self) {
-        let _ = self.0.stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
-}
-
-/// The part of a workflow of GitHub Actions that the test reads: the steps of its jobs, with what each runs.
-#[derive(Debug, Deserialize)]
-struct Workflow {
-    jobs: BTreeMap<String, Job>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Job {
-    steps: Vec<Step>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Step {
-    name: Option<String>,
-    run: Option<String>,
-}
-
 #[tokio::test]
-async fn the_compose_file_starts_the_fake_cluster_where_an_application_of_its_network_reaches_it() -> anyhow::Result<()>
+async fn the_compose_file_starts_the_fake_cluster_and_an_application_of_its_network_reads_from_it() -> anyhow::Result<()>
 {
-    let _ports = PORTS_OF_THE_MACHINE.lock().await;
-    let project = format!("{PROJECT}-{}", std::process::id());
-    let mut down = std::process::Command::new("docker");
-    down.args(["compose", "--project-name", &project, "down", "--volumes"])
-        .current_dir(COMPLETE_ORDERS_SETUP);
-    let _down = RemovedAtTheEnd(down);
+    let mut setup = DockerCompose::with_local_client(&[COMPOSE_FILE, APPLICATION_OF_THE_TEST])
+        .with_env(ORDER_CONSUMER_IMAGE, ContainerImage::kcat().to_string());
 
-    // `docker compose up gaslightmq`, as the README says, in a project of the test's own, and back once the
-    // container says that it is healthy.
-    let up = Command::new("docker")
-        .args([
-            "compose",
-            "--project-name",
-            &project,
-            "up",
-            "--detach",
-            "--wait",
-            GASLIGHTMQ,
-        ])
-        .current_dir(COMPLETE_ORDERS_SETUP)
-        .output()
-        .await?;
-    if !up.status.success() {
-        // What the fake cluster wrote says why it did not get healthy.
-        let logs = Command::new("docker")
-            .args(["compose", "--project-name", &project, "logs", GASLIGHTMQ])
-            .current_dir(COMPLETE_ORDERS_SETUP)
-            .output()
-            .await?;
+    setup.up().await?;
+    let application = setup
+        .service(ORDER_CONSUMER)
+        .context("the Compose file has the service of the application")?;
+    let mut output = application.stdout(true).lines();
+    let reading = async {
+        let mut read = Vec::new();
+        while let Ok(Some(line)) = output.next_line().await {
+            if line == READ_EVERYTHING {
+                return Some(read);
+            }
+            read.push(line);
+        }
+        None
+    };
+    let Ok(Some(read)) = tokio::time::timeout(READS_WITHIN, reading).await else {
+        // What the application logged says why it did not read everything.
+        let logged = application.stderr_to_vec().await?;
         anyhow::bail!(
-            "{}\n{}",
-            String::from_utf8_lossy(&up.stderr),
-            String::from_utf8_lossy(&logs.stdout)
+            "the application did not read everything: {}",
+            String::from_utf8_lossy(&logged)
         );
-    }
-    // The application of the Compose file: a consumer on the network of the project.
-    let application = Kcat::on_network(format!("{project}{NETWORK_OF_A_PROJECT}"));
-    let payments = application
-        .run(["-b", KAFKA_ON_THE_NETWORK, "-C", "-t", PAYMENTS, "-e"])
-        .await?;
-    let orders = application
-        .run([
-            "-b",
-            KAFKA_ON_THE_NETWORK,
-            "-C",
-            "-t",
-            ORDERS_US,
-            "-c",
-            &ORDERS_READ.to_string(),
-            "-s",
-            "value=avro",
-            "-r",
-            REGISTRY_ON_THE_NETWORK,
-        ])
-        .await?;
+    };
 
     // The proxy names its brokers as the environment file advertises them, so the application reads every
-    // partition: the payments of the file, whatever their order across the partitions.
+    // partition: exactly the payments of the file, in whatever order the partitions come.
     let file = std::fs::read_to_string(format!("{COMPLETE_ORDERS_SETUP}/{PAYMENTS_FILE}"))?;
-    assert_eq!(payments.lines().len(), file.lines().count(), "{payments:?}");
-    // The registry of the environment serves the schema of the orders, which the application decodes them with.
-    assert_eq!(orders.lines().len(), ORDERS_READ, "{orders:?}");
-    for line in orders.lines() {
-        serde_json::from_str::<Value>(line).with_context(|| format!("an order is a JSON object: {line}"))?;
+    let mut in_the_file = BTreeSet::new();
+    for line in file.lines() {
+        in_the_file.insert(serde_json::from_str::<Value>(line)?[VALUE].to_string());
     }
+    anyhow::ensure!(read.len() == in_the_file.len() + ORDERS_READ, "{read:?}");
+    let (payments, orders) = read.split_at(in_the_file.len());
+    let mut printed = BTreeSet::new();
+    for line in payments {
+        printed.insert(serde_json::from_str::<Value>(line)?.to_string());
+    }
+    assert_eq!(printed, in_the_file);
+    // The registry of the environment serves the schema of the orders, which the application decodes them with.
+    for line in orders {
+        let order: Value = serde_json::from_str(line)?;
+        assert!(order.is_object(), "{line}");
+    }
+    setup.down().await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn the_step_of_the_ci_file_starts_the_fake_cluster_for_the_tests_of_the_runner() -> anyhow::Result<()> {
-    let _ports = PORTS_OF_THE_MACHINE.lock().await;
-    let workflow: Workflow =
-        serde_saphyr::from_str(&std::fs::read_to_string(format!("{COMPLETE_ORDERS_SETUP}/{CI_FILE}"))?)?;
-    let start = workflow
-        .jobs
-        .values()
-        .flat_map(|job| &job.steps)
-        .find(|step| step.name.as_deref() == Some(START_OF_THE_FAKE_CLUSTER))
-        .and_then(|step| step.run.as_deref())
-        .context("the CI file has a step that starts the fake cluster")?;
-    let mut remove = std::process::Command::new("docker");
-    remove.args(["rm", "--force", "--volumes", CONTAINER_OF_THE_STEP]);
-    let _removed = RemovedAtTheEnd(remove);
+    let step = WorkflowStep::read(CI_FILE, START_OF_THE_FAKE_CLUSTER).await?;
 
     // The step, as the runner of the CI file runs it: its script, from the root of the repository.
-    let started = Command::new("sh")
-        .args(["-e", "-c", start])
-        .current_dir(REPOSITORY)
-        .output()
-        .await?;
-    anyhow::ensure!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let fake_cluster = step.start_in(REPOSITORY).await?;
     let address: ControlPlaneAddress = CONTROL_PLANE_ON_THE_RUNNER.parse()?;
     let control = ControlClient::new(ControlClientConfiguration::new(address));
     let healthy = async {
@@ -209,14 +161,9 @@ async fn the_step_of_the_ci_file_starts_the_fake_cluster_for_the_tests_of_the_ru
     };
     let Ok(health) = tokio::time::timeout(STARTS_WITHIN, healthy).await else {
         // What the fake cluster wrote says why its control plane does not answer.
-        let logs = Command::new("docker")
-            .args(["logs", CONTAINER_OF_THE_STEP])
-            .output()
-            .await?;
         anyhow::bail!(
-            "the fake cluster of the CI file does not run: {}{}",
-            String::from_utf8_lossy(&logs.stdout),
-            String::from_utf8_lossy(&logs.stderr)
+            "the fake cluster of the CI file does not run: {}",
+            fake_cluster.log().await
         );
     };
     let scenario = control.environment(ORDERS_SIM.parse()?).scenario_status().await?;
@@ -235,5 +182,6 @@ async fn the_step_of_the_ci_file_starts_the_fake_cluster_for_the_tests_of_the_ru
     assert_eq!(active, Some(LEADER_CHURN.parse()?));
     assert_eq!(written, Ok(Offset::new(0)));
     assert_eq!(read, [audited.with_offset(Offset::new(0))]);
+    fake_cluster.remove().await;
     Ok(())
 }

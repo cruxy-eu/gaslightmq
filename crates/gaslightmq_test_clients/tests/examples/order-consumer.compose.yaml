@@ -1,0 +1,24 @@
+# What the test of example 11 puts next to the Compose file of the example.
+#
+# The README tells its reader to give `order-consumer` an image: this is the application of the test. It reads what
+# the Compose file hands every application, `KAFKA_BOOTSTRAP_SERVERS` and `SCHEMA_REGISTRY_URL`: the payments, and
+# three Avro orders with the schema of the registry. It says so once it read both, and then idles as a consumer does.
+services:
+  order-consumer:
+    image: ${ORDER_CONSUMER_IMAGE}
+    # The application starts once the fake cluster says that it is healthy.
+    depends_on: !override
+      gaslightmq:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        kcat -b "$$KAFKA_BOOTSTRAP_SERVERS" -C -t payments.settled -e \
+          && kcat -b "$$KAFKA_BOOTSTRAP_SERVERS" -C -t orders.us -c 3 -s value=avro -r "$$SCHEMA_REGISTRY_URL" \
+          && echo "the application read everything"
+        sleep infinity
+
+  gaslightmq:
+    # The application reaches the fake cluster on the network of the project, and so does nothing else of the test:
+    # without ports of the machine, a test runs beside another one, and beside whatever listens on the machine.
+    ports: !reset []

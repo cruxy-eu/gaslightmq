@@ -27,7 +27,7 @@ async fn the_consumer_starts_at_the_end_of_the_topic_and_prints_the_orders_that_
     let example = Example::in_directory(LIVE_TRAFFIC).open().await?;
     let gmq = example.start("gmq start --simulated --world orders-world").await?;
 
-    let consumer = example.follow("kcat -b localhost:9092 -C -t orders -o end")?;
+    let consumer = example.follow("kcat -b localhost:9092 -C -t orders -o end").await?;
     let arrived = consumer.lines(NEW_ORDERS, WITHIN).await?;
 
     // Nobody produces: the orders arrive while the clock of the broker runs, and none of them is of the history.
@@ -40,6 +40,7 @@ async fn the_consumer_starts_at_the_end_of_the_topic_and_prints_the_orders_that_
             .ok_or_else(|| anyhow::anyhow!("an order has the ID of the template: {line}"))?;
         assert!(sequence_number >= HISTORY, "{line}");
     }
+    example.ran_every_line()?;
     consumer.stop().await;
     gmq.stop().await;
     Ok(())

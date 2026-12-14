@@ -30,18 +30,6 @@ const FIRST_ORDERS: [&str; 3] = ["order-0", "order-1", "order-2"];
 const LINES_KEPT: usize = 200_000;
 const WITHIN: TimeSpan = TimeSpan::from_secs(120);
 
-/// The lines among `lines` that are the first order of a partition, in the order of the partitions.
-fn first_orders(lines: &[String]) -> Vec<&String> {
-    FIRST_ORDERS
-        .iter()
-        .filter_map(|id| {
-            lines
-                .iter()
-                .find(|line| serde_json::from_str::<Value>(line).is_ok_and(|order| order[ID].as_str() == Some(id)))
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn the_fetches_of_one_client_wait_and_those_of_another_do_not_and_both_read_the_same_orders() -> anyhow::Result<()>
 {
@@ -56,8 +44,22 @@ async fn the_fetches_of_one_client_wait_and_those_of_another_do_not_and_both_rea
     let mut of_analytics = checkout.follow(FETCHES_OF_ANALYTICS).await?;
     let mut of_billing = checkout.follow(FETCHES_OF_BILLING).await?;
 
-    let analytics = example.follow("kcat -b localhost:9092 -C -t orders -X client.id=analytics-etl")?;
-    let billing = example.follow("kcat -b localhost:9092 -C -t orders -X client.id=billing")?;
+    let analytics = example
+        .follow("kcat -b localhost:9092 -C -t orders -X client.id=analytics-etl")
+        .await?;
+    let billing = example
+        .follow("kcat -b localhost:9092 -C -t orders -X client.id=billing")
+        .await?;
+    // The lines among those of a consumer that are the first order of a partition, in the order of the partitions.
+    let first_orders = |lines: &[String]| -> Vec<String> {
+        let id_of = |line: &String| {
+            serde_json::from_str::<Value>(line).ok()?[ID]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let of_a_partition = |id: &&str| lines.iter().find(|line| id_of(line).as_deref() == Some(*id)).cloned();
+        FIRST_ORDERS.iter().filter_map(of_a_partition).collect()
+    };
     let read_every_partition = |lines: &[String]| first_orders(lines).len() == FIRST_ORDERS.len();
     let slow = analytics
         .until("the first order of every partition", read_every_partition, WITHIN)
@@ -83,6 +85,7 @@ async fn the_fetches_of_one_client_wait_and_those_of_another_do_not_and_both_rea
     );
     // A delay changes when an answer arrives, and not what it says.
     assert_eq!(first_orders(&slow), first_orders(&fast));
+    example.ran_every_line()?;
     analytics.stop().await;
     billing.stop().await;
     gmq.stop().await;

@@ -19,6 +19,19 @@ impl TopicPartition {
             partition,
         }
     }
+
+    /// Every partition of a topic of `partitions` partitions, which a consumer that is alone in its group holds.
+    ///
+    /// ```
+    /// use gaslightmq_test_clients::TopicPartition;
+    ///
+    /// let orders = TopicPartition::every("orders", 2);
+    /// assert!(orders.contains(&TopicPartition::new("orders", 1)));
+    /// assert_eq!(orders.len(), 2);
+    /// ```
+    pub fn every(topic: &str, partitions: u32) -> BTreeSet<Self> {
+        (0..partitions).map(|partition| Self::new(topic, partition)).collect()
+    }
 }
 
 /// `orders/1`, as the World names a partition.

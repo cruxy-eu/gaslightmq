@@ -18,7 +18,7 @@ Level: complex.
 ## Run
 
 `environments/staging.yaml` names the bootstrap server of a real cluster, `kafka-1.staging.internal:9092`.
-Put a cluster of yours there first.
+Change it to a cluster of yours first.
 
 ```sh
 gmq start

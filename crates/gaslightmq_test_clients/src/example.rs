@@ -2,30 +2,30 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use gaslightmq_clock::TimeSpan;
 
 use crate::readme::{GMQ, arguments_of_gmq, lines_to_run};
-use crate::runtime::{Container, Joins, Keeps, Program, Start};
+use crate::runtime::{Joins, Keeps, Machine, Program, Start, variable_of};
 use crate::{ContainerImage, ExampleConfiguration, ExampleError, Following, Printed, ProgramError};
 
 /// The README of an example, in its directory.
 const README: &str = "README.md";
 
-/// What the container that stands for the machine of the reader is for, in its name.
-const MACHINE: &str = "machine";
-
-/// Where the control plane and the UI of `gmq` listen: `control.listen` of an example that names it, and the port
-/// that the image names for every address of its container.
-const CONTROL_PLANE_PORT: u16 = 7092;
+/// The variable of `gmq` that says where its control plane and its UI listen. The image of GaslightMQ sets it to
+/// a port of every address of its container, so that a published port reaches the control plane, and it wins over
+/// what the files of an example say.
+const CONTROL_LISTEN: &str = "GMQ_CONTROL_LISTEN";
 
 /// Where the files of the example are in the container of `gmq`, which runs there, as its reader changed into the
 /// directory of the example.
 const DIRECTORY_IN_THE_CONTAINER: &str = "/example";
 
-/// The user that `gmq` runs as: the files of the example that its container gets belong to it, so the process
-/// writes its recordings and its scratch file there. The image itself runs as nobody.
-const OWNER_OF_THE_FILES: &str = "0:0";
+/// The user that `gmq` runs as. The files of the example keep the owner that they have on the machine of the test,
+/// whoever that is, and their reader may write them: `gmq` keeps its recordings and its scratch file among them. So
+/// the process runs as the one user that may write the files of any owner. The image itself runs as nobody.
+const ROOT: &str = "0:0";
 
 /// What `gmq` prints last once it runs.
 const READY: &str = "ready";
@@ -62,15 +62,14 @@ const IT_IS_READY: &str = "it said that it is ready";
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug)]
 pub struct Example {
     configuration: ExampleConfiguration,
     /// The image that `gmq` runs from.
     gaslightmq: ContainerImage,
-    /// The lines that the README tells its reader to run.
-    lines: Vec<String>,
+    /// The lines that the README tells its reader to run, each with whether the test ran it.
+    lines: Mutex<Vec<(String, bool)>>,
     /// The machine of the reader: the programs of the lines run on its network.
-    machine: Container,
+    machine: Machine,
     control_plane: SocketAddr,
 }
 
@@ -79,8 +78,8 @@ impl ExampleConfiguration {
     ///
     /// # Errors
     ///
-    /// [`ExampleError`] when the README does not read, the environment names no image, or the machine does not
-    /// start.
+    /// [`ExampleError`] when the README does not read, the environment names no image, the image does not say
+    /// where its control plane listens, or the machine does not start.
     pub async fn open(self) -> Result<Example, ExampleError> {
         let readme = tokio::fs::read_to_string(self.directory.join(README))
             .await
@@ -93,13 +92,23 @@ impl ExampleConfiguration {
             None => image_of_the_environment()?,
         };
         let program_failed = |error| ExampleError::ProgramFailed { error };
-        let machine = Container::idle(&self.tools, MACHINE, self.network.as_deref(), &[CONTROL_PLANE_PORT])
+        // The machine publishes the port of the control plane, which the image names, before `gmq` starts on it.
+        let listens = variable_of(&gaslightmq, CONTROL_LISTEN).await.map_err(program_failed)?;
+        let control_plane = listens
+            .as_deref()
+            .and_then(|address| address.parse::<SocketAddr>().ok())
+            .ok_or_else(|| ExampleError::NoControlPlane {
+                image: gaslightmq.clone(),
+                variable: CONTROL_LISTEN.to_owned(),
+            })?;
+        let machine = Machine::start(&self.tools, self.network.as_deref(), &[control_plane.port()])
+            .await
             .map_err(program_failed)?;
-        let control_plane = machine.published(CONTROL_PLANE_PORT).map_err(program_failed)?;
+        let control_plane = machine.published(control_plane.port()).await.map_err(program_failed)?;
         Ok(Example {
+            lines: Mutex::new(lines_to_run(&readme).into_iter().map(|line| (line, false)).collect()),
             configuration: self,
             gaslightmq,
-            lines: lines_to_run(&readme),
             machine,
             control_plane,
         })
@@ -156,15 +165,15 @@ impl Example {
         let program_failed = |error| ExampleError::ProgramFailed { error };
         let program = Program::start(Start {
             image: &self.gaslightmq,
-            role: GMQ,
             program: line,
             joins: Joins::Machine(&self.machine),
-            user: Some(OWNER_OF_THE_FILES),
+            user: Some(ROOT),
             directory: Some((&self.configuration.directory, DIRECTORY_IN_THE_CONTAINER)),
             entrypoint: None,
             arguments: &arguments,
             keeps: self.keeps(),
         })
+        .await
         .map_err(program_failed)?;
         let within = self.configuration.start_timeout;
         let ready = |lines: &[String], _| lines.iter().any(|line| line.starts_with(READY));
@@ -185,7 +194,7 @@ impl Example {
     /// the line runs `gmq`, and [`ExampleError::ProgramFailed`] when the program failed, or did not end within the
     /// [run timeout](ExampleConfiguration::run_timeout).
     pub async fn run(&self, line: &str) -> Result<Printed, ExampleError> {
-        let program = self.program_of(line)?;
+        let program = self.program_of(line).await?;
         Printed::by(program, self.configuration.run_timeout)
             .await
             .map_err(|error| ExampleError::ProgramFailed { error })
@@ -201,13 +210,37 @@ impl Example {
     ///
     /// [`ExampleError::NotInTheReadme`] when the README does not hold the line, [`ExampleError::OtherProgram`] when
     /// the line runs `gmq`, and [`ExampleError::ProgramFailed`] when the program did not start.
-    pub fn follow(&self, line: &str) -> Result<Following, ExampleError> {
-        let program = self.program_of(line)?;
+    pub async fn follow(&self, line: &str) -> Result<Following, ExampleError> {
+        let program = self.program_of(line).await?;
         Ok(Following::of(program, self.configuration.stop_timeout))
     }
 
+    /// Check that the test ran every line that the README tells its reader to run.
+    ///
+    /// A test ends with it, so a line that someone adds to the README fails the test until the test runs it.
+    ///
+    /// # Errors
+    ///
+    /// [`ExampleError::LinesNotRun`] with the lines that the test did not run.
+    pub fn ran_every_line(&self) -> Result<(), ExampleError> {
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        let not_run: Vec<String> = lines
+            .iter()
+            .filter(|(_, ran)| !ran)
+            .map(|(line, _)| line.clone())
+            .collect();
+        if not_run.is_empty() {
+            Ok(())
+        } else {
+            Err(ExampleError::LinesNotRun {
+                directory: self.configuration.directory.clone(),
+                lines: not_run,
+            })
+        }
+    }
+
     /// The program of a line that does not run `gmq`, on the machine of the reader.
-    fn program_of(&self, line: &str) -> Result<Program, ExampleError> {
+    async fn program_of(&self, line: &str) -> Result<Program, ExampleError> {
         self.told_by_the_readme(line)?;
         if arguments_of_gmq(line).is_some() {
             return Err(ExampleError::OtherProgram {
@@ -217,18 +250,22 @@ impl Example {
         }
         self.machine
             .execute(line, self.keeps())
+            .await
             .map_err(|error| ExampleError::ProgramFailed { error })
     }
 
-    /// Whether the README tells its reader to run `line`.
+    /// Check that the README tells its reader to run `line`, and remember that the test ran it.
     fn told_by_the_readme(&self, line: &str) -> Result<(), ExampleError> {
-        if self.lines.iter().any(|told| told == line) {
-            Ok(())
-        } else {
-            Err(ExampleError::NotInTheReadme {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        match lines.iter_mut().find(|(told, _)| told == line) {
+            Some((_, ran)) => {
+                *ran = true;
+                Ok(())
+            }
+            None => Err(ExampleError::NotInTheReadme {
                 directory: self.configuration.directory.clone(),
                 line: line.to_owned(),
-            })
+            }),
         }
     }
 
@@ -242,7 +279,6 @@ impl Example {
 
 /// The `gmq` of an example, which runs: `gmq start` until the test [stops](Self::stop) it, and `gmq run` until its
 /// scenario [ended](Self::ended).
-#[derive(Debug)]
 pub struct Gmq {
     program: Program,
     stop_timeout: TimeSpan,
@@ -266,7 +302,7 @@ impl Gmq {
         Printed::by(self.program, within).await
     }
 
-    /// Stop `gmq`, as Ctrl-C does, and wait until it is gone.
+    /// Stop `gmq`, as a signal does, and wait until it is gone.
     pub async fn stop(mut self) {
         // The test is done with the process, so how it ends is nothing that the test asked about.
         let _ = self.program.stop(self.stop_timeout).await;

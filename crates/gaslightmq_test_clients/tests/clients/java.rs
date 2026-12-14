@@ -18,7 +18,7 @@ const GASLIGHT: &str = "gaslight";
 /// replica of every partition, so each node leads one partition when the World starts.
 const BROKER_NODES: u16 = 3;
 const ORDERS: &str = "orders";
-const PARTITIONS: usize = 3;
+const PARTITIONS: u32 = 3;
 
 /// The records that a producer of a test writes and then ends, and the keys that it gives them in turn, so that
 /// they spread over the partitions.
@@ -43,13 +43,6 @@ const METADATA_MAX_AGE: (&str, &str) = ("metadata.max.age.ms", "1000");
 
 /// How long a client gets for each thing that a test waits for.
 const WITHIN: TimeSpan = TimeSpan::from_secs(90);
-
-/// The partitions of the orders, as the events of a tool name them.
-fn partitions_of_the_orders() -> BTreeSet<TopicPartition> {
-    (0..PARTITIONS)
-        .map(|partition| TopicPartition::new(ORDERS, u32::try_from(partition).expect("a partition number")))
-        .collect()
-}
 
 #[tokio::test]
 async fn the_java_producer_gets_every_record_acknowledged_once_at_the_next_offset_of_its_partition()
@@ -90,7 +83,7 @@ async fn the_java_producer_gets_every_record_acknowledged_once_at_the_next_offse
     let offsets = written.offsets();
     assert_eq!(
         offsets.keys().cloned().collect::<BTreeSet<_>>(),
-        partitions_of_the_orders()
+        TopicPartition::every(ORDERS, PARTITIONS)
     );
     for (partition, offsets) in &offsets {
         let from_zero: Vec<i64> = (0..).take(offsets.len()).collect();
@@ -151,7 +144,7 @@ async fn a_java_consumer_reads_every_partition_and_the_world_holds_what_it_commi
     let read = consumer
         .until(
             "every record, and a commit of the end of each partition",
-            |events| events.consumed() == RECORDS && events.committed() == ends,
+            |events| events.consumed() >= RECORDS && events.committed() == ends,
             WITHIN,
         )
         .await?;
@@ -159,7 +152,9 @@ async fn a_java_consumer_reads_every_partition_and_the_world_holds_what_it_commi
     let left = consumer.stop().await?;
     let world = gaslight.world().state().await?;
 
-    assert_eq!(read.assignment(), partitions_of_the_orders());
+    // The consumer read each record once: one that came twice shows here.
+    assert_eq!(read.consumed(), RECORDS);
+    assert_eq!(read.assignment(), TopicPartition::every(ORDERS, PARTITIONS));
     assert_eq!(read.failed_commits(), Vec::<&str>::new());
     assert!(left.shut_down());
     // The World knew the member while it read, and holds the commits of the group after it left.
@@ -208,6 +203,8 @@ async fn two_java_consumers_of_the_classic_protocol_share_the_partitions_and_reb
         .ended(WITHIN)
         .await?;
 
+    let every_partition = TopicPartition::every(ORDERS, PARTITIONS);
+
     let first = VerifiableConsumer::in_group(ANALYTICS_ETL)
         .reading(ORDERS)
         .at(gaslight.bootstrap_servers())
@@ -217,7 +214,7 @@ async fn two_java_consumers_of_the_classic_protocol_share_the_partitions_and_reb
     let alone = first
         .until(
             "every partition and every record",
-            |events| events.assignment().len() == PARTITIONS && events.consumed() == RECORDS,
+            |events| events.assignment() == every_partition && events.consumed() >= RECORDS,
             WITHIN,
         )
         .await?;
@@ -239,7 +236,7 @@ async fn two_java_consumers_of_the_classic_protocol_share_the_partitions_and_reb
     let part_of_the_first = first
         .until(
             "a part of the partitions, and no longer all of them",
-            |events| !events.assignment().is_empty() && events.assignment().len() < PARTITIONS,
+            |events| !events.assignment().is_empty() && events.assignment() != every_partition,
             WITHIN,
         )
         .await?
@@ -250,19 +247,20 @@ async fn two_java_consumers_of_the_classic_protocol_share_the_partitions_and_reb
     let alone_again = first
         .until(
             "every partition again",
-            |events| events.assignment().len() == PARTITIONS && events.assignments() > alone.assignments(),
+            |events| events.assignment() == every_partition && events.assignments() > alone.assignments(),
             WITHIN,
         )
         .await?;
     let after = first.stop().await?;
 
+    assert_eq!(alone.consumed(), RECORDS);
     assert!(part_of_the_first.is_disjoint(&part_of_the_second));
     let together: BTreeSet<TopicPartition> = part_of_the_first.union(&part_of_the_second).cloned().collect();
-    assert_eq!(together, partitions_of_the_orders());
+    assert_eq!(together, every_partition);
     let members_while_shared: Vec<u32> = shared.groups.iter().map(|group| group.members).collect();
     assert_eq!(members_while_shared, [2]);
     assert!(left.shut_down());
-    assert_eq!(alone_again.assignment(), partitions_of_the_orders());
+    assert_eq!(alone_again.assignment(), every_partition);
     // No record came twice: whoever took a partition over went on at the offset that the group had committed.
     assert_eq!(after.consumed() + left.consumed(), RECORDS);
     gaslight.stop().await;
@@ -291,6 +289,8 @@ async fn two_java_consumers_of_the_consumer_protocol_get_their_partitions_from_t
         .ended(WITHIN)
         .await?;
 
+    let every_partition = TopicPartition::every(ORDERS, PARTITIONS);
+
     // Both consumers heartbeat to the coordinator, which assigns the partitions itself.
     let first = VerifiableConsumer::in_group(ANALYTICS_ETL)
         .reading(ORDERS)
@@ -302,7 +302,7 @@ async fn two_java_consumers_of_the_consumer_protocol_get_their_partitions_from_t
     let alone = first
         .until(
             "every partition and every record",
-            |events| events.assignment().len() == PARTITIONS && events.consumed() == RECORDS,
+            |events| events.assignment() == every_partition && events.consumed() >= RECORDS,
             WITHIN,
         )
         .await?;
@@ -321,23 +321,32 @@ async fn two_java_consumers_of_the_consumer_protocol_get_their_partitions_from_t
         )
         .await?
         .assignment();
-    let part_of_the_first = first.events()?.assignment();
+    // The coordinator gives a partition to the second member once the first one said that it let go of it.
+    let part_of_the_first = first
+        .until(
+            "a part of the partitions, and no longer all of them",
+            |events| !events.assignment().is_empty() && events.assignment() != every_partition,
+            WITHIN,
+        )
+        .await?
+        .assignment();
     let shared = gaslight.world().state().await?;
     let left = second.stop().await?;
     let alone_again = first
         .until(
             "every partition again",
-            |events| events.assignment().len() == PARTITIONS,
+            |events| events.assignment() == every_partition,
             WITHIN,
         )
         .await?;
     let after = first.stop().await?;
 
+    assert_eq!(alone.consumed(), RECORDS);
     assert_eq!(alone.failed_commits(), Vec::<&str>::new());
     // The coordinator gave the second member only what the first one had given up.
     assert!(part_of_the_first.is_disjoint(&part_of_the_second));
     let together: BTreeSet<TopicPartition> = part_of_the_first.union(&part_of_the_second).cloned().collect();
-    assert_eq!(together, partitions_of_the_orders());
+    assert_eq!(together, every_partition);
     let group: Vec<(Option<ProtocolOfTheGroup>, u32)> = shared
         .groups
         .iter()
@@ -346,7 +355,7 @@ async fn two_java_consumers_of_the_consumer_protocol_get_their_partitions_from_t
         .collect();
     assert_eq!(group, [(Some(ProtocolOfTheGroup::Consumer), 2)]);
     assert!(left.shut_down());
-    assert_eq!(alone_again.assignment(), partitions_of_the_orders());
+    assert_eq!(alone_again.assignment(), every_partition);
     assert_eq!(after.consumed() + left.consumed(), RECORDS);
     gaslight.stop().await;
     Ok(())
@@ -364,6 +373,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         .reached_on_network(network.name(), &hostname)
         .start()
         .await?;
+    let every_partition = TopicPartition::every(ORDERS, PARTITIONS);
     let moved = TopicPartition::new(ORDERS, LED_BY_THE_SECOND_NODE);
     let acknowledged_on = |events: &gaslightmq_test_clients::ProducerEvents, partition: &TopicPartition| {
         events.offsets().get(partition).map_or(0, Vec::len)
@@ -390,7 +400,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
     let before = producer
         .until(
             "acknowledgements of every partition",
-            |events| events.offsets().len() == PARTITIONS,
+            |events| events.offsets().keys().eq(&every_partition),
             WITHIN,
         )
         .await?;
@@ -442,7 +452,7 @@ async fn the_java_clients_follow_the_leader_of_a_partition_when_its_broker_node_
         let from_zero: Vec<i64> = (0..).take(offsets.len()).collect();
         assert_eq!(offsets, &from_zero, "{partition}");
     }
-    assert_eq!(last_offsets.len(), PARTITIONS);
+    assert!(last_offsets.keys().eq(&every_partition), "{last_offsets:?}");
     let leaders: Vec<_> = world
         .topics
         .iter()

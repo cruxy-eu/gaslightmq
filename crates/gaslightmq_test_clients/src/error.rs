@@ -84,6 +84,10 @@ pub enum ExampleError {
     /// `error` says why.
     #[error("environment variable {}: {error}", ContainerImage::GASLIGHTMQ_VARIABLE)]
     InvalidImage { error: ContainerImageError },
+    /// The image of GaslightMQ does not say where its control plane listens, in the variable that `variable`
+    /// names, so the test does not reach the control plane of the example.
+    #[error("the image {image} does not say in {variable} where its control plane listens")]
+    NoControlPlane { image: ContainerImage, variable: String },
     /// The README of the example could not be read. `reason` says why.
     #[error("the README of the example in {} cannot be read: {reason}", .directory.display())]
     ReadmeUnreadable { directory: PathBuf, reason: String },
@@ -94,6 +98,14 @@ pub enum ExampleError {
         .directory.display()
     )]
     NotInTheReadme { directory: PathBuf, line: String },
+    /// The README of the example tells its reader to run these lines, and the test ran none of them, so the test
+    /// no longer covers the README: it runs them too.
+    #[error(
+        "the test of the example in {} did not run these lines of its README: {}",
+        .directory.display(),
+        .lines.join("; ")
+    )]
+    LinesNotRun { directory: PathBuf, lines: Vec<String> },
     /// The line runs another program than the call is for: [`start`](crate::Example::start) starts `gmq`, and
     /// [`run`](crate::Example::run) and [`follow`](crate::Example::follow) run every other line.
     #[error("`{line}` does not run {expected}")]
