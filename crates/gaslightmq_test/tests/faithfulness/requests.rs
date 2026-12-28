@@ -282,6 +282,10 @@ impl FindCoordinator {
 pub struct CreateTopics;
 
 impl CreateTopics {
+    /// The first version in which a string writes its length as a number of any size. Before it, a request holds
+    /// no string of more than 32767 bytes.
+    pub const WRITES_A_STRING_OF_ANY_LENGTH: i16 = 5;
+
     /// A topic `name` with `partitions` partitions of `replication` replicas each. -1 for either takes the default
     /// of the cluster.
     pub fn topic(name: &str, partitions: i32, replication: i16) -> CreatableTopic {
@@ -451,6 +455,11 @@ impl DescribeConfigs {
         Self::of_topic(topic, keys)
             .with_include_synonyms(true)
             .with_include_documentation(version >= Self::ASKS_FOR_DOCUMENTATION)
+    }
+
+    /// Of the properties `keys` of the broker whose ID `name` writes, in whatever way a text writes a number.
+    pub fn of_broker_written(name: &str, keys: &[&str]) -> DescribeConfigsRequest {
+        Self::of(Self::BROKER, name, Some(keys))
     }
 
     /// Of every property of the broker that `name` names: text that may be no ID of a broker at all.

@@ -31,6 +31,9 @@ const UNKNOWN_TOPIC_ID: &str = "This server does not host this topic ID.";
 const DUPLICATE_TOPIC_NAME: &str = "Duplicate topic name.";
 const DUPLICATE_TOPIC_ID: &str = "Duplicate topic id.";
 
+/// The most bytes of a string that a broker of Kafka reads, at every version of a request.
+const LONGEST_STRING: usize = 0x7fff;
+
 /// What a `CreateTopics` and a `CreatePartitions` write for a number that the client leaves to the cluster.
 const BY_DEFAULT: i32 = -1;
 
@@ -117,6 +120,23 @@ struct Wanted {
     placement: Placement,
 }
 
+/// The length of the first string of the request that is longer than a broker of Kafka reads: the name of a topic,
+/// the name of a property or its value. `None` when Kafka reads them all.
+fn too_long_a_string(asked: &CreateTopicsRequest) -> Option<usize> {
+    asked
+        .topics
+        .iter()
+        .flat_map(|topic| {
+            let of_the_configs = topic
+                .configs
+                .iter()
+                .flat_map(|config| [Some(config.name.len()), config.value.as_ref().map(|value| value.len())]);
+            std::iter::once(Some(topic.name.0.len())).chain(of_the_configs)
+        })
+        .flatten()
+        .find(|length| *length > LONGEST_STRING)
+}
+
 /// The properties of a topic that a client sets when it creates the topic.
 ///
 /// The broker takes every property of a topic of Kafka 4.4, with the values that Kafka takes for it, so a client
@@ -164,6 +184,12 @@ impl Broker {
 
     pub(crate) fn create_topics(&mut self, request: &Request) -> Result<Response, Unanswered> {
         let asked: CreateTopicsRequest = request.body().map_err(Unanswered::closed)?;
+        // Kafka reads no request with a string that is too long, so it answers none: it closes the connection.
+        if let Some(length) = too_long_a_string(&asked) {
+            return Err(Unanswered::closed(format!(
+                "a string of the request has {length} bytes, and a broker reads {LONGEST_STRING} at most"
+            )));
+        }
         // Kafka takes a topic that the request names more than once out of the request, and answers for it once,
         // after the others.
         let twice = named_twice(asked.topics.iter().map(|topic| topic.name.0.as_str()));

@@ -130,11 +130,17 @@ const REFUSED_VALUES: [(&str, &str); 20] = [
 const A_WORD_TWICE: &str = "delete,delete";
 const NO_WORD: &str = "";
 
-/// One unit more than the longest value that Kafka stores for a property.
-const TOO_LONG_A_VALUE: usize = 32_768;
+/// One byte more than the longest string that a broker of Kafka reads.
+const TOO_LONG_A_STRING: usize = 32_768;
 
 /// Text that is no ID of a broker.
 const NOT_A_BROKER_ID: &str = "one";
+
+/// The ID of the one broker of each cluster as Java reads a number: with a sign, and in the digits of another
+/// script. And with a space in front, which Java does not read.
+const ONLY_BROKER_WITH_A_SIGN: &str = "+1";
+const ONLY_BROKER_IN_ARABIC_DIGITS: &str = "١";
+const ONLY_BROKER_BEHIND_A_SPACE: &str = " 1";
 
 /// A subscription to the metrics of clients that nobody made.
 const NO_SUCH_SUBSCRIPTION: &str = "no-such-subscription";
@@ -443,7 +449,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     let latest_metadata = *both.versions_of::<MetadataRequest>()?.end();
 
-    let too_long = "1".repeat(TOO_LONG_A_VALUE);
+    let too_long = "1".repeat(TOO_LONG_A_STRING);
     for version in both.versions_of::<CreateTopicsRequest>()? {
         // What a cluster refuses, each for a reason of its own.
         let refused = format!("refused-by-v{version}");
@@ -461,7 +467,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
                     ("max.compaction.lag.ms", Some("3")),
                 ],
             ),
-            // A property without a value, alone and beside others, and a value that is too long to store.
+            // A property without a value, alone and beside others.
             CreateTopics::topic_with_configs(&refused, 1, &[("retention.ms", None)]),
             CreateTopics::topic_with_configs(
                 &refused,
@@ -472,15 +478,8 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
                     ("cleanup.policy", None),
                 ],
             ),
-            CreateTopics::topic_with_config(&refused, "retention.ms", &too_long),
-            // The order of the checks: a value that is too long before a name, every name before any value, the
-            // names in the order of Kafka's hash map, the values in the order in which Kafka defines the properties,
-            // and the properties before the partitions.
-            CreateTopics::topic_with_configs(
-                &refused,
-                1,
-                &[(NO_SUCH_PROPERTY, Some("1")), ("retention.ms", Some(&too_long))],
-            ),
+            // The order of the checks: every name before any value, the names in the order of Kafka's hash map, the
+            // values in the order in which Kafka defines the properties, and the properties before the partitions.
             CreateTopics::topic_with_configs(
                 &refused,
                 1,
@@ -506,6 +505,22 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
         for (property, value) in REFUSED_VALUES {
             let topic = CreateTopics::topic_with_config(&refused, property, value);
             both.ask(version, &CreateTopics::of(vec![topic])).await;
+        }
+        // A string that is too long to read: the cluster answers nothing, and closes the connection. Before that
+        // version, no request holds a string that long.
+        if version >= CreateTopics::WRITES_A_STRING_OF_ANY_LENGTH {
+            for topic in [
+                CreateTopics::topic_with_config(&refused, "retention.ms", &too_long),
+                CreateTopics::topic_with_configs(
+                    &refused,
+                    1,
+                    &[(NO_SUCH_PROPERTY, Some("1")), ("retention.ms", Some(&too_long))],
+                ),
+                CreateTopics::topic_with_config(&refused, &too_long, "1"),
+                CreateTopics::topic(&too_long, 1, 1),
+            ] {
+                both.ask(version, &CreateTopics::of(vec![topic])).await;
+            }
         }
         // One request names a topic that the cluster creates and one that it refuses, and the same topic twice.
         let beside = format!("beside-a-refused-one-by-v{version}");
@@ -750,6 +765,15 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
         asked.push(DescribeConfigs::of_broker(ONLY_BROKER, &BROKER_PROPERTIES));
         asked.push(DescribeConfigs::of_broker(NO_SUCH_BROKER, &BROKER_PROPERTIES));
         asked.push(DescribeConfigs::of_broker_named(NOT_A_BROKER_ID));
+        asked.push(DescribeConfigs::of_broker_written(
+            ONLY_BROKER_WITH_A_SIGN,
+            &BROKER_PROPERTIES,
+        ));
+        asked.push(DescribeConfigs::of_broker_written(
+            ONLY_BROKER_IN_ARABIC_DIGITS,
+            &BROKER_PROPERTIES,
+        ));
+        asked.push(DescribeConfigs::of_broker_named(ONLY_BROKER_BEHIND_A_SPACE));
         asked.push(DescribeConfigs::of_what_the_cluster_sets_for_every_broker());
         // The resources that hold no property of a topic or of a broker: what Kafka refuses of them, and a
         // subscription that nobody made, which has the defaults.

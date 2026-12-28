@@ -85,7 +85,7 @@ const DESCRIBE_CONFIGS_V4: i16 = 4;
 const INVALID_REQUEST: &str = "This most likely occurs because of a request being malformed by the client library or \
                                the message was sent to an incompatible broker. See the broker logs for more details.";
 
-/// A value that is one character longer than Kafka stores for a property.
+/// A string that is one byte longer than a broker of Kafka reads.
 const TOO_LONG: usize = 32_768;
 
 /// The leader and the replicas of each partition of a topic.
@@ -995,7 +995,6 @@ fn a_new_topic_is_refused_for_its_properties_in_the_order_and_the_words_of_kafka
     let mut broker = three_nodes(ClusterConfigs::default())?;
     let existing = CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1)]);
     ask::<_, CreateTopicsResponse>(&mut broker, CallId::FIRST, CREATE_TOPICS_V7, &existing)?;
-    let too_long = "1".repeat(TOO_LONG);
     let with = |topic: &str, partitions: i32, configs: Vec<CreatableTopicConfig>| {
         creatable(topic, partitions, 1).with_configs(configs)
     };
@@ -1010,15 +1009,6 @@ fn a_new_topic_is_refused_for_its_properties_in_the_order_and_the_words_of_kafka
                 property("retention.ms", None),
                 property("no.such.property", Some("1")),
                 property("cleanup.policy", None),
-            ],
-        ),
-        // A value that is too long comes before a name that Kafka does not know.
-        with(
-            "long-value",
-            1,
-            vec![
-                property("no.such.property", Some("1")),
-                property("retention.ms", Some(&too_long)),
             ],
         ),
         // Every name comes before any value.
@@ -1057,18 +1047,11 @@ fn a_new_topic_is_refused_for_its_properties_in_the_order_and_the_words_of_kafka
         [
             (
                 ResponseError::TopicAlreadyExists.code(),
-                Some("topic orders exists already")
+                Some("Topic 'orders' already exists.")
             ),
             (
                 invalid_config,
                 Some("Null value not supported for topic configs: retention.ms,cleanup.policy")
-            ),
-            (
-                invalid_config,
-                Some(
-                    "The configuration value cannot be added because it exceeds the maximum value size of 32767 \
-                     bytes."
-                )
             ),
             (invalid_config, Some("Unknown topic config name: no.such.property")),
             (
@@ -1096,6 +1079,51 @@ fn a_new_topic_is_refused_for_its_properties_in_the_order_and_the_words_of_kafka
             ),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_new_topic_with_a_string_that_kafka_does_not_read_closes_the_connection() -> anyhow::Result<()> {
+    let too_long = "1".repeat(TOO_LONG);
+    // Zeroes before a number: Kafka reads them, so the value is one that a topic takes.
+    let longest = format!("{}1", "0".repeat(TOO_LONG - 2));
+    let orders = |configs: Vec<CreatableTopicConfig>| {
+        CreateTopicsRequest::default().with_topics(vec![creatable("orders", 1, 1).with_configs(configs)])
+    };
+    // The longest string that Kafka reads gets an answer.
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let read = orders(vec![property("retention.ms", Some(&longest))]);
+    let (created, _): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, CREATE_TOPICS_V7, &read)?;
+    assert_eq!(refusals(&created), [(0, None)]);
+
+    // One byte more, in a value, in the name of a property or in the name of a topic, gets none.
+    let mut call = CallId::FIRST;
+    for unread in [
+        orders(vec![property("retention.ms", Some(&too_long))]),
+        orders(vec![property(&too_long, Some("1"))]),
+        CreateTopicsRequest::default().with_topics(vec![creatable(&too_long, 1, 1)]),
+    ] {
+        call = call.next();
+        let request = Request::new(CREATE_TOPICS_V7, 1, Some("admin"), &unread)?;
+        let endpoint = Endpoint::Broker(BrokerId::from(1));
+        let outputs = broker.handle(Input::Request(BackendRequest::new(call, CONNECTION, endpoint, request)));
+        let [
+            Output::Answer {
+                answer: BackendAnswer::Failed(failure),
+                ..
+            },
+        ] = outputs.as_slice()
+        else {
+            anyhow::bail!("a failure: {outputs:?}");
+        };
+        assert_eq!(
+            failure.to_string(),
+            "the connection to the cluster ended before the answer arrived: the broker closed the connection: \
+             a string of the request has 32768 bytes, and a broker reads 32767 at most"
+        );
+    }
+    let topics: Vec<&str> = broker.world().topics().keys().map(TopicName::as_str).collect();
+    assert_eq!(topics, ["orders"]);
     Ok(())
 }
 
@@ -1197,6 +1225,11 @@ fn describe_configs_refuses_what_kafka_refuses_in_the_words_of_kafka() -> anyhow
         // What the cluster sets for every broker while it runs.
         resource(BROKER, "", None),
         resource(GROUP, "", None),
+        // Kafka reads the ID of a broker as Java reads a number: with a sign, in the digits of any script, and
+        // without white space.
+        resource(BROKER, "+1", Some(&["num.partitions"])),
+        resource(BROKER, "١", Some(&["num.partitions"])),
+        resource(BROKER, " 1", None),
     ]);
     let (described, _): (DescribeConfigsResponse, bool) =
         ask(&mut broker, CallId::FIRST.next(), DESCRIBE_CONFIGS_V4, &describe)?;
@@ -1224,6 +1257,13 @@ fn describe_configs_refuses_what_kafka_refuses_in_the_words_of_kafka() -> anyhow
             ),
             (0, String::new(), 1),
             (invalid_request, "Group name must not be empty".to_owned(), 0),
+            (0, String::new(), 1),
+            (0, String::new(), 1),
+            (
+                invalid_request,
+                "Broker id must be an integer, but it is:  1".to_owned(),
+                0
+            ),
         ]
     );
 
