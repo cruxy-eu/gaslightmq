@@ -95,9 +95,24 @@ async fn a_client_that_expects_another_cluster_or_another_node_is_told_to_start_
         if version < ApiVersions::EXPECTS_A_NODE {
             continue;
         }
-        // The cluster and the node that the client talks to, and then each of the two wrong or left out.
+        // A client that names the cluster and the node that it talks to is told the versions, as one that names
+        // neither. Kafka tells every API that it has, and the broker the ones that it speaks.
+        let asked = cluster
+            .as_ref()
+            .map(|cluster| ApiVersions::expecting(version, Some(cluster.as_str()), ONLY_BROKER));
+        let told = both.hear_each(version, asked.as_ref()).await?;
+        anyhow::ensure!(!told.gaslight.api_keys.is_empty(), "the broker advertises no API");
+        both.compare(
+            &format!(
+                "ApiVersions v{version} of the node that the client talks to, for the APIs that the broker speaks"
+            ),
+            Each {
+                kafka: &of_the_apis_that_the_broker_speaks(&told),
+                gaslight: &told.gaslight,
+            },
+        );
+        // Each of the two wrong or left out: an answer that names no API, which the two tell alike.
         for (cluster_of_the_client, node) in [
-            (Some(true), ONLY_BROKER),
             (Some(false), ONLY_BROKER),
             (Some(true), NO_SUCH_BROKER),
             (Some(true), ApiVersions::NO_NODE),

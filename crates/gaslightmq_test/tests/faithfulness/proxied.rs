@@ -9,7 +9,7 @@ use gaslightmq_test_kafka::{Answer, BrokerRequests, KafkaCluster};
 use gaslightmq_wire::ResponseError;
 use gaslightmq_wire::messages::{OffsetCommitResponse, OffsetFetchResponse};
 
-use crate::requests::{ClassicMember, KnownTopic, Metadata, OffsetCommit, OffsetFetch};
+use crate::requests::{ClassicMember, FindCoordinator, KnownTopic, Metadata, OffsetCommit, OffsetFetch};
 
 /// The topic of the orders, and its one partition.
 const ORDERS: &str = "orders";
@@ -21,9 +21,10 @@ const BILLING: &str = "billing";
 /// The offset that the consumer commits.
 const READ_UP_TO: i64 = 7;
 
-/// The versions that the client of the test speaks: Metadata as every client of Kafka 4 does, and the offsets by
-/// the ID of their topic.
+/// The versions that the client of the test speaks: Metadata and `FindCoordinator` as every client of Kafka 4 does,
+/// and the offsets by the ID of their topic.
 const METADATA: i16 = 12;
+const FIND_COORDINATOR: i16 = 4;
 const OFFSETS_BY_TOPIC_ID: i16 = 10;
 
 /// How often the test asks a real cluster again while its group coordinator is not ready, and how long it waits
@@ -44,6 +45,27 @@ struct Consumer {
 }
 
 impl Consumer {
+    /// Find the coordinator of the group, as a client does before it commits, and try again until the real cluster
+    /// names one.
+    ///
+    /// A real cluster creates the topic of its group coordinators when the first client looks for a coordinator.
+    /// Until then no broker of it coordinates a group, however often a client commits.
+    async fn find_coordinator(&self) -> anyhow::Result<()> {
+        let find = FindCoordinator::of_groups(FIND_COORDINATOR, &[BILLING]);
+        for _ in 0..TRIES {
+            let Answer::Response(told) = self.requests.ask(FIND_COORDINATOR, &find).await? else {
+                anyhow::bail!("the connection of a FindCoordinator closed without an answer");
+            };
+            let found = !told.coordinators.is_empty()
+                && told.coordinators.iter().all(|coordinator| coordinator.error_code == 0);
+            if found {
+                return Ok(());
+            }
+            tokio::time::sleep(BETWEEN_TWO_TRIES).await;
+        }
+        anyhow::bail!("the cluster never named a coordinator for group {BILLING}")
+    }
+
     /// Commit [`READ_UP_TO`] for the orders, named by their ID, and try again while the coordinator of the real
     /// cluster is not ready.
     async fn commit(&self, orders: &KnownTopic) -> anyhow::Result<OffsetCommitResponse> {
@@ -69,7 +91,7 @@ impl Consumer {
             }
             tokio::time::sleep(BETWEEN_TWO_TRIES).await;
         }
-        anyhow::bail!("the coordinator of group {BILLING} never got ready")
+        anyhow::bail!("the coordinator of group {BILLING} never got ready for an OffsetCommit")
     }
 
     /// The offset that the group committed for the orders, named by their ID, once the coordinator is ready.
@@ -88,7 +110,7 @@ impl Consumer {
             }
             tokio::time::sleep(BETWEEN_TWO_TRIES).await;
         }
-        anyhow::bail!("the coordinator of group {BILLING} never got ready")
+        anyhow::bail!("the coordinator of group {BILLING} never got ready for an OffsetFetch")
     }
 }
 
@@ -114,6 +136,7 @@ async fn a_rule_on_a_topic_refuses_the_offset_commit_that_names_the_topic_by_its
         anyhow::bail!("the connection of a Metadata closed without an answer");
     };
     let orders = KnownTopic::described_in(&metadata, ORDERS)?;
+    through_the_proxy.find_coordinator().await?;
 
     // The rule names the topic by its name, and the commit names it by its ID.
     let no_commits_of_orders = gaslight
