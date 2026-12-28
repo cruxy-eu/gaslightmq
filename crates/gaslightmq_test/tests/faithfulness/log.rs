@@ -404,7 +404,6 @@ async fn fetch_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "gmq#162: below v4 the answer does not build, and the connection ends"]
 async fn list_offsets_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameTopics::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
