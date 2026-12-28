@@ -6,7 +6,9 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions as OwnedTopic;
 use gaslightmq_wire::messages::consumer_group_heartbeat_response::{Assignment as WireAssignment, TopicPartitions};
 use gaslightmq_wire::messages::{ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse};
-use gaslightmq_world::{Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, World};
+use gaslightmq_world::{
+    Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, MemberEpoch, World,
+};
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
@@ -283,6 +285,15 @@ impl GroupCoordinator {
                     if let Some(member) = group.members.get_mut(&known) {
                         member.left_temporarily = true;
                         member.pending_revocation = Assignment::new();
+                        // As in Kafka, the member that comes back has its partitions from epoch 0, under its new
+                        // member ID: a commit under the old one is refused.
+                        let assigned = &member.assigned;
+                        member
+                            .assignment_epochs
+                            .retain(|(topic, partition), _| assigned.contains(*topic, *partition));
+                        for epoch in member.assignment_epochs.values_mut() {
+                            *epoch = MemberEpoch(0);
+                        }
                     }
                     run.revocations.remove(&known);
                     settled.groups_changed = true;
@@ -347,8 +358,8 @@ fn existing_member(
             ));
         }
         let mut member = member.clone();
-        member.epoch = gaslightmq_world::MemberEpoch(0);
-        member.previous_epoch = gaslightmq_world::MemberEpoch(0);
+        member.epoch = MemberEpoch(0);
+        member.previous_epoch = MemberEpoch(0);
         member.left_temporarily = false;
         if known == *member_id {
             return Ok(Existing::Known(member));

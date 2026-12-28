@@ -9,14 +9,14 @@ use gaslightmq_sim_group::{Arrived, GroupCoordinator};
 use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions;
 use gaslightmq_wire::messages::{
     ConsumerGroupDescribeRequest, ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse, DeleteGroupsRequest,
-    GroupId as WireGroupId, JoinGroupRequest, OffsetCommitRequest, TopicName as WireTopicName,
+    GroupId as WireGroupId, JoinGroupRequest, OffsetCommitRequest, OffsetCommitResponse, TopicName as WireTopicName,
     join_group_request::JoinGroupRequestProtocol,
     offset_commit_request::{OffsetCommitRequestPartition, OffsetCommitRequestTopic},
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_world::{
-    ClusterConfigs, ConsumerGroup, ConsumerGroupState, GroupEpoch, MemberEpoch, MigrationPolicy, TopicStart, World,
-    WorldStart,
+    ClusterConfigs, ConsumerGroup, ConsumerGroupState, Group, GroupEpoch, MemberEpoch, MigrationPolicy, TopicStart,
+    World, WorldStart,
 };
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
@@ -42,6 +42,14 @@ const STATIC_INSTANCE: &str = "payments-host-a";
 /// The epoch of a member that says it is in its group, and the one with which a member leaves.
 const IN_THE_GROUP: i32 = 1;
 const LEAVING: i32 = -1;
+/// The epochs of the group `payments`: a new group of Kafka is at epoch 1, its first member brings it to the next
+/// one, and its second member to the one after.
+const NEW_GROUP: i32 = 1;
+const WITH_ONE_MEMBER: i32 = 2;
+const WITH_TWO_MEMBERS: i32 = 3;
+/// The offsets that a member commits: one that the coordinator takes, and one that it refuses.
+const TAKEN_OFFSET: i64 = 42;
+const REFUSED_OFFSET: i64 = 43;
 /// The operations that Kafka allows on a group of a cluster without an authorizer, as the bits of `READ`, `DELETE`,
 /// `DESCRIBE`, `DESCRIBE_CONFIGS` and `ALTER_CONFIGS`, and what an answer writes where it tells none.
 const EVERY_GROUP_OPERATION: i32 = (1 << 3) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 11);
@@ -653,5 +661,87 @@ fn a_member_commits_offsets_in_its_own_epoch() -> anyhow::Result<()> {
     );
     let committed = coordinator.commit_offsets(&mut world, &committing, &commit(2));
     assert_eq!(committed.topics[0].partitions[0].error_code, ErrorCode::to_wire(None));
+    Ok(())
+}
+
+#[test]
+fn a_member_commits_in_an_epoch_that_it_left_behind_on_the_partitions_that_it_had_by_then() -> anyhow::Result<()> {
+    let mut world = orders_world()?;
+    let mut coordinator = GroupCoordinator::new();
+    let start = arrived_at(Instant::ZERO)?;
+    let committing = Arrived {
+        version: COMMIT_VERSION,
+        ..start.clone()
+    };
+    let commit = |epoch: i32, partitions: &[i32], offset: i64| {
+        let partitions = partitions
+            .iter()
+            .map(|partition| {
+                OffsetCommitRequestPartition::default()
+                    .with_partition_index(*partition)
+                    .with_committed_offset(offset)
+            })
+            .collect();
+        OffsetCommitRequest::default()
+            .with_group_id(payments_group())
+            .with_member_id(text(FIRST_MEMBER))
+            .with_generation_id_or_member_epoch(epoch)
+            .with_topics(vec![
+                OffsetCommitRequestTopic::default()
+                    .with_name(WireTopicName(StrBytes::from_static_str("orders")))
+                    .with_partitions(partitions),
+            ])
+    };
+    let errors = |response: &OffsetCommitResponse| -> Vec<i16> {
+        response.topics[0]
+            .partitions
+            .iter()
+            .map(|partition| partition.error_code)
+            .collect()
+    };
+    let committed = ErrorCode::to_wire(None);
+    let stale = ErrorCode::STALE_MEMBER_EPOCH.value();
+
+    // The first member has every partition from the epoch that it joined in. A second member joins, and the first
+    // gives up half of its partitions to take the next epoch.
+    coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
+    coordinator.consumer_group_heartbeat(&mut world, &start, &join(SECOND_MEMBER));
+    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1, 2, 3])?);
+    let moved_on =
+        coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1])?);
+    assert_eq!(moved_on.response.member_epoch, WITH_TWO_MEMBERS);
+
+    // A commit that was on its way in the older epoch is taken on the partitions that the member had by then, and
+    // kept.
+    let kept = coordinator.commit_offsets(&mut world, &committing, &commit(WITH_ONE_MEMBER, &[0, 1], TAKEN_OFFSET));
+    assert_eq!(errors(&kept), [committed, committed]);
+    // One partition that it gave up refuses the whole commit.
+    let gave_up = coordinator.commit_offsets(
+        &mut world,
+        &committing,
+        &commit(WITH_ONE_MEMBER, &[0, 2], REFUSED_OFFSET),
+    );
+    assert_eq!(errors(&gave_up), [stale, stale]);
+    // So does an epoch before the one in which it was given the partition, and one that it has not reached.
+    let too_old = coordinator.commit_offsets(&mut world, &committing, &commit(NEW_GROUP, &[0], REFUSED_OFFSET));
+    assert_eq!(errors(&too_old), [stale]);
+    let ahead = coordinator.commit_offsets(
+        &mut world,
+        &committing,
+        &commit(WITH_TWO_MEMBERS + 1, &[0], REFUSED_OFFSET),
+    );
+    assert_eq!(errors(&ahead), [stale]);
+
+    // A commit that is refused commits nothing.
+    let orders = TopicName::new("orders")?;
+    let offsets: Vec<(u32, i64)> = world
+        .group(&GroupId::new("payments")?)
+        .map(Group::committed)
+        .into_iter()
+        .flatten()
+        .filter(|(partition, _)| *partition.topic() == orders)
+        .map(|(partition, offset)| (partition.partition().value(), Offset::to_wire(Some(offset.offset))))
+        .collect();
+    assert_eq!(offsets, [(0, TAKEN_OFFSET), (1, TAKEN_OFFSET)]);
     Ok(())
 }

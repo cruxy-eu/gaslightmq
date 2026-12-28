@@ -402,6 +402,11 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
   When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
   A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
+- **A member commits in an epoch that it left behind, on the partitions that it had by then.**
+  A commit can be on its way while its member takes the next epoch of its group.
+  As a broker of Kafka does, the broker keeps the epoch in which a member was given each partition that it has or still has to give up, and takes an `OffsetCommit` in an older epoch of the member when that epoch is not before the one of any partition that it names.
+  One partition that the member was given later, or does not have, refuses the whole commit with `STALE_MEMBER_EPOCH`, and with `ILLEGAL_GENERATION` for a member of the classic protocol, and so does an epoch that the member has not reached.
+  A static member that leaves for now has its partitions from epoch 0 when it comes back, so a commit under its old member ID is refused.
 - **A call waits on the clock of the broker.**
   A Fetch waits for its minimum of bytes for as long as it says.
   A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.

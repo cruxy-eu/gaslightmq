@@ -8,7 +8,7 @@
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{HeartbeatRequest, JoinGroupResponse, SyncGroupRequest, SyncGroupResponse};
-use gaslightmq_world::{Assignment, ClassicJoin, ConsumerGroup, ConsumerMember, Group, MemberState, World};
+use gaslightmq_world::{ClassicJoin, ConsumerGroup, ConsumerMember, Group, MemberState, World};
 
 use crate::answer::Settled;
 use crate::arrived::Arrived;
@@ -35,8 +35,9 @@ pub(crate) fn hosts_classic_members(world: &World, id: &GroupId) -> bool {
 enum Known {
     New,
     Member(Box<ConsumerMember>),
-    /// A static member that joins under a new member ID takes the partitions of the member that its instance had.
-    Replaces(MemberId, Assignment),
+    /// A static member that joins under a new member ID takes the partitions of the member that its instance had,
+    /// each from the epoch in which that member was given it.
+    Replaces(MemberId, Box<ConsumerMember>),
 }
 
 impl GroupCoordinator {
@@ -89,8 +90,8 @@ impl GroupCoordinator {
             Some(instance) => match (group.static_member(instance).cloned(), unknown) {
                 (None, true) => Known::New,
                 (Some(old), true) => {
-                    let assigned = group.members.get(&old).map_or_default(|old| old.assigned.clone());
-                    Known::Replaces(old, assigned)
+                    let replaced = group.members.get(&old).cloned().unwrap_or_default();
+                    Known::Replaces(old, Box::new(replaced))
                 }
                 (None, false) => return refuse(ErrorCode::UNKNOWN_MEMBER_ID),
                 (Some(old), false) if old != member_id => return refuse(ErrorCode::FENCED_INSTANCE_ID),
@@ -111,11 +112,12 @@ impl GroupCoordinator {
         let (existing, replaced) = match known {
             Known::New => (None, false),
             Known::Member(existing) => (Some(*existing), false),
-            Known::Replaces(old, assigned) => {
+            Known::Replaces(old, replaced) => {
                 group.members.remove(&old);
                 run.forget_member(&old);
                 let fresh = ConsumerMember {
-                    assigned,
+                    assigned: replaced.assigned,
+                    assignment_epochs: replaced.assignment_epochs,
                     ..ConsumerMember::default()
                 };
                 (Some(fresh), true)

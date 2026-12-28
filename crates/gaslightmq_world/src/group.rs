@@ -340,6 +340,9 @@ pub struct ConsumerMember {
     pub assigned: Assignment,
     /// The partitions that the member has to give up before it takes its next epoch.
     pub pending_revocation: Assignment,
+    /// The epoch in which the member was given each partition that it has, or still has to give up.
+    /// A commit in an epoch that the member left behind is taken for a partition that it was given by then.
+    pub assignment_epochs: BTreeMap<(TopicId, PartitionNumber), MemberEpoch>,
     /// The partitions that the target assignment of the group gives the member.
     pub target: Assignment,
     /// What a member of the classic protocol joined with, or `None` for a member of the consumer protocol.
@@ -359,6 +362,16 @@ impl ConsumerMember {
     /// Whether the member speaks the classic protocol: `JoinGroup`, `SyncGroup` and `Heartbeat`.
     pub fn uses_classic_protocol(&self) -> bool {
         self.classic.is_some()
+    }
+
+    /// The epoch in which the member was given `partition` of `topic`, or `None` for a partition that it does not
+    /// have and does not still have to give up.
+    pub fn assigned_in(&self, topic: TopicId, partition: PartitionNumber) -> Option<MemberEpoch> {
+        if self.assigned.contains(topic, partition) || self.pending_revocation.contains(topic, partition) {
+            self.assignment_epochs.get(&(topic, partition)).copied()
+        } else {
+            None
+        }
     }
 
     /// Whether the member has every partition of the target assignment of `epoch`, in that epoch.
