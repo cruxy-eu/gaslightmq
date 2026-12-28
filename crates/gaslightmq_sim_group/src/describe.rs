@@ -13,9 +13,10 @@ use crate::arrived::Arrived;
 use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::response::{code, text};
 
-/// The operations that a client may do on a group of a cluster without an authorizer: `READ`, `DELETE` and
-/// `DESCRIBE`, as the bits of Kafka's `AclOperation` codes 3, 6 and 8.
-pub(crate) const GROUP_OPERATIONS: i32 = (1 << 3) | (1 << 6) | (1 << 8);
+/// The operations that a client may do on a group of a cluster without an authorizer: `READ`, `DELETE`, `DESCRIBE`,
+/// `DESCRIBE_CONFIGS` and `ALTER_CONFIGS`, as the bits of Kafka's `AclOperation` codes 3, 6, 8, 10 and 11.
+/// They are the operations that Kafka's `AclEntry.supportedOperations` has for a group.
+pub(crate) const GROUP_OPERATIONS: i32 = (1 << 3) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 11);
 
 /// What `DescribeGroups` writes when nobody asked for the authorized operations: Kafka's `Integer.MIN_VALUE`.
 pub(crate) const OPERATIONS_NOT_ASKED: i32 = i32::MIN;
