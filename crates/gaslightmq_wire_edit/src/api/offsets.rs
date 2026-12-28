@@ -207,16 +207,16 @@ partition!(OffsetDeleteResponsePartition, partition_index, error_code);
 impl Editable for TxnOffsetCommitRequest {
     fn retain_parts(&mut self, _version: i16, keep: &mut Keep<'_>) {
         self.topics.retain_mut(|topic| {
-            keep.partitions(TopicKey::named(&topic.name), &mut topic.partitions, |partition| {
-                partition.partition_index
-            })
+            let asked = TopicKey::new(&topic.name, topic.topic_id.into_bytes());
+            keep.partitions(asked, &mut topic.partitions, |partition| partition.partition_index)
         });
     }
 
     fn failed(&self, _version: i16, verdict: &Verdict<'_>) -> TxnOffsetCommitResponse {
         let topics = self.topics.iter().filter_map(|topic| {
+            let asked = TopicKey::new(&topic.name, topic.topic_id.into_bytes());
             let indexes = topic.partitions.iter().map(|partition| partition.partition_index);
-            let partitions = verdict.partitions(TopicKey::named(&topic.name), indexes, |index, error_code| {
+            let partitions = verdict.partitions(asked, indexes, |index, error_code| {
                 TxnOffsetCommitResponsePartition::default()
                     .with_partition_index(index)
                     .with_error_code(error_code)
@@ -224,6 +224,7 @@ impl Editable for TxnOffsetCommitRequest {
             Some(
                 TxnOffsetCommitResponseTopic::default()
                     .with_name(topic.name.clone())
+                    .with_topic_id(topic.topic_id)
                     .with_partitions(partitions),
             )
         });
@@ -236,7 +237,7 @@ impl Editable for TxnOffsetCommitRequest {
 response!(TxnOffsetCommitResponse, topics);
 topic!(
     TxnOffsetCommitResponseTopic,
-    |topic| TopicKey::named(&topic.name),
+    |topic| TopicKey::new(&topic.name, topic.topic_id.into_bytes()),
     partitions
 );
 partition!(TxnOffsetCommitResponsePartition, partition_index, error_code);
