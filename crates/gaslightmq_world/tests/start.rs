@@ -391,6 +391,39 @@ fn brokers_that_kafka_would_not_start_start_no_world_in_whatever_order_their_pro
              (-1) or, greater than or equal to 1"
         )
     );
+    // Each of the two lags is a value that Kafka takes, and a record cannot wait longer than it may: no broker
+    // starts with them, also in a cluster without a topic.
+    let lags = Some(WorldStartError::InvalidTopicDefaults {
+        error: TopicDefaultsStartError::CompactionLags { min: 9, max: 3 },
+    });
+    assert_eq!(
+        started([
+            ("log.cleaner.min.compaction.lag.ms", "9"),
+            ("log.cleaner.max.compaction.lag.ms", "3")
+        ])?,
+        lags
+    );
+    assert_eq!(
+        started([
+            ("log.cleaner.max.compaction.lag.ms", "3"),
+            ("log.cleaner.min.compaction.lag.ms", "9")
+        ])?,
+        lags
+    );
+    assert_eq!(
+        started([
+            ("log.cleaner.min.compaction.lag.ms", "3"),
+            ("log.cleaner.max.compaction.lag.ms", "3")
+        ])?,
+        None
+    );
+    assert_eq!(
+        lags.map(|error| error.to_string()).as_deref(),
+        Some(
+            "the brokers cannot set that for their topics: conflict topic config setting min.compaction.lag.ms (9) > \
+             max.compaction.lag.ms (3)"
+        )
+    );
     Ok(())
 }
 

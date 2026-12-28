@@ -515,7 +515,8 @@ A topic that does not set `retention.ms` takes `log.retention.ms` of its brokers
 So a topic whose brokers set `log.retention.hours` alone takes its retention from there, and the answer names no property that it falls back to, and says that nobody set the value.
 The world definition sets such a property of a broker in its `configs`, under the name that Kafka gives it.
 A World starts with the values that a broker of Kafka starts with, and refuses the others in Kafka's words:
-a `log.roll.ms` below 1, a `log.roll.jitter.ms` below 0, a retention of no time at all, and a flush interval below 0.
+a `log.roll.ms` below 1, a `log.roll.jitter.ms` below 0, a retention of no time at all,
+a `log.cleaner.min.compaction.lag.ms` above `log.cleaner.max.compaction.lag.ms`, and a flush interval below 0.
 Kafka reads every property and then requires that of the value that counts.
 So `log.retention.hours` may be 0 beside a `log.retention.ms` that is not, in whatever order a definition writes the two.
 The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
