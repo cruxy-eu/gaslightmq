@@ -9,7 +9,7 @@ use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
     ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicConfigs,
-    TopicConfigsConflict, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
+    TopicConfigsConflict, TopicDefaultsStartError, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
 };
 
 /// The ID of the cluster of the empty World, which follows from the seed 0 and the empty name.
@@ -348,6 +348,49 @@ fn a_start_that_does_not_fit_starts_no_world() -> anyhow::Result<()> {
         World::new(WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(orders_topic()?).with_topic(orders_topic()?)),
         Err(WorldStartError::DuplicateTopic { topic }) if topic == orders
     ));
+    Ok(())
+}
+
+#[test]
+fn brokers_that_kafka_would_not_start_start_no_world_in_whatever_order_their_properties_were_set() -> anyhow::Result<()>
+{
+    let started = |sets: [(&str, &str); 2]| -> anyhow::Result<Option<WorldStartError>> {
+        let mut configs = ClusterConfigs::default();
+        for (name, value) in sets {
+            configs.topic_defaults.set(name, value)?;
+        }
+        let start = WorldStart::new(ClusterId::from_bytes([7; 16])).with_configs(configs);
+        Ok(World::new(start).err())
+    };
+    let no_retention = Some(WorldStartError::InvalidTopicDefaults {
+        error: TopicDefaultsStartError::NoRetention,
+    });
+
+    // Kafka reads every property, and then requires its retention of the one that counts: the hours do not count
+    // behind the milliseconds, and the minutes count before the hours.
+    assert_eq!(
+        started([("log.retention.hours", "0"), ("log.retention.ms", "1000")])?,
+        None
+    );
+    assert_eq!(
+        started([("log.retention.ms", "1000"), ("log.retention.hours", "0")])?,
+        None
+    );
+    assert_eq!(
+        started([("log.retention.minutes", "0"), ("log.retention.hours", "24")])?,
+        no_retention
+    );
+    assert_eq!(
+        started([("log.retention.hours", "24"), ("log.retention.minutes", "0")])?,
+        no_retention
+    );
+    assert_eq!(
+        no_retention.map(|error| error.to_string()).as_deref(),
+        Some(
+            "the brokers cannot set that for their topics: requirement failed: log.retention.ms must be unlimited \
+             (-1) or, greater than or equal to 1"
+        )
+    );
     Ok(())
 }
 

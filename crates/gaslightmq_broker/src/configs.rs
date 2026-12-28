@@ -10,7 +10,7 @@ use gaslightmq_wire::messages::describe_configs_response::{
 use gaslightmq_wire::messages::{DescribeConfigsRequest, DescribeConfigsResponse};
 use gaslightmq_wire::{Request, Response, ResponseError};
 use gaslightmq_world::{
-    ClusterConfigs, ClusterProperty, ConfigSource, ConfigType, ConsumerAssignor, TopicProperty, int_of,
+    BrokerResourceName, ClusterConfigs, ClusterProperty, ConfigSource, ConfigType, ConsumerAssignor, TopicProperty,
 };
 
 use crate::answer::Unanswered;
@@ -552,10 +552,11 @@ fn invalid_request(message: impl Into<String>) -> Refusal {
     Refusal::new(ResponseError::InvalidRequest, message)
 }
 
-/// The broker that `name` names, as Kafka reads the name of a resource of a broker: a whole number, in the digits
-/// of any script.
+/// The broker that `name` names, as Kafka reads the name of a resource that is a broker.
 fn broker_named(name: &str) -> Result<i32, Refusal> {
-    int_of(name).ok_or_else(|| invalid_request(format!("Broker id must be an integer, but it is: {name}")))
+    BrokerResourceName::new(name)
+        .map(BrokerResourceName::id)
+        .map_err(|error| invalid_request(error.to_string()))
 }
 
 impl Broker {

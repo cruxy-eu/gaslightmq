@@ -79,6 +79,11 @@ impl World {
         if ids.is_empty() {
             return Err(WorldStartError::NoNode);
         }
+        // A broker of Kafka checks its own properties when it starts, before it has a topic.
+        configs
+            .topic_defaults
+            .check_start()
+            .map_err(|error| WorldStartError::InvalidTopicDefaults { error })?;
         let mut world = World {
             cluster_id,
             seed,

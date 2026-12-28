@@ -8,7 +8,7 @@ use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_virtual_log::Seed;
 
-use crate::config::{ClusterConfigs, TopicConfigs, TopicConfigsConflict};
+use crate::config::{ClusterConfigs, TopicConfigs, TopicConfigsConflict, TopicDefaultsStartError};
 use crate::log::StoredBatch;
 
 /// The instant at which the clock of a World starts when its definition names none: `2026-01-01T00:00:00Z`.
@@ -236,6 +236,9 @@ pub enum WorldStartError {
         replication: NonZeroU32,
         nodes: usize,
     },
+    /// No broker of Kafka starts with what the brokers set for their topics.
+    #[error("the brokers cannot set that for their topics: {error}")]
+    InvalidTopicDefaults { error: TopicDefaultsStartError },
     /// The properties of a topic do not go together, or not with those of the cluster: what Kafka refuses a new
     /// topic for when it has read every value.
     #[error("topic {topic} cannot have its properties: {error}")]

@@ -246,8 +246,8 @@ pub struct TopicDefaults {
 }
 
 impl TopicDefaults {
-    /// Sets the property of a broker of that name to `value`, as Kafka writes the value, with the checks of Kafka:
-    /// what a broker takes for the property, and what it requires of its properties together when it starts.
+    /// Sets the property of a broker of that name to `value`, as Kafka writes the value, with the checks of Kafka for
+    /// one property.
     ///
     /// ```
     /// use gaslightmq_world::{TopicDefaults, TopicDefaultsError};
@@ -259,18 +259,14 @@ impl TopicDefaults {
     ///     defaults.set("log.roll.hours", "0").map_err(|error| error.to_string()),
     ///     Err("Invalid value 0 for configuration log.roll.hours: Value must be at least 1".to_owned()),
     /// );
-    /// assert_eq!(
-    ///     defaults.set("log.roll.ms", "0").map_err(|error| error.to_string()),
-    ///     Err("requirement failed: log.roll.ms must be greater than or equal to 1".to_owned()),
-    /// );
     /// # Ok::<(), TopicDefaultsError>(())
     /// ```
     ///
     /// # Errors
     ///
-    /// [`TopicDefaultsError::UnknownName`] for a name that is no such property,
-    /// [`TopicDefaultsError::NoStart`] for a value that no broker of Kafka starts with beside what the brokers set
-    /// already, and the other variants for a value that Kafka does not take. Nothing changes then.
+    /// [`TopicDefaultsError::UnknownName`] for a name that is no such property, and the other variants for a value
+    /// that Kafka does not take. Nothing changes then. What a broker of Kafka requires of its properties together
+    /// when it starts is not checked here: a World checks it when it starts, with every property set.
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), TopicDefaultsError> {
         let property = broker_property(name)
             .filter(|property| ![MESSAGE_MAX_BYTES, MIN_INSYNC_REPLICAS].contains(&property.name))
@@ -286,10 +282,7 @@ impl TopicDefaults {
                 },
                 Refused::EmptyElement => TopicDefaultsError::EmptyListElement { name: name.to_owned() },
             })?;
-        let mut set = self.clone();
-        set.written.insert(property.name, value.to_owned());
-        set.check_start()?;
-        *self = set;
+        self.written.insert(property.name, value.to_owned());
         Ok(())
     }
 
@@ -311,34 +304,26 @@ impl TopicDefaults {
 
     /// What a broker of Kafka 4.4 requires when it starts, of the values that its topics take from its properties.
     ///
-    /// It requires them of the value that counts: of `log.retention.hours` only when the brokers set neither
-    /// `log.retention.ms` nor `log.retention.minutes`.
-    fn check_start(&self) -> Result<(), TopicDefaultsError> {
-        let no_start = |reason: &str| TopicDefaultsError::NoStart {
-            reason: reason.to_owned(),
-        };
+    /// Kafka reads every property first, and requires each thing of the value that counts: of `log.retention.hours`
+    /// only when the brokers set neither `log.retention.ms` nor `log.retention.minutes`, in whatever order they
+    /// were set.
+    pub(crate) fn check_start(&self) -> Result<(), TopicDefaultsStartError> {
         if self.taken(SEGMENT_MS).is_some_and(|millis| millis < 1) {
-            return Err(no_start("log.roll.ms must be greater than or equal to 1"));
+            return Err(TopicDefaultsStartError::RollsTooSoon);
         }
         if self.taken(SEGMENT_JITTER_MS).is_some_and(|millis| millis < 0) {
-            return Err(no_start("log.roll.jitter.ms must be greater than or equal to 0"));
+            return Err(TopicDefaultsStartError::NegativeRollJitter);
         }
         // Less than no time is for ever, and no time at all is nothing that Kafka takes.
         if self.taken(RETENTION_MS) == Some(0) {
-            return Err(no_start(
-                "log.retention.ms must be unlimited (-1) or, greater than or equal to 1",
-            ));
+            return Err(TopicDefaultsStartError::NoRetention);
         }
-        // Kafka checks the interval as the `flush.ms` of a topic, and names that property.
+        // Kafka checks the interval as the `flush.ms` of a topic, when it builds the properties that a topic has
+        // by default.
         if let Some(millis) = self.taken(FLUSH_MS)
-            && let Some(flush) = definition(FLUSH_MS)
-            && let Err(Refused::Invalid { value, reason }) = flush.kind.read(flush.name, &millis.to_string())
+            && millis < 0
         {
-            return Err(TopicDefaultsError::InvalidValue {
-                name: flush.name.to_owned(),
-                value,
-                reason,
-            });
+            return Err(TopicDefaultsStartError::NegativeFlushInterval { millis });
         }
         Ok(())
     }
@@ -373,10 +358,28 @@ pub enum TopicDefaultsError {
     /// The value is a list with an element that is empty, as `delete,,compact` has one.
     #[error("Configuration '{name}' values must not be empty.")]
     EmptyListElement { name: String },
-    /// No broker of Kafka starts with the property set so, beside what the brokers set already. `reason` is what
-    /// Kafka requires, as Kafka says it: it names the property of milliseconds also for hours and minutes.
-    #[error("requirement failed: {reason}")]
-    NoStart { reason: String },
+}
+
+/// Why no broker of Kafka starts with what the brokers set for their topics, in the words of Kafka.
+///
+/// Kafka requires each thing of the value that counts, and names the property of milliseconds also where the value
+/// comes from the hours or the minutes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TopicDefaultsStartError {
+    /// A segment would roll after less than a millisecond: `log.roll.ms` is below 1.
+    #[error("requirement failed: log.roll.ms must be greater than or equal to 1")]
+    RollsTooSoon,
+    /// `log.roll.jitter.ms` is below 0.
+    #[error("requirement failed: log.roll.jitter.ms must be greater than or equal to 0")]
+    NegativeRollJitter,
+    /// The brokers keep a record for no time at all: `log.retention.ms` is 0, or the minutes or the hours that
+    /// count in its place.
+    #[error("requirement failed: log.retention.ms must be unlimited (-1) or, greater than or equal to 1")]
+    NoRetention,
+    /// A topic would flush after less than no time: `log.flush.interval.ms` is below 0, or
+    /// `log.flush.scheduler.interval.ms` that counts in its place. Kafka names the property of the topic.
+    #[error("Invalid value {millis} for configuration flush.ms: Value must be at least 0")]
+    NegativeFlushInterval { millis: i64 },
 }
 
 /// An assignor that a broker of Kafka has built in for the consumer protocol, as `group.consumer.assignors` names it.
@@ -1194,49 +1197,74 @@ mod tests {
     }
 
     #[test]
-    fn the_brokers_set_nothing_that_no_broker_of_kafka_starts_with() {
-        let refused = |sets: &[(&str, &str)]| {
+    fn no_broker_of_kafka_starts_with_what_kafka_requires_otherwise_in_whatever_order_it_was_set() {
+        let start = |sets: &[(&str, &str)]| {
             let mut defaults = TopicDefaults::default();
-            let refused = sets
-                .iter()
-                .find_map(|(name, value)| defaults.set(name, value).err())
-                .map(|error| error.to_string());
-            (refused, defaults.written().count())
+            for (name, value) in sets {
+                defaults
+                    .set(name, value)
+                    .expect("a value that Kafka takes for the property");
+            }
+            defaults.check_start()
         };
-        let no_start = |reason: &str| Some(format!("requirement failed: {reason}"));
-        let roll = no_start("log.roll.ms must be greater than or equal to 1");
-        let jitter = no_start("log.roll.jitter.ms must be greater than or equal to 0");
-        let retention = no_start("log.retention.ms must be unlimited (-1) or, greater than or equal to 1");
+        let no_retention = Err(TopicDefaultsStartError::NoRetention);
 
-        assert_eq!(refused(&[("log.roll.ms", "0")]), (roll, 0));
-        assert_eq!(refused(&[("log.roll.ms", "1")]), (None, 1));
-        assert_eq!(refused(&[("log.roll.jitter.ms", "-1")]), (jitter, 0));
-        assert_eq!(refused(&[("log.roll.jitter.ms", "0")]), (None, 1));
-        assert_eq!(refused(&[("log.retention.ms", "0")]), (retention.clone(), 0));
-        assert_eq!(refused(&[("log.retention.minutes", "0")]), (retention.clone(), 0));
-        assert_eq!(refused(&[("log.retention.hours", "0")]), (retention.clone(), 0));
-        // Less than no time is for ever.
-        assert_eq!(refused(&[("log.retention.ms", "-5")]), (None, 1));
-        assert_eq!(refused(&[("log.retention.hours", "-5")]), (None, 1));
-        // The property that counts first decides: Kafka does not look at the hours behind the milliseconds.
+        assert_eq!(start(&[]), Ok(()));
         assert_eq!(
-            refused(&[("log.retention.ms", "1000"), ("log.retention.hours", "0")]),
-            (None, 2)
+            start(&[("log.roll.ms", "0")]),
+            Err(TopicDefaultsStartError::RollsTooSoon)
+        );
+        assert_eq!(start(&[("log.roll.ms", "1")]), Ok(()));
+        assert_eq!(
+            start(&[("log.roll.jitter.ms", "-1")]),
+            Err(TopicDefaultsStartError::NegativeRollJitter)
+        );
+        assert_eq!(start(&[("log.roll.jitter.ms", "0")]), Ok(()));
+        assert_eq!(start(&[("log.retention.ms", "0")]), no_retention);
+        assert_eq!(start(&[("log.retention.minutes", "0")]), no_retention);
+        assert_eq!(start(&[("log.retention.hours", "0")]), no_retention);
+        // Less than no time is for ever.
+        assert_eq!(start(&[("log.retention.ms", "-5")]), Ok(()));
+        assert_eq!(start(&[("log.retention.hours", "-5")]), Ok(()));
+        // The property that counts first decides, whichever was set first: Kafka does not look at the hours behind
+        // the milliseconds.
+        assert_eq!(
+            start(&[("log.retention.ms", "1000"), ("log.retention.hours", "0")]),
+            Ok(())
         );
         assert_eq!(
-            refused(&[("log.retention.hours", "24"), ("log.retention.minutes", "0")]),
-            (retention, 1)
+            start(&[("log.retention.hours", "0"), ("log.retention.ms", "1000")]),
+            Ok(())
+        );
+        assert_eq!(
+            start(&[("log.retention.hours", "24"), ("log.retention.minutes", "0")]),
+            no_retention
+        );
+        assert_eq!(
+            start(&[("log.retention.minutes", "0"), ("log.retention.hours", "24")]),
+            no_retention
         );
         // Kafka checks the interval of a flush as the `flush.ms` of a topic, and says so.
-        let flush = Some("Invalid value -1 for configuration flush.ms: Value must be at least 0".to_owned());
-        assert_eq!(refused(&[("log.flush.interval.ms", "-1")]), (flush.clone(), 0));
-        assert_eq!(refused(&[("log.flush.scheduler.interval.ms", "-1")]), (flush, 0));
+        let negative = Err(TopicDefaultsStartError::NegativeFlushInterval { millis: -1 });
+        assert_eq!(start(&[("log.flush.interval.ms", "-1")]), negative);
+        assert_eq!(start(&[("log.flush.scheduler.interval.ms", "-1")]), negative);
         assert_eq!(
-            refused(&[
+            start(&[
+                ("log.flush.scheduler.interval.ms", "-1"),
+                ("log.flush.interval.ms", "0")
+            ]),
+            Ok(())
+        );
+        assert_eq!(
+            start(&[
                 ("log.flush.interval.ms", "0"),
                 ("log.flush.scheduler.interval.ms", "-1")
             ]),
-            (None, 2)
+            Ok(())
+        );
+        assert_eq!(
+            negative.map_err(|error| error.to_string()),
+            Err("Invalid value -1 for configuration flush.ms: Value must be at least 0".to_owned())
         );
     }
 

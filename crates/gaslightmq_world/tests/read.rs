@@ -530,6 +530,42 @@ fn a_number_with_a_fraction_that_kafka_does_not_take_does_not_read() {
 }
 
 #[test]
+fn a_world_whose_brokers_kafka_would_not_start_does_not_read_in_whatever_order_it_writes_their_properties() {
+    let with_configs = |configs: &str| world(&format!("name: ledgers\nconfigs:\n{configs}"));
+    let no_retention = [
+        "configs: requirement failed: log.retention.ms must be unlimited (-1) or, greater than or \
+                         equal to 1",
+    ];
+
+    // The hours do not count behind the milliseconds, whichever the file writes first.
+    for read in [
+        "  log.retention.hours: 0\n  log.retention.ms: 1000\n",
+        "  log.retention.ms: 1000\n  log.retention.hours: 0\n",
+    ] {
+        assert!(with_configs(read).read(&WorldFiles::new()).is_ok(), "{read}");
+    }
+    // The minutes count before the hours, whichever the file writes first.
+    for unread in [
+        "  log.retention.hours: 24\n  log.retention.minutes: 0\n",
+        "  log.retention.minutes: 0\n  log.retention.hours: 24\n",
+    ] {
+        assert_eq!(
+            misfits(&with_configs(unread), &WorldFiles::new()),
+            no_retention,
+            "{unread}"
+        );
+    }
+    assert_eq!(
+        misfits(&with_configs("  log.roll.ms: 0\n"), &WorldFiles::new()),
+        ["configs: requirement failed: log.roll.ms must be greater than or equal to 1"]
+    );
+    assert_eq!(
+        misfits(&with_configs("  log.flush.interval.ms: -1\n"), &WorldFiles::new()),
+        ["configs: Invalid value -1 for configuration flush.ms: Value must be at least 0"]
+    );
+}
+
+#[test]
 fn a_topic_whose_properties_kafka_refuses_together_does_not_read() {
     // `payments` takes `min.compaction.lag.ms` from the brokers, as a new topic of Kafka does.
     let world = world(

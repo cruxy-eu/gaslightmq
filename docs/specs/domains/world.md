@@ -629,7 +629,7 @@ Its keys come in the order of this table when GaslightMQ [writes one](#saving-a-
 A key that the tables do not have is a [reading error](../architecture/storage.md#reading), and so is a property of the cluster that the broker neither acts on nor keeps for its topics.
 A topic takes every property of a topic of Kafka, as the broker takes it from a client: it acts on [three](../architecture/backends.md#the-configuration-of-a-simulated-cluster) and keeps the rest, and a name that Kafka does not know or a value that Kafka refuses is a reading error.
 So are values that Kafka refuses together, as it does for a new topic: `min.compaction.lag.ms` above `max.compaction.lag.ms`, counted with what the topic takes from the `configs` of the cluster, and `remote.storage.enable`.
-So is a property of a broker with a value that no broker of Kafka [starts with](../architecture/backends.md#the-configuration-of-a-simulated-cluster), such as a `log.roll.ms` of 0.
+So are properties of the brokers that no broker of Kafka [starts with](../architecture/backends.md#the-configuration-of-a-simulated-cluster), such as a `log.roll.ms` of 0, held against each other once all of them are read.
 A number with a fraction reads with or without quotes: `min.cleanable.dirty.ratio: 0.5`.
 A property that a definition sets is set, also when its value is the default.
 Kafka tells such a property from one that nobody set, so the definition keeps it, and GaslightMQ writes it again when it [writes the world](#saving-a-world).
