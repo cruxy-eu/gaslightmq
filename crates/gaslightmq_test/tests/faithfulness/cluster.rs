@@ -35,6 +35,10 @@ const ONLY_BROKER: i32 = 1;
 /// More replicas than a cluster of one broker can hold.
 const TOO_MANY_REPLICAS: i16 = 3;
 
+/// More partitions than the controller of Kafka creates or adds for one request: it takes 10,000 at most, beside
+/// the few that a topic of these tests has.
+const TOO_MANY_PARTITIONS_AT_ONCE: i32 = 20_000;
+
 /// The groups of the tests.
 const ANALYTICS: &str = "analytics-etl";
 const BILLING: &str = "billing";
@@ -320,6 +324,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
             CreateTopics::topic(&refused, 0, 1),
             CreateTopics::topic(&refused, 1, 0),
             CreateTopics::topic(&refused, 1, TOO_MANY_REPLICAS),
+            CreateTopics::topic(&refused, TOO_MANY_PARTITIONS_AT_ONCE, 1),
             CreateTopics::topic_with_config(&refused, NO_SUCH_PROPERTY, "1"),
             CreateTopics::topic_with_config(&refused, "max.message.bytes", "many"),
             CreateTopics::topic_with_config(&refused, "min.insync.replicas", "0"),
@@ -447,6 +452,9 @@ async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::R
         both.ask(version, &CreatePartitions::to(&grown, 2)).await;
         both.ask(version, &CreatePartitions::to(&grown, 0)).await;
         both.ask(version, &CreatePartitions::to(NO_SUCH_TOPIC, 3)).await;
+        // More partitions than one request adds.
+        both.ask(version, &CreatePartitions::to(&grown, TOO_MANY_PARTITIONS_AT_ONCE))
+            .await;
         // The new partitions go where the request puts them: one list of brokers for each new partition.
         both.ask(version, &CreatePartitions::to_on(&grown, 4, &[&[ONLY_BROKER]]))
             .await;

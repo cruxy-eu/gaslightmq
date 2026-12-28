@@ -385,6 +385,9 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   Kafka names one only when `replica.selector.class` is set, which the broker does not have, and `client.rack` changes nothing without it.
   Below version 11, and on a node without a replica, a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`.
   A replica that fell out of sync refuses the same way: a World holds one log for a partition, so it cannot serve what a lagging replica of Kafka would, up to the high watermark that it last heard of.
+- **One request creates no more than 10,000 partitions.**
+  The controller of Kafka refuses a `CreateTopics` whose topics ask for more partitions between them, and a `CreatePartitions` that adds more, with `POLICY_VIOLATION` for every topic of the request.
+  The broker does the same. No property of Kafka changes that number, so the broker has none for it.
 - **Records are record batches of the current format.**
   The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
   Before it appends, it checks what a broker of Kafka checks, in the order of Kafka:

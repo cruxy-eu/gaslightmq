@@ -34,6 +34,13 @@ const DUPLICATE_TOPIC_ID: &str = "Duplicate topic id.";
 /// What a `CreateTopics` and a `CreatePartitions` write for a number that the client leaves to the cluster.
 const BY_DEFAULT: i32 = -1;
 
+/// The most partitions that one `CreateTopics` creates, and that one `CreatePartitions` adds: the
+/// `MAX_PARTITIONS_PER_BATCH` of the controller of Kafka, which no property of a broker changes.
+const MAX_PARTITIONS_PER_REQUEST: u64 = 10_000;
+/// What Kafka says of a `CreateTopics` and of a `CreatePartitions` that ask for more.
+const TOO_MANY_PARTITIONS: &str = "Excessively large number of partitions per request.";
+const TOO_MANY_ADDITIONAL_PARTITIONS: &str = "Excessively large number of additional partitions per request.";
+
 /// Kafka's answer to a request that it does not carry out, with what it says.
 #[derive(Debug)]
 pub(crate) struct Refusal {
@@ -141,6 +148,34 @@ impl Broker {
                 .with_error_code(refusal.code())
                 .with_error_message(refusal.wire_message())
         };
+        // Kafka holds the partitions that the whole request asks for against the most that one request creates,
+        // before it reads a topic: its `validateTotalNumberOfPartitions`. It counts what each topic asks for,
+        // whatever else is wrong with the topic, and refuses every topic of the request alike.
+        let by_default = u64::from(self.world().configs().num_partitions.value());
+        let wanted = asked
+            .topics
+            .iter()
+            .filter(|topic| !twice.contains(&topic.name.0.as_str()))
+            .map(|topic| {
+                if !topic.assignments.is_empty() {
+                    u64::try_from(topic.assignments.len()).unwrap_or(u64::MAX)
+                } else if topic.num_partitions == BY_DEFAULT {
+                    by_default
+                } else {
+                    u64::try_from(topic.num_partitions).unwrap_or(0)
+                }
+            })
+            .fold(0, u64::saturating_add);
+        if wanted > MAX_PARTITIONS_PER_REQUEST {
+            let too_many = Refusal::new(ResponseError::PolicyViolation, TOO_MANY_PARTITIONS);
+            let topics = asked
+                .topics
+                .iter()
+                .map(|topic| refused(&topic.name, &too_many))
+                .collect();
+            let body = CreateTopicsResponse::default().with_topics(topics);
+            return request.response(&body).map_err(Unanswered::not_built);
+        }
         let mut topics: Vec<CreatableTopicResult> = Vec::new();
         for topic in &asked.topics {
             if twice.contains(&topic.name.0.as_str()) {
@@ -260,7 +295,8 @@ impl Broker {
                     "Number of partitions was set to an invalid non-positive value.",
                 ));
             }
-            // More partitions than Kafka numbers: Kafka has no text for it, so the broker says it in its own words.
+            // Kafka numbers every count that gets here: a request that asks for more partitions than
+            // `MAX_PARTITIONS_PER_REQUEST` was refused before.
             count => Some(
                 u32::try_from(count)
                     .ok()
@@ -495,6 +531,32 @@ impl Broker {
                     .with_error_message(refusal.wire_message()),
             }
         };
+        // Kafka holds the partitions that the whole request adds against the most that one request adds, before it
+        // reads a topic: its `validateTotalNumberOfPartitions`. It counts what each topic that the cluster has gets
+        // more than it has, and refuses every topic of the request alike.
+        let additional = asked
+            .topics
+            .iter()
+            .filter(|topic| !twice.contains(&topic.name.0.as_str()))
+            .filter_map(|topic| {
+                let name = TopicName::new(topic.name.0.as_str()).ok()?;
+                let current = self.world().topic(&name)?.partitions().len();
+                usize::try_from(topic.count).ok()?.checked_sub(current)
+            })
+            .map(|more| u64::try_from(more).unwrap_or(u64::MAX))
+            .fold(0, u64::saturating_add);
+        if additional > MAX_PARTITIONS_PER_REQUEST {
+            let results = asked
+                .topics
+                .iter()
+                .map(|topic| {
+                    let too_many = Refusal::new(ResponseError::PolicyViolation, TOO_MANY_ADDITIONAL_PARTITIONS);
+                    result(&topic.name, Err(too_many))
+                })
+                .collect();
+            let body = CreatePartitionsResponse::default().with_results(results);
+            return request.response(&body).map_err(Unanswered::not_built);
+        }
         let mut results: Vec<CreatePartitionsTopicResult> = twice
             .iter()
             .map(|name| {
@@ -577,7 +639,8 @@ impl Broker {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        // More partitions than Kafka numbers: Kafka has no text for it, so the World says it in its own words.
+        // Kafka numbers every count that gets here: a request that adds more partitions than
+        // `MAX_PARTITIONS_PER_REQUEST` was refused before.
         let count = u32::try_from(count)
             .ok()
             .and_then(|count| PartitionCount::new(count).ok())

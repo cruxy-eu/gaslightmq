@@ -23,6 +23,8 @@ use gaslightmq_world::{ClusterConfigs, World, WorldStart};
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const CONNECTION: ConnectionNumber = ConnectionNumber::new(1);
+/// The most partitions that one request creates or adds in Kafka: the `MAX_PARTITIONS_PER_BATCH` of its controller.
+const MOST_PARTITIONS_OF_A_REQUEST: i32 = 10_000;
 
 /// The leader and the replicas of each partition of a topic.
 type Leaders = Vec<(i32, Vec<i32>)>;
@@ -673,6 +675,63 @@ fn partitions_that_kafka_does_not_add_are_refused_in_the_words_of_kafka() -> any
         ),
     ];
     assert_eq!(said, expected.map(|(code, message)| (code, Some(message.to_owned()))));
+    Ok(())
+}
+
+#[test]
+fn a_request_for_more_partitions_than_kafka_creates_at_once_is_refused_for_each_of_its_topics() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let policy_violation = ResponseError::PolicyViolation.code();
+
+    // Two topics ask for one partition more than one request creates, between them: Kafka refuses both, also the
+    // one that asks for few.
+    let create = CreateTopicsRequest::default().with_topics(vec![
+        creatable("orders", MOST_PARTITIONS_OF_A_REQUEST, 1),
+        creatable("refunds", 1, 1),
+    ]);
+    let (created, changed): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::FIRST, 7, &create)?;
+    assert!(!changed);
+    assert_eq!(
+        refusals(&created),
+        [(
+            policy_violation,
+            Some("Excessively large number of partitions per request.")
+        ); 2]
+    );
+
+    // As many partitions as one request creates are created.
+    let create = CreateTopicsRequest::default().with_topics(vec![
+        creatable("orders", MOST_PARTITIONS_OF_A_REQUEST - 1, 1),
+        creatable("refunds", 1, 1),
+    ]);
+    let (created, changed): (CreateTopicsResponse, bool) = ask(&mut broker, CallId::new(2)?, 7, &create)?;
+    assert!(changed);
+    assert_eq!(refusals(&created), [(0, None); 2]);
+
+    // A request adds no more partitions than one request creates either: one more than that is refused for both
+    // topics, also for the one that grows by one.
+    let grow = CreatePartitionsRequest::default().with_topics(vec![
+        CreatePartitionsTopic::default()
+            .with_name(name("orders"))
+            .with_count(MOST_PARTITIONS_OF_A_REQUEST),
+        CreatePartitionsTopic::default()
+            .with_name(name("refunds"))
+            .with_count(1 + MOST_PARTITIONS_OF_A_REQUEST),
+    ]);
+    let (grown, changed): (CreatePartitionsResponse, bool) = ask(&mut broker, CallId::new(3)?, 3, &grow)?;
+    assert!(!changed);
+    let said: Vec<(i16, Option<&str>)> = grown
+        .results
+        .iter()
+        .map(|topic| (topic.error_code, topic.error_message.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        [(
+            policy_violation,
+            Some("Excessively large number of additional partitions per request.")
+        ); 2]
+    );
     Ok(())
 }
 
