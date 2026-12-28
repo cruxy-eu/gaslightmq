@@ -561,8 +561,16 @@ impl World {
     ///
     /// Kafka takes the empty group ID for offsets, as the clients from before groups used it, and lets no member
     /// join under it. `None` while no client named it.
+    ///
+    /// No incident names it. Its coordinator moves when its node goes down with failover, to the node that the
+    /// coordinator of any group moves to.
     pub fn unnamed_group(&self) -> Option<&Group> {
         self.unnamed_group.as_ref()
+    }
+
+    /// The group without a name, to move its coordinator.
+    pub(crate) fn unnamed_group_mut(&mut self) -> Option<&mut Group> {
+        self.unnamed_group.as_mut()
     }
 
     /// The group without a name, which the World adds when no client named it before.

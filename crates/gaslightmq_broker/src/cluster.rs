@@ -435,7 +435,8 @@ impl Broker {
 
     /// The coordinator of a key, as the World holds it.
     ///
-    /// The first request that names a group gives it a coordinator, by the rule with which Kafka picks one.
+    /// The first request that names a group gives it a coordinator, by the rule with which Kafka picks one, and so
+    /// does the first that names the empty group ID.
     /// A coordinator that is down, or that clients cannot reach yet, is not available.
     fn coordinator_of(&mut self, key: &str, key_type: i8) -> Coordinator {
         let answer = Coordinator::default()
@@ -457,12 +458,20 @@ impl Broker {
                 return refused(ResponseError::InvalidRequest, INVALID_REQUEST);
             }
         }
-        let Ok(group) = GroupId::new(key) else {
-            return refused(ResponseError::InvalidRequest, "a group ID has at least one byte");
-        };
-        let coordinator = match self.world().group(&group) {
-            Some(known) => known.coordinator(),
-            None => self.world_mut().group_or_insert(&group).coordinator(),
+        let coordinator = if key.is_empty() {
+            // The empty group ID, under which clients keep offsets, has a coordinator as every group has.
+            self.world_mut().unnamed_group_or_insert().coordinator()
+        } else {
+            let Ok(group) = GroupId::new(key) else {
+                return refused(
+                    ResponseError::InvalidRequest,
+                    "a group ID is no longer than Kafka writes one",
+                );
+            };
+            match self.world().group(&group) {
+                Some(known) => known.coordinator(),
+                None => self.world_mut().group_or_insert(&group).coordinator(),
+            }
         };
         match self.node_address(coordinator) {
             Some(address) => answer

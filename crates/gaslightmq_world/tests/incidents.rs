@@ -10,7 +10,7 @@ use gaslightmq_clock::{Instant, UtcInstant};
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClassicGroup, ClassicGroupState, ClassicMember, CommittedOffset, ConsumerGroup, ConsumerMember, EpochStart,
+    ClassicGroup, ClassicGroupState, ClassicMember, CommittedOffset, ConsumerGroup, ConsumerMember, EpochStart, Group,
     GroupEpoch, GroupMembers, ImpossibleIncident, NodeState, Stretch, TopicRecords, TopicStart, World, WorldStart,
 };
 
@@ -242,6 +242,39 @@ fn a_broker_that_goes_down_with_failover_hands_over_its_partitions_and_groups() 
         .group(&"payments".parse()?)
         .ok_or_else(|| anyhow::anyhow!("payments"))?;
     assert_eq!(payments.coordinator(), b1);
+    Ok(())
+}
+
+#[test]
+fn the_offsets_under_the_empty_group_id_fail_over_with_their_node() -> anyhow::Result<()> {
+    let [b1, b2] = [1, 2].map(BrokerId::from);
+    let two_nodes = || World::new(WorldStart::new(CLUSTER).with_nodes([b1, b2]));
+
+    // Kafka's hash of the empty group ID picks the first node for the offsets that clients keep under it.
+    let mut world = two_nodes()?;
+    assert_eq!(world.unnamed_group_or_insert().coordinator(), b1);
+    let applied = world.apply(
+        Incident::BrokerGoesDown {
+            broker: b1,
+            failover: true,
+        },
+        Instant::ZERO,
+    )?;
+    // No incident names them: they move with their node, to the next live one.
+    assert!(applied.consequences().is_empty(), "{applied:?}");
+    assert_eq!(world.unnamed_group().map(Group::coordinator), Some(b2));
+
+    // Without failover they stay with the node that is down.
+    let mut world = two_nodes()?;
+    world.unnamed_group_or_insert();
+    world.apply(
+        Incident::BrokerGoesDown {
+            broker: b1,
+            failover: false,
+        },
+        Instant::ZERO,
+    )?;
+    assert_eq!(world.unnamed_group().map(Group::coordinator), Some(b1));
     Ok(())
 }
 

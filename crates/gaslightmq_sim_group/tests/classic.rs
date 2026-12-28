@@ -19,9 +19,9 @@ use gaslightmq_wire::messages::offset_commit_request::{OffsetCommitRequestPartit
 use gaslightmq_wire::messages::offset_fetch_request::{OffsetFetchRequestGroup, OffsetFetchRequestTopics};
 use gaslightmq_wire::messages::sync_group_request::SyncGroupRequestAssignment;
 use gaslightmq_wire::messages::{
-    DescribeGroupsRequest, DescribeGroupsResponse, GroupId as WireGroupId, HeartbeatRequest, JoinGroupRequest,
-    JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetCommitResponse,
-    OffsetFetchRequest, SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
+    DeleteGroupsRequest, DescribeGroupsRequest, DescribeGroupsResponse, GroupId as WireGroupId, HeartbeatRequest,
+    JoinGroupRequest, JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest,
+    OffsetCommitResponse, OffsetFetchRequest, SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Api, Response};
@@ -38,6 +38,7 @@ const COMMIT_VERSION: i16 = 9;
 const FETCH_VERSION: i16 = 9;
 const DESCRIBE_VERSION: i16 = 6;
 const LIST_VERSION: i16 = 5;
+const DELETE_VERSION: i16 = 2;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `group.initial.rebalance.delay.ms` of a World that sets none.
@@ -1144,6 +1145,95 @@ fn a_client_that_names_no_group_commits_and_fetches_its_offsets() -> anyhow::Res
         world.groups().is_empty(),
         "the offsets are those of no group with an ID"
     );
+    Ok(())
+}
+
+#[test]
+fn the_group_of_the_empty_group_id_is_described_listed_and_deleted_as_any_other() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER)
+        .with_nodes([BrokerId::from(1), BrokerId::from(2)])
+        .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    // Kafka's hash of the empty group ID is 0: the first node coordinates it.
+    let describe_at = Arrived {
+        node: BrokerId::from(1),
+        version: DESCRIBE_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let elsewhere = Arrived {
+        node: BrokerId::from(2),
+        ..describe_at.clone()
+    };
+    let describe = DescribeGroupsRequest::default().with_groups(vec![WireGroupId(text(NO_GROUP))]);
+    let delete = DeleteGroupsRequest::default().with_groups_names(vec![WireGroupId(text(NO_GROUP))]);
+    let delete_at = Arrived {
+        version: DELETE_VERSION,
+        ..describe_at.clone()
+    };
+    let list_at = Arrived {
+        version: LIST_VERSION,
+        ..describe_at.clone()
+    };
+
+    // Until a client commits an offset under it, the group is not there, in the words of Kafka for any group.
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(
+        response.groups,
+        [DescribedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_error_code(ErrorCode::GROUP_ID_NOT_FOUND.value())
+            .with_error_message(Some(StrBytes::from_static_str("Group  not found.")))
+            .with_group_state(StrBytes::from_static_str("Dead"))]
+    );
+    let response = coordinator.delete_groups(&mut world, &delete_at, &delete).response;
+    assert_eq!(response.results[0].error_code, ErrorCode::GROUP_ID_NOT_FOUND.value());
+    assert_eq!(
+        coordinator
+            .list_groups(&world, &list_at, &ListGroupsRequest::default())
+            .groups,
+        []
+    );
+
+    let commit_at = Arrived {
+        version: COMMIT_VERSION,
+        ..describe_at.clone()
+    };
+    let commit = commit_outside_a_group(NO_GROUP, 42, COMMITTED_METADATA);
+    assert_eq!(
+        coordinator.commit_offsets(&mut world, &commit_at, &commit).topics[0].partitions[0].error_code,
+        0
+    );
+
+    // Now it is an empty group without a protocol, on the node that coordinates it.
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(
+        response.groups,
+        [DescribedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_group_state(StrBytes::from_static_str("Empty"))]
+    );
+    let response = coordinator.describe_groups(&mut world, &elsewhere, &describe);
+    assert_eq!(response.groups[0].error_code, ErrorCode::NOT_COORDINATOR.value());
+    assert_eq!(
+        coordinator
+            .list_groups(&world, &list_at, &ListGroupsRequest::default())
+            .groups,
+        [ListedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_group_state(StrBytes::from_static_str("Empty"))
+            .with_group_type(StrBytes::from_static_str("classic"))]
+    );
+
+    // It goes with its offsets, as a group without members does.
+    let deleted = coordinator.delete_groups(&mut world, &delete_at, &delete);
+    assert_eq!(deleted.response.results[0].error_code, 0);
+    assert!(deleted.settled.groups_changed);
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(response.groups[0].error_code, ErrorCode::GROUP_ID_NOT_FOUND.value());
     Ok(())
 }
 

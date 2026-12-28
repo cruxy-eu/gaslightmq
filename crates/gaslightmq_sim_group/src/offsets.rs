@@ -22,12 +22,12 @@ use crate::coordinator::{GroupCoordinator, coordinated};
 use crate::heartbeat::known_member;
 use crate::response::{code, generation, text};
 
-/// Whose offsets an `OffsetCommit` or an `OffsetFetch` is about: those of a group, or those that clients keep under
-/// the empty group ID.
+/// Whose offsets a request is about: those of a group, or those that clients keep under the empty group ID.
 ///
 /// Kafka takes the empty group ID for offsets, as the clients from before groups used it, and for nothing that a
-/// member does: no member joins under it.
-enum Owner {
+/// member does: no member joins under it. An `OffsetCommit` and an `OffsetFetch` name it, and so do the requests
+/// that describe, list and delete the group that holds those offsets.
+pub(crate) enum Owner {
     /// A group, by its ID.
     Group(GroupId),
     /// The empty group ID.
@@ -40,7 +40,7 @@ impl Owner {
     /// # Errors
     ///
     /// The errors of [`coordinated`]: `NOT_COORDINATOR` on a node that does not coordinate them.
-    fn named(world: &mut World, node: BrokerId, group: &str) -> Result<Owner, ErrorCode> {
+    pub(crate) fn named(world: &mut World, node: BrokerId, group: &str) -> Result<Owner, ErrorCode> {
         if !group.is_empty() {
             return coordinated(world, node, group).map(Owner::Group);
         }
@@ -51,8 +51,24 @@ impl Owner {
         }
     }
 
+    /// The group ID, as a request writes it.
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Owner::Group(id) => id.as_str(),
+            Owner::NoGroup => "",
+        }
+    }
+
+    /// The group that holds the offsets, when the World has it.
+    pub(crate) fn known<'w>(&self, world: &'w World) -> Option<&'w Group> {
+        match self {
+            Owner::Group(id) => world.group(id),
+            Owner::NoGroup => world.unnamed_group(),
+        }
+    }
+
     /// The group that holds the offsets, which the World adds when nothing named it before.
-    fn group<'w>(&self, world: &'w mut World) -> &'w mut Group {
+    pub(crate) fn group<'w>(&self, world: &'w mut World) -> &'w mut Group {
         match self {
             Owner::Group(id) => world.group_or_insert(id),
             Owner::NoGroup => world.unnamed_group_or_insert(),
@@ -61,11 +77,7 @@ impl Owner {
 
     /// The offsets, by partition.
     fn committed(&self, world: &World) -> BTreeMap<TopicPartition, CommittedOffset> {
-        let group = match self {
-            Owner::Group(id) => world.group(id),
-            Owner::NoGroup => world.unnamed_group(),
-        };
-        group.map(Group::committed).cloned().unwrap_or_default()
+        self.known(world).map(Group::committed).cloned().unwrap_or_default()
     }
 }
 

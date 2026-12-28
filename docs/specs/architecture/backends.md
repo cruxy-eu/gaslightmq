@@ -397,7 +397,9 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
 - **The empty group ID holds offsets, and no members.**
   A broker of Kafka takes an `OffsetCommit` and an `OffsetFetch` under the empty group ID, as the clients from before groups used it, and lets no member join under it.
   The broker does the same: the World keeps those offsets beside its groups, and the node that Kafka's hash of the empty ID picks coordinates them.
-  `DescribeGroups` and `DeleteGroups`, which Kafka answers under that ID too, still refuse it with `INVALID_GROUP_ID`.
+  Wherever Kafka takes that ID, the offsets are a group as any other: `FindCoordinator` names their coordinator, and once a client committed one, `ListGroups` lists an empty group without a protocol, `DescribeGroups` describes it and `DeleteGroups` deletes it with its offsets.
+  What a member does under that ID is refused with `INVALID_GROUP_ID`, and so is a `ConsumerGroupDescribe`.
+  No incident names the empty group ID: its coordinator moves when its node goes down with failover, to the node that the coordinator of a group moves to, and by no "coordinator moves" incident.
 - **A group of the consumer protocol counts its epochs as Kafka does.**
   A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
   When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
