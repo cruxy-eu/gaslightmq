@@ -290,20 +290,50 @@ async fn an_endpoint_that_did_not_open_is_tried_again_after_the_retry_backoff() 
 }
 
 #[tokio::test]
-async fn a_broker_that_gets_another_port_moves_its_listener() -> anyhow::Result<()> {
-    let (mut proxy, first_port) = EngineUnderTest::start_on_a_range_of_ports().await?;
+async fn a_broker_on_a_range_keeps_its_port_while_another_is_down_and_that_one_gets_its_own_back() -> anyhow::Result<()>
+{
+    let (proxy, first_port) = EngineUnderTest::start_on_a_range_of_ports().await?;
     let [broker_1, broker_2, broker_3] = ScriptedBackend::brokers().map(Endpoint::Broker);
-    // A range gives its ports in the order of the broker IDs.
-    assert_eq!(proxy.address_of(broker_1)?.port(), first_port);
-    assert_eq!(proxy.address_of(broker_2)?.port(), first_port + 1);
+    let on_broker_2 = RawKafkaClient::connect(proxy.address_of(broker_2)?).await?;
+    let on_broker_3 = RawKafkaClient::connect(proxy.address_of(broker_3)?).await?;
+    let listening = [proxy.address_of(broker_1)?, proxy.address_of(broker_3)?];
+
+    // Broker 2 goes down. It is still a broker of the cluster, so its port stays its own.
+    proxy.backend().take_down(ScriptedBackend::brokers()[1]);
+
+    assert_eq!(EngineUnderTest::soon(on_broker_2.closed()).await?, Ok(()));
+    assert_eq!(proxy.engine().endpoints(), [Endpoint::Bootstrap, broker_1, broker_3]);
+    // The brokers that are up keep their addresses, and the sessions on them: a client of broker 3 notices nothing.
+    assert_eq!([proxy.address_of(broker_1)?, proxy.address_of(broker_3)?], listening);
     assert_eq!(proxy.address_of(broker_3)?.port(), first_port + 2);
+    let group: GroupId = "analytics-etl".parse()?;
+    assert_eq!(on_broker_3.heartbeat(group.as_str()).await, Ok(()));
+
+    // Broker 2 is back, on the port that it had.
+    drop(on_broker_2);
+    proxy.backend().bring_back(ScriptedBackend::brokers()[1]);
+    proxy.backend().listeners_of(broker_2, 2).await?;
+    assert_eq!(proxy.address_of(broker_2)?.port(), first_port + 1);
+    assert_eq!([proxy.address_of(broker_1)?, proxy.address_of(broker_3)?], listening);
+    assert_eq!(on_broker_3.heartbeat(group.as_str()).await, Ok(()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_broker_that_gets_another_port_moves_its_listener() -> anyhow::Result<()> {
+    let (mut proxy, first_port) =
+        EngineUnderTest::start_on_a_range_of_ports_in_front_of(ScriptedBackend::before_its_first_broker_joined).await?;
+    let [broker_1, broker_2, broker_3] = ScriptedBackend::brokers().map(Endpoint::Broker);
+    // A range gives its ports in the order of the IDs of the brokers that the cluster ever had.
+    assert_eq!(proxy.address_of(broker_2)?.port(), first_port);
+    assert_eq!(proxy.address_of(broker_3)?.port(), first_port + 1);
     let on_broker_2 = RawKafkaClient::new(proxy.address_of(broker_2)?);
     proxy.backend().hold_answers();
     on_broker_2.send_metadata().await?;
     proxy.backend().calls_taken(1).await?;
 
-    // Broker 1 leaves the cluster, so the brokers behind it get the port before theirs.
-    proxy.backend().take_down(ScriptedBackend::brokers()[0]);
+    // Broker 1 joins the cluster, which never had it, so the brokers behind it get the port after theirs.
+    proxy.backend().join(ScriptedBackend::brokers()[0]);
 
     // The session on the listener that moves ends, and the record of its call says why.
     assert_eq!(EngineUnderTest::soon(on_broker_2.closed()).await?, Ok(()));
@@ -318,8 +348,9 @@ async fn a_broker_that_gets_another_port_moves_its_listener() -> anyhow::Result<
     drop(on_broker_2);
     // The backend hears the new addresses, and a client reaches the broker there.
     proxy.backend().listeners_of(broker_3, 2).await?;
-    assert_eq!(proxy.address_of(broker_2)?.port(), first_port);
-    assert_eq!(proxy.address_of(broker_3)?.port(), first_port + 1);
+    assert_eq!(proxy.address_of(broker_1)?.port(), first_port);
+    assert_eq!(proxy.address_of(broker_2)?.port(), first_port + 1);
+    assert_eq!(proxy.address_of(broker_3)?.port(), first_port + 2);
     assert_eq!(
         proxy.backend().listener_of(broker_2),
         proxy.engine().address_of(broker_2)
@@ -371,12 +402,14 @@ async fn an_engine_does_not_start_with_a_listener_that_its_backend_rejects() -> 
 
 #[tokio::test]
 async fn an_engine_that_stops_while_a_listener_moves_still_frees_every_address() -> anyhow::Result<()> {
-    let (proxy, first_port) = EngineUnderTest::start_on_a_range_of_ports().await?;
+    let (proxy, first_port) =
+        EngineUnderTest::start_on_a_range_of_ports_in_front_of(ScriptedBackend::before_its_first_broker_joined).await?;
     let [broker_1, broker_2, _] = ScriptedBackend::brokers();
     // A client that keeps its side of the connection open, so the session on the listener takes a moment to end.
     let on_broker_2 = RawKafkaClient::connect(proxy.address_of(Endpoint::Broker(broker_2))?).await?;
-    // Broker 1 leaves the cluster, so the listeners of the brokers behind it move to the port before theirs.
-    proxy.backend().take_down(broker_1);
+    // Broker 1 joins the cluster, which never had it, so the listeners of the brokers behind it move to the port
+    // after theirs.
+    proxy.backend().join(broker_1);
     assert_eq!(EngineUnderTest::soon(on_broker_2.closed()).await?, Ok(()));
 
     // The listeners are on their way when the engine stops.

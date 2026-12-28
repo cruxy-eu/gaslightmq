@@ -89,7 +89,7 @@ to its port, on the host under which clients see the proxy.
 |---|---|
 | Has no listener yet. | Nothing about the broker. A client that asks in between asks again, as it does while a broker starts. |
 | Has a listener. | The address of the listener, wherever an answer names the broker. |
-| Closed. | Nothing about the broker. The address of its listener is gone with the endpoint. |
+| Closed. | Nothing about the broker. Its listener is gone with the endpoint, and its address stays its own: no other broker gets it, and the broker has it again when its endpoint opens. |
 
 A backend rejects a listener that it cannot send clients to,
 such as a listener that clients cannot tell from the one of another broker.
@@ -215,7 +215,8 @@ The backend knows no port.
 The engine opens a listener for each endpoint, and gives each broker its port as the
 [listeners of the environment](storage.md#brokers) say.
 A proxy does not start when those listeners do not hold the brokers of its cluster.
-When a broker gets another port, the engine moves its listener, and tells the backend the new address.
+A broker that goes down keeps its port, and so does every other broker: no listener moves.
+When a broker gets another port, because a broker joined the cluster that it never had, the engine moves its listener, and tells the backend the new address.
 The sessions on a listener that moves end, and the engine records that the backend closed them:
 the cluster changed, and the clients find the broker at its new address.
 
@@ -401,6 +402,7 @@ Its [World](../domains/world.md) says which broker nodes the cluster has, and th
 - **Every node is an endpoint.**
   The broker [reports](#endpoints) the bootstrap endpoint and one endpoint for each node.
   The proxy opens a listener for each, on the [listeners of its environment](storage.md#brokers), with the ports in the order of the node IDs.
+  A node keeps its address for the life of the World, as a broker of Kafka does: a node that goes down takes no port from the nodes behind it.
 - **The state of a node is the state of its endpoint.**
 
   | A node is | Its endpoint | A request there |

@@ -235,7 +235,7 @@ impl<B: Backend + 'static, C: WaitableClock> OpenEndpoints<B, C> {
     /// | The endpoint | Its listener |
     /// |---|---|
     /// | Closed since the last report. | Closes, with every session on it. |
-    /// | Is open, and the listeners of the environment give it another address than before. | Moves: it closes, and opens on the new address. |
+    /// | Is open, and the listeners of the environment give it another address than before, because a broker joined that the cluster never had. | Moves: it closes, and opens on the new address. |
     /// | Accepts connections, and has no listener. | Opens. |
     ///
     /// An endpoint without a listener is one that opened since the last report, one that closed and opened again,
@@ -249,8 +249,10 @@ impl<B: Backend + 'static, C: WaitableClock> OpenEndpoints<B, C> {
         let closed: Vec<Endpoint> = reported.closed_since(&self.known).collect();
         self.known = reported;
 
-        // The broker endpoints get their addresses together: a range gives its ports in the order of the broker IDs.
-        let brokers = self.known.iter().filter_map(Endpoint::broker);
+        // The broker endpoints get their addresses together: a range gives its ports in the order of the broker IDs,
+        // of every broker that the backend ever reported. A broker that is down keeps its port, as a broker of
+        // Kafka keeps its address: nobody else gets it, and the broker has it again once it is back.
+        let brokers = self.known.ever_opened().filter_map(Endpoint::broker);
         let of_brokers = self.configuration.listeners.brokers().assign(brokers);
         let bootstrap = self.configuration.listeners.bootstrap();
         let assigned = |endpoint: Endpoint| -> Option<SocketAddr> {
@@ -259,7 +261,7 @@ impl<B: Backend + 'static, C: WaitableClock> OpenEndpoints<B, C> {
                 Some(broker) => of_brokers.as_ref().ok()?.get(&broker).map(|address| (*address).into()),
             }
         };
-        // A broker that joined or left gives the brokers behind it another port of a range.
+        // A broker that the cluster never had, and that joins it, gives the brokers behind it another port of a range.
         let stays = |endpoint: &Endpoint| !closed.contains(endpoint);
         let gets_another_address = |(endpoint, open): (&Endpoint, &OpenEndpoint)| {
             assigned(*endpoint).is_some_and(|address| address != open.assigned)

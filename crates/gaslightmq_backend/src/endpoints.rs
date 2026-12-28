@@ -119,6 +119,29 @@ impl Endpoints {
         open.map(|(endpoint, _)| *endpoint)
     }
 
+    /// Every endpoint that ever accepted connections, also the ones that are closed now: `bootstrap` first, then the
+    /// brokers in the order of their IDs.
+    ///
+    /// The engine gives the brokers their addresses from these, so a broker that is down keeps its address: nobody
+    /// else gets it, and the broker has it again once it is back, as a broker of Kafka has.
+    ///
+    /// ```
+    /// use gaslightmq_backend::prelude::*;
+    /// use gaslightmq_field::prelude::*;
+    /// use gaslightmq_kernel::prelude::*;
+    ///
+    /// let broker = |id: u16| Endpoint::Broker(BrokerId::from(id));
+    /// let mut cluster: Endpoints = [broker(1), broker(2), broker(3)].into_iter().collect();
+    ///
+    /// // Broker 2 goes down: it accepts no connections, and it is still a broker of the cluster.
+    /// cluster.close(broker(2));
+    /// assert_eq!(cluster.iter().collect::<Vec<_>>(), [broker(1), broker(3)]);
+    /// assert_eq!(cluster.ever_opened().collect::<Vec<_>>(), [broker(1), broker(2), broker(3)]);
+    /// ```
+    pub fn ever_opened(&self) -> impl Iterator<Item = Endpoint> + '_ {
+        self.doors.keys().copied()
+    }
+
     /// How many endpoints accept connections.
     pub fn len(&self) -> usize {
         self.iter().count()

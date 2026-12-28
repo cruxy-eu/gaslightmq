@@ -189,10 +189,14 @@
 //!
 //! - **Addresses.**
 //!   The bootstrap endpoint listens on the bootstrap address.
-//!   The broker endpoints that are open get their addresses together, as the listeners assign them:
-//!   a range gives its ports in the order of the broker IDs.
-//!   A broker that joins or leaves therefore gives the brokers behind it another port, and their listeners move.
-//!   The sessions on a listener that moves end as closed by the backend, because the cluster changed.
+//!   The broker endpoints get their addresses together, as the listeners assign them:
+//!   a range gives its ports in the order of the broker IDs, of every broker that the backend ever reported.
+//!   A broker that goes down keeps its port, as a broker of Kafka keeps its address: its port refuses connections,
+//!   no other broker gets it, and the broker has it again once it is back. The brokers behind it keep theirs, and
+//!   so do the sessions on them.
+//!   A broker that the cluster never had, and that joins it, gives the brokers behind it another port, and their
+//!   listeners move. The sessions on a listener that moves end as closed by the backend, because the cluster
+//!   changed.
 //! - **Any free port.**
 //!   A listener on port 0 takes a port that the system picks.
 //!   The backend hears the address that the listener got, and sends clients there.

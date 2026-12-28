@@ -1,9 +1,15 @@
 //! kcat in a container on a network, what a program printed, and a program that runs on.
 
+use std::collections::BTreeMap;
+
 use gaslightmq_clock::TimeSpan;
 
 use crate::runtime::{Joins, Keeps, Program, Start};
 use crate::{Kcat, ProgramError};
+
+/// How kcat lists a broker: `broker 1 at gaslight:19092`.
+const BROKER_LISTED: &str = "broker ";
+const AT: &str = " at ";
 
 /// The program of a container of kcat, for the errors.
 const KCAT: &str = "kcat";
@@ -15,6 +21,15 @@ pub(crate) const SUCCESS: i64 = 0;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Printed {
     lines: Vec<String>,
+}
+
+/// The lines that a program printed, for a test of what reads them.
+impl<'a> FromIterator<&'a str> for Printed {
+    fn from_iter<I: IntoIterator<Item = &'a str>>(lines: I) -> Self {
+        Self {
+            lines: lines.into_iter().map(str::to_owned).collect(),
+        }
+    }
 }
 
 impl Printed {
@@ -31,6 +46,28 @@ impl Printed {
     /// The lines that the program printed, without what it logged.
     pub fn lines(&self) -> &[String] {
         &self.lines
+    }
+
+    /// The brokers that a metadata listing of kcat names, each by its ID with the address that it is at: the lines
+    /// `broker 1 at gaslight:19092` of `kcat -L`.
+    ///
+    /// ```
+    /// use gaslightmq_test_clients::Printed;
+    ///
+    /// let listed: Printed = [" 2 brokers:", "  broker 1 at gaslight:19092 (controller)", "  broker 3 at gaslight:19094"]
+    ///     .into_iter()
+    ///     .collect();
+    /// let brokers = listed.listed_brokers();
+    /// assert_eq!(brokers[&1], "gaslight:19092");
+    /// assert_eq!(brokers[&3], "gaslight:19094");
+    /// ```
+    pub fn listed_brokers(&self) -> BTreeMap<u16, String> {
+        let listed = |line: &String| {
+            let (id, address) = line.trim().strip_prefix(BROKER_LISTED)?.split_once(AT)?;
+            // The broker that is the controller has a note after its address.
+            Some((id.parse().ok()?, address.split_whitespace().next()?.to_owned()))
+        };
+        self.lines.iter().filter_map(listed).collect()
     }
 }
 
