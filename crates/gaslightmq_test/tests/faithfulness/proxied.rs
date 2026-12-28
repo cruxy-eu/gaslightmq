@@ -69,7 +69,7 @@ impl Consumer {
     /// Commit [`READ_UP_TO`] for the orders, named by their ID, and try again while the coordinator of the real
     /// cluster is not ready.
     async fn commit(&self, orders: &KnownTopic) -> anyhow::Result<OffsetCommitResponse> {
-        let commit = OffsetCommit::by_id(
+        let commit = OffsetCommit::of(
             OFFSETS_BY_TOPIC_ID,
             &ClassicMember::new_to(BILLING),
             orders,
@@ -96,7 +96,7 @@ impl Consumer {
 
     /// The offset that the group committed for the orders, named by their ID, once the coordinator is ready.
     async fn committed(&self, orders: &KnownTopic) -> anyhow::Result<OffsetFetchResponse> {
-        let fetch = OffsetFetch::by_id(OFFSETS_BY_TOPIC_ID, &[BILLING], orders, &[ONLY_PARTITION]);
+        let fetch = OffsetFetch::of(OFFSETS_BY_TOPIC_ID, &[BILLING], orders, &[ONLY_PARTITION]);
         for _ in 0..TRIES {
             let Answer::Response(told) = self.requests.ask(OFFSETS_BY_TOPIC_ID, &fetch).await? else {
                 anyhow::bail!("the connection of an OffsetFetch closed without an answer");

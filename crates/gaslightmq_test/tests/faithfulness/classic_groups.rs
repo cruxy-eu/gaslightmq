@@ -20,10 +20,11 @@ const ORDERS: &str = "orders";
 const ORDERS_PARTITIONS: u32 = 3;
 const EVERY_PARTITION: [i32; 3] = [0, 1, 2];
 const FIRST_PARTITION: i32 = 0;
+const SECOND_PARTITION: i32 = 1;
 const NO_SUCH_PARTITION: i32 = 9;
 
-/// A topic that neither cluster has.
-const NO_SUCH_TOPIC: &str = "no-such-topic";
+/// The topic of the refunds, which a test creates beside the orders, with one partition.
+const REFUNDS: &str = "refunds";
 
 /// A topic that both clusters had, and deleted before the test asks about it.
 const DELETED: &str = "deleted";
@@ -125,6 +126,7 @@ async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> a
     both.wait_for_coordinator(SHARED).await?;
     both.wait_for_coordinator(STANDALONE).await?;
     both.wait_for_coordinator(NO_SUCH_GROUP).await?;
+    let orders = both.topic(ORDERS).await?;
 
     for version in both.versions_of::<JoinGroupRequest>()? {
         // What a client that joins at this version speaks beside it.
@@ -151,12 +153,14 @@ async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> a
                 .await;
         }
 
-        both.ask_with(commit, &member, |member| {
-            OffsetCommit::of(commit, member, ORDERS, FIRST_PARTITION, READ_UP_TO, NOTE)
+        both.ask_with(commit, &member.as_ref().zip(orders.as_ref()), |(member, orders)| {
+            OffsetCommit::of(commit, member, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
         })
         .await;
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
         if fetch >= OffsetFetch::ASKS_FOR_EVERY_TOPIC {
             both.ask(fetch, &OffsetFetch::of_every_topic(fetch, &group)).await;
         }
@@ -168,8 +172,8 @@ async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> a
         for wrong in [&elsewhere, &stranger] {
             both.ask_with(heartbeat, wrong, Heartbeat::of).await;
             both.ask_with(sync, wrong, |wrong| SyncGroup::of(sync, wrong)).await;
-            both.ask_with(commit, wrong, |wrong| {
-                OffsetCommit::of(commit, wrong, ORDERS, FIRST_PARTITION, READ_FURTHER, NOTE)
+            both.ask_with(commit, &wrong.as_ref().zip(orders.as_ref()), |(wrong, orders)| {
+                OffsetCommit::of(commit, wrong, orders, FIRST_PARTITION, READ_FURTHER, NOTE)
             })
             .await;
         }
@@ -185,13 +189,17 @@ async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> a
         // The member is gone, and its group is empty, with the offset that it committed.
         both.ask_with(heartbeat, &member, Heartbeat::of).await;
         both.ask(describe, &DescribeGroups::of(&[&group])).await;
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
         both.ask(delete, &DeleteGroups::of(&[&group, NO_SUCH_GROUP])).await;
         // The group is gone, and so are its offsets.
         both.ask(describe, &DescribeGroups::of(&[&group])).await;
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
         both.ask(delete, &DeleteGroups::of(&[&group])).await;
     }
 
@@ -369,6 +377,7 @@ async fn groups_are_listed_as_kafka_lists_them_at_every_version() -> anyhow::Res
     let join = *both.versions_of::<JoinGroupRequest>()?.end();
     let sync = *both.versions_of::<SyncGroupRequest>()?.end();
     let commit = *both.versions_of::<OffsetCommitRequest>()?.end();
+    let orders = both.topic(ORDERS).await?;
 
     // A group with a member, and one that only holds an offset.
     let member = Consumer::join(&mut both, join, &Each::same(ClassicMember::new_to(SHARED))).await?;
@@ -376,17 +385,16 @@ async fn groups_are_listed_as_kafka_lists_them_at_every_version() -> anyhow::Res
         SyncGroup::of_the_leader(sync, member, ORDERS, &[(member, &EVERY_PARTITION)])
     })
     .await;
-    both.ask(
-        commit,
-        &OffsetCommit::of(
+    both.ask_with(commit, &orders, |orders| {
+        OffsetCommit::of(
             commit,
             &ClassicMember::new_to(STANDALONE),
-            ORDERS,
+            orders,
             FIRST_PARTITION,
             READ_UP_TO,
             NOTE,
-        ),
-    )
+        )
+    })
     .await;
 
     // A coordinator lists its groups in no order: they come by their names here.
@@ -425,6 +433,16 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     both.wait_for_coordinator(STANDALONE).await?;
     both.wait_for_coordinator(NO_SUCH_GROUP).await?;
+    let orders = both.topic(ORDERS).await?;
+    // A topic that both clusters had and deleted: neither its name nor its ID names a topic any more.
+    let create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    let delete = *both.versions_of::<DeleteTopicsRequest>()?.end();
+    both.hear(create, &CreateTopics::of(vec![CreateTopics::topic(DELETED, 1, 1)]))
+        .await?;
+    both.wait_for_topic(DELETED, 1).await?;
+    let deleted = both.topic(DELETED).await?;
+    both.hear(delete, &DeleteTopics::named(delete, &[DELETED])).await?;
+    both.wait_until_gone(DELETED).await?;
     let too_much = "x".repeat(OffsetCommit::TOO_MUCH_METADATA);
 
     for version in both.versions_of::<OffsetCommitRequest>()? {
@@ -434,80 +452,62 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
         let consumer = ClassicMember::new_to(&group);
 
         // Nothing is committed yet.
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
-        both.ask(
-            version,
-            &OffsetCommit::of(version, &consumer, ORDERS, FIRST_PARTITION, READ_UP_TO, NOTE),
-        )
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetCommit::of(version, &consumer, ORDERS, FIRST_PARTITION, READ_FURTHER, ""),
-        )
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
+        .await;
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &consumer, orders, FIRST_PARTITION, READ_FURTHER, "")
+        })
         .await;
         // An offset for a partition and for a topic that the cluster does not have, and a note that is too long.
-        both.ask(
-            version,
-            &OffsetCommit::of(version, &consumer, ORDERS, NO_SUCH_PARTITION, READ_UP_TO, NOTE),
-        )
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &consumer, orders, NO_SUCH_PARTITION, READ_UP_TO, NOTE)
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetCommit::of(version, &consumer, NO_SUCH_TOPIC, FIRST_PARTITION, READ_UP_TO, NOTE),
-        )
+        both.ask_with(version, &deleted, |deleted| {
+            OffsetCommit::of(version, &consumer, deleted, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetCommit::of(version, &consumer, ORDERS, FIRST_PARTITION, READ_UP_TO, &too_much),
-        )
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, &too_much)
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetCommit::of(
-                version,
-                &ClassicMember::new_to(""),
-                ORDERS,
-                FIRST_PARTITION,
-                READ_UP_TO,
-                NOTE,
-            ),
-        )
+        let of_no_group = ClassicMember::new_to("");
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &of_no_group, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
         .await;
         // A consumer that claims to be a member of a group that has none.
-        both.ask(
-            version,
-            &OffsetCommit::of(
-                version,
-                &consumer.known_as("nobody", 1),
-                ORDERS,
-                FIRST_PARTITION,
-                READ_UP_TO,
-                NOTE,
-            ),
-        )
+        let nobody = consumer.known_as("nobody", 1);
+        both.ask_with(version, &orders, |orders| {
+            OffsetCommit::of(version, &nobody, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+        })
         .await;
     }
 
     for version in both.versions_of::<OffsetFetchRequest>()? {
         let commit = both.version_beside::<OffsetCommitRequest>(version)?;
         let group = format!("standalone-at-v{commit}");
-        both.ask(version, &OffsetFetch::of(version, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
-        both.ask(
-            version,
-            &OffsetFetch::of(version, &[&group], ORDERS, &[NO_SUCH_PARTITION]),
-        )
+        both.ask_with(version, &orders, |orders| {
+            OffsetFetch::of(version, &[&group], orders, &EVERY_PARTITION)
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetFetch::of(version, &[&group], NO_SUCH_TOPIC, &[FIRST_PARTITION]),
-        )
+        both.ask_with(version, &orders, |orders| {
+            OffsetFetch::of(version, &[&group], orders, &[NO_SUCH_PARTITION])
+        })
         .await;
-        both.ask(
-            version,
-            &OffsetFetch::of(version, &[NO_SUCH_GROUP], ORDERS, &EVERY_PARTITION),
-        )
+        both.ask_with(version, &deleted, |deleted| {
+            OffsetFetch::of(version, &[&group], deleted, &[FIRST_PARTITION])
+        })
+        .await;
+        both.ask_with(version, &orders, |orders| {
+            OffsetFetch::of(version, &[NO_SUCH_GROUP], orders, &EVERY_PARTITION)
+        })
         .await;
         if version >= OffsetFetch::ASKS_FOR_EVERY_TOPIC {
             both.ask(version, &OffsetFetch::of_every_topic(version, &group)).await;
@@ -519,10 +519,9 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
                 .await;
         }
         if version >= OffsetFetch::OF_SEVERAL_GROUPS {
-            both.ask(
-                version,
-                &OffsetFetch::of(version, &[&group, NO_SUCH_GROUP], ORDERS, &EVERY_PARTITION),
-            )
+            both.ask_with(version, &orders, |orders| {
+                OffsetFetch::of(version, &[&group, NO_SUCH_GROUP], orders, &EVERY_PARTITION)
+            })
             .await;
         }
     }
@@ -556,26 +555,132 @@ async fn offsets_are_committed_and_fetched_by_the_id_of_a_topic_as_in_kafka() ->
         let consumer = ClassicMember::new_to(&group);
 
         both.ask_with(version, &orders, |orders| {
-            OffsetCommit::by_id(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+            OffsetCommit::of(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
         })
         .await;
         both.ask_with(version, &orders, |orders| {
-            OffsetCommit::by_id(version, &consumer, orders, NO_SUCH_PARTITION, READ_UP_TO, NOTE)
+            OffsetCommit::of(version, &consumer, orders, NO_SUCH_PARTITION, READ_UP_TO, NOTE)
         })
         .await;
+        // The ID of the deleted topic is one that no topic has.
         both.ask_with(version, &deleted, |deleted| {
-            OffsetCommit::by_id(version, &consumer, deleted, FIRST_PARTITION, READ_UP_TO, NOTE)
+            OffsetCommit::of(version, &consumer, deleted, FIRST_PARTITION, READ_UP_TO, NOTE)
         })
         .await;
         both.ask_with(fetch, &orders, |orders| {
-            OffsetFetch::by_id(fetch, &[&group], orders, &EVERY_PARTITION)
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
         })
         .await;
         both.ask_with(fetch, &deleted, |deleted| {
-            OffsetFetch::by_id(fetch, &[&group], deleted, &[FIRST_PARTITION])
+            OffsetFetch::of(fetch, &[&group], deleted, &[FIRST_PARTITION])
         })
         .await;
         both.ask(fetch, &OffsetFetch::of_every_topic(fetch, &group)).await;
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
+async fn a_commit_of_several_topics_is_answered_in_the_order_of_kafka_at_every_version() -> anyhow::Result<()> {
+    let (kafka, gaslight) = SameOrders::start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    both.wait_for_coordinator(STANDALONE).await?;
+    // The refunds beside the orders, and a topic that both clusters had and deleted: neither its name nor its ID names
+    // a topic any more.
+    let create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    let delete = *both.versions_of::<DeleteTopicsRequest>()?.end();
+    both.hear(
+        create,
+        &CreateTopics::of(vec![
+            CreateTopics::topic(REFUNDS, 1, 1),
+            CreateTopics::topic(DELETED, 1, 1),
+        ]),
+    )
+    .await?;
+    both.wait_for_topic(REFUNDS, 1).await?;
+    both.wait_for_topic(DELETED, 1).await?;
+    let deleted = both.topic(DELETED).await?;
+    both.hear(delete, &DeleteTopics::named(delete, &[DELETED])).await?;
+    both.wait_until_gone(DELETED).await?;
+    let orders = both.topic(ORDERS).await?;
+    let refunds = both.topic(REFUNDS).await?;
+    let topics = orders.as_ref().zip(refunds.as_ref()).zip(deleted.as_ref());
+
+    for version in both.versions_of::<OffsetCommitRequest>()? {
+        let fetch = both.version_beside::<OffsetFetchRequest>(version)?;
+        let group = format!("several-at-v{version}");
+        both.wait_for_coordinator(&group).await?;
+        let consumer = ClassicMember::new_to(&group);
+
+        // Some partitions are refused and some are committed, in every topic and in between.
+        both.ask_with(version, &topics, |((orders, refunds), deleted)| {
+            OffsetCommit::of_several(
+                version,
+                &consumer,
+                &[
+                    (orders, &[FIRST_PARTITION, NO_SUCH_PARTITION, SECOND_PARTITION]),
+                    (deleted, &[FIRST_PARTITION]),
+                    (refunds, &[NO_SUCH_PARTITION, FIRST_PARTITION]),
+                ],
+                READ_UP_TO,
+                NOTE,
+            )
+        })
+        .await;
+        // A topic that the request names twice, with nothing refused, and then with a partition refused.
+        both.ask_with(version, &topics, |((orders, _), _)| {
+            OffsetCommit::of_several(
+                version,
+                &consumer,
+                &[(orders, &[FIRST_PARTITION]), (orders, &[SECOND_PARTITION])],
+                READ_FURTHER,
+                NOTE,
+            )
+        })
+        .await;
+        both.ask_with(version, &topics, |((orders, refunds), _)| {
+            OffsetCommit::of_several(
+                version,
+                &consumer,
+                &[
+                    (orders, &[FIRST_PARTITION]),
+                    (refunds, &[FIRST_PARTITION]),
+                    (orders, &[SECOND_PARTITION, NO_SUCH_PARTITION]),
+                ],
+                READ_UP_TO,
+                NOTE,
+            )
+        })
+        .await;
+        // Everything is refused, and the same of a member that the group does not have: the coordinator is not
+        // asked, so it does not refuse the member.
+        for consumer in [&consumer, &consumer.known_as("nobody", 1)] {
+            both.ask_with(version, &topics, |((orders, _), deleted)| {
+                OffsetCommit::of_several(
+                    version,
+                    consumer,
+                    &[(orders, &[NO_SUCH_PARTITION]), (deleted, &[FIRST_PARTITION])],
+                    READ_UP_TO,
+                    NOTE,
+                )
+            })
+            .await;
+        }
+        // A topic without a partition: one that the cluster has, and one that it does not have.
+        both.ask_with(version, &topics, |((orders, _), deleted)| {
+            OffsetCommit::of_several(version, &consumer, &[(orders, &[]), (deleted, &[])], READ_UP_TO, NOTE)
+        })
+        .await;
+        // What the group committed after all of it.
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
+        both.ask_with(fetch, &refunds, |refunds| {
+            OffsetFetch::of(fetch, &[&group], refunds, &[FIRST_PARTITION])
+        })
+        .await;
     }
 
     both.agree()

@@ -155,6 +155,16 @@ async fn a_node_that_does_not_coordinate_a_group_says_so_as_in_kafka() -> anyhow
         .await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     both.wait_for_coordinator(ANALYTICS).await?;
+    // Both clusters have the orders: a broker of Kafka refuses a commit for a topic that it does not have before it
+    // looks for the coordinator of the group.
+    let create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    both.hear(
+        create,
+        &CreateTopics::of(vec![CreateTopics::topic_on(ORDERS, &REPLICAS_OF_THE_ORDERS)]),
+    )
+    .await?;
+    both.wait_for_topic(ORDERS, REPLICAS_OF_THE_ORDERS.len()).await?;
+    let orders = both.topic(ORDERS).await?;
     let find = *both.versions_of::<FindCoordinatorRequest>()?.end();
     let join = *both.versions_of::<JoinGroupRequest>()?.end();
     let heartbeat = *both.versions_of::<HeartbeatRequest>()?.end();
@@ -186,15 +196,13 @@ async fn a_node_that_does_not_coordinate_a_group_says_so_as_in_kafka() -> anyhow
     let member = ClassicMember::new_to(ANALYTICS);
     both.ask(join, &JoinGroup::of(&member, &[ORDERS])).await;
     both.ask(heartbeat, &Heartbeat::of(&member.known_as("nobody", 1))).await;
-    both.ask(
-        commit,
-        &OffsetCommit::of(commit, &member, ORDERS, LED_BY_THE_FIRST_BROKER, READ_UP_TO, ""),
-    )
+    both.ask_with(commit, &orders, |orders| {
+        OffsetCommit::of(commit, &member, orders, LED_BY_THE_FIRST_BROKER, READ_UP_TO, "")
+    })
     .await;
-    both.ask(
-        fetch,
-        &OffsetFetch::of(fetch, &[ANALYTICS], ORDERS, &[LED_BY_THE_FIRST_BROKER]),
-    )
+    both.ask_with(fetch, &orders, |orders| {
+        OffsetFetch::of(fetch, &[ANALYTICS], orders, &[LED_BY_THE_FIRST_BROKER])
+    })
     .await;
     both.ask(describe, &DescribeGroups::of(&[ANALYTICS])).await;
     both.ask(
