@@ -402,6 +402,8 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
   When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
   A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
+  A static member of the classic protocol that joins without a member ID replaces the member that its instance had.
+  As in Kafka, it is a copy of that member under a new member ID, from epoch 0: with the same subscription, the group keeps its epoch and its target assignment.
 - **A member commits in an epoch that it left behind, on the partitions that it had by then.**
   A commit can be on its way while its member takes the next epoch of its group.
   As a broker of Kafka does, the broker keeps the epoch in which a member was given each partition that it has or still has to give up, and takes an `OffsetCommit` in an older epoch of the member when that epoch is not before the one of any partition that it names.

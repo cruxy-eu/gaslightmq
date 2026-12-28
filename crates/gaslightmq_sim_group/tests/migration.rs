@@ -38,6 +38,8 @@ const INITIAL_DELAY: Duration = Duration::from_secs(3);
 const CLASSIC_CONSUMER: &str = "consumer-payments-1";
 /// The member ID that a consumer of the consumer protocol makes up.
 const CONSUMER_MEMBER: &str = "Zm9vYmFyYmF6cXV4MTIzNA";
+/// The `group.instance.id` of a static member of the classic protocol.
+const STATIC_INSTANCE: &str = "payments-instance-1";
 
 fn text(value: &str) -> StrBytes {
     StrBytes::from_string(value.to_owned())
@@ -440,5 +442,69 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
         group.members.keys().map(MemberId::as_str).collect::<Vec<_>>(),
         [CONSUMER_MEMBER]
     );
+    Ok(())
+}
+
+#[test]
+fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_keeps_its_epoch() -> anyhow::Result<()> {
+    let mut world = orders_world(MigrationPolicy::Bidirectional)?;
+    let mut coordinator = GroupCoordinator::new();
+    let payments = GroupId::new("payments")?;
+    let consumer_group = |world: &World| {
+        world
+            .group(&payments)
+            .and_then(|group| group.consumer())
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("payments is a consumer group"))
+    };
+    // A member of the consumer protocol makes the group a group of the consumer protocol.
+    let joined = coordinator.consumer_group_heartbeat(
+        &mut world,
+        &arrived(CONSUMER_HEARTBEAT_VERSION, Instant::ZERO)?,
+        &consumer_join(),
+    );
+    assert_eq!(
+        joined.response.error_code,
+        ErrorCode::to_wire(None),
+        "{:?}",
+        joined.response
+    );
+
+    let of_one_member = consumer_group(&world)?.epoch;
+
+    // A static member of the classic protocol joins: it gets its member ID at once, and the group a new epoch.
+    let join_static = join_request("", &[])?.with_group_instance_id(Some(text(STATIC_INSTANCE)));
+    let Reply::Now(first) = coordinator
+        .join(&mut world, &arrived(JOIN_VERSION, Instant::ZERO)?, &join_static)
+        .reply
+    else {
+        anyhow::bail!("a classic member of a consumer group never waits");
+    };
+    assert_eq!(first.error_code, ErrorCode::to_wire(None), "{first:?}");
+    let first_member = MemberId::new(first.member_id.as_str())?;
+    let before = consumer_group(&world)?;
+    assert!(before.epoch > of_one_member);
+    let replaced = &before.members[&first_member];
+
+    // Its process starts again, and joins as the same instance without a member ID. Kafka copies the member under a
+    // new member ID. The copy subscribes to what the member subscribed to, so the group keeps its epoch and the
+    // target assignment that it had.
+    let Reply::Now(second) = coordinator
+        .join(&mut world, &arrived(JOIN_VERSION, Instant::ZERO)?, &join_static)
+        .reply
+    else {
+        anyhow::bail!("a classic member of a consumer group never waits");
+    };
+    assert_eq!(second.error_code, ErrorCode::to_wire(None), "{second:?}");
+    let second_member = MemberId::new(second.member_id.as_str())?;
+    assert_ne!(second_member, first_member);
+    let group = consumer_group(&world)?;
+    assert_eq!(group.epoch, before.epoch);
+    assert_eq!(group.assignment_epoch, before.assignment_epoch);
+    assert!(!group.members.contains_key(&first_member));
+    let copy = &group.members[&second_member];
+    assert_eq!(copy.instance, replaced.instance);
+    assert_eq!(copy.subscribed_topics, replaced.subscribed_topics);
+    assert_eq!(copy.target, replaced.target);
     Ok(())
 }
