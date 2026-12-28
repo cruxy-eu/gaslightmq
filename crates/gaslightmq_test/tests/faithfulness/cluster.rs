@@ -96,12 +96,28 @@ const THE_RATIO: [&str; 1] = ["min.cleanable.dirty.ratio"];
 const ROLL_HOURS: &str = "24";
 const ROLLED_BY_THE_HOURS: [&str; 1] = ["segment.ms"];
 
-/// Numbers that Java does not read, although Rust reads most of them: a whole number with the letter of a fraction
-/// behind it or in digits of two units of UTF-16, and a ratio that is `inf`, `nan` or in base 16 without a power of
-/// two. And a ratio that Java reads and that lies outside the bounds: one without an end. No cluster creates the
-/// topic that sets one of them.
-const REFUSED_FOR_A_NUMBER: &str = "refused-for-a-number";
-const NO_NUMBERS_OF_JAVA: [(&str, &str); 6] = [
+/// Values that Kafka refuses for a property of a new topic, each for a reason of its own.
+const REFUSED_VALUES: [(&str, &str); 20] = [
+    (NO_SUCH_PROPERTY, "1"),
+    ("max.message.bytes", "many"),
+    ("min.insync.replicas", "0"),
+    ("message.timestamp.type", "SomeTime"),
+    // A value that does not read is shown as it was written, and one outside its bounds as Kafka read it.
+    ("retention.ms", " soon "),
+    ("segment.bytes", "0010"),
+    ("min.cleanable.dirty.ratio", "2"),
+    ("min.cleanable.dirty.ratio", "-1"),
+    ("compression.gzip.level", "0"),
+    ("preallocate", "yes"),
+    // The lists.
+    ("cleanup.policy", "delete,shred"),
+    ("cleanup.policy", "delete,,compact"),
+    ("leader.replication.throttled.replicas", "0:1,two"),
+    // What the cluster cannot do.
+    ("remote.storage.enable", "true"),
+    // Numbers that Java does not read, although Rust reads most of them: a whole number with the letter of a
+    // fraction behind it or in digits of two units of UTF-16, and a ratio that is `inf`, `nan` or in base 16
+    // without a power of two. And a ratio that Java reads and that lies outside the bounds: one without an end.
     ("retention.ms", "1d"),
     ("segment.bytes", "𝟏𝟎𝟒𝟖𝟓𝟕𝟔"),
     ("min.cleanable.dirty.ratio", "inf"),
@@ -127,12 +143,13 @@ const NO_SUCH_SUBSCRIPTION: &str = "no-such-subscription";
 const NO_NAME: &str = "";
 
 /// The properties of a broker that the broker of GaslightMQ has.
-const BROKER_PROPERTIES: [&str; 12] = [
+const BROKER_PROPERTIES: [&str; 13] = [
     "auto.create.topics.enable",
     "num.partitions",
     "default.replication.factor",
     "message.max.bytes",
     "min.insync.replicas",
+    "offset.metadata.max.bytes",
     "group.initial.rebalance.delay.ms",
     "group.min.session.timeout.ms",
     "group.max.session.timeout.ms",
@@ -416,10 +433,13 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
 }
 
 #[tokio::test]
-#[ignore = "configs PR: from v5 Kafka lists every property of the created topic"]
 async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
-    let gaslight = GaslightMq::broker().start().await?;
+    let gaslight = GaslightMq::broker()
+        // The cluster of the test sets the delay and the retention itself, in the properties of its brokers.
+        .with_world(world! { configs: { group.initial.rebalance.delay.ms: 0, log.retention.ms: -1 } })
+        .start()
+        .await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     let latest_metadata = *both.versions_of::<MetadataRequest>()?.end();
 
@@ -432,22 +452,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
             CreateTopics::topic(&refused, 0, 1),
             CreateTopics::topic(&refused, 1, 0),
             CreateTopics::topic(&refused, 1, TOO_MANY_REPLICAS),
-            CreateTopics::topic_with_config(&refused, NO_SUCH_PROPERTY, "1"),
-            CreateTopics::topic_with_config(&refused, "max.message.bytes", "many"),
-            CreateTopics::topic_with_config(&refused, "min.insync.replicas", "0"),
-            CreateTopics::topic_with_config(&refused, "message.timestamp.type", "SomeTime"),
-            // A value that does not read is shown as it was written, and one outside its bounds as Kafka read it.
-            CreateTopics::topic_with_config(&refused, "retention.ms", " soon "),
-            CreateTopics::topic_with_config(&refused, "segment.bytes", "0010"),
-            CreateTopics::topic_with_config(&refused, "min.cleanable.dirty.ratio", "2"),
-            CreateTopics::topic_with_config(&refused, "min.cleanable.dirty.ratio", "-1"),
-            CreateTopics::topic_with_config(&refused, "compression.gzip.level", "0"),
-            CreateTopics::topic_with_config(&refused, "preallocate", "yes"),
-            // The lists.
-            CreateTopics::topic_with_config(&refused, "cleanup.policy", "delete,shred"),
-            CreateTopics::topic_with_config(&refused, "cleanup.policy", "delete,,compact"),
-            CreateTopics::topic_with_config(&refused, "leader.replication.throttled.replicas", "0:1,two"),
-            // What the properties say together, and what the cluster cannot do.
+            // What the properties say together.
             CreateTopics::topic_with_configs(
                 &refused,
                 1,
@@ -456,7 +461,6 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
                     ("max.compaction.lag.ms", Some("3")),
                 ],
             ),
-            CreateTopics::topic_with_config(&refused, "remote.storage.enable", "true"),
             // A property without a value, alone and beside others, and a value that is too long to store.
             CreateTopics::topic_with_configs(&refused, 1, &[("retention.ms", None)]),
             CreateTopics::topic_with_configs(
@@ -499,6 +503,10 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
         ] {
             both.ask(version, &CreateTopics::of(vec![topic])).await;
         }
+        for (property, value) in REFUSED_VALUES {
+            let topic = CreateTopics::topic_with_config(&refused, property, value);
+            both.ask(version, &CreateTopics::of(vec![topic])).await;
+        }
         // One request names a topic that the cluster creates and one that it refuses, and the same topic twice.
         let beside = format!("beside-a-refused-one-by-v{version}");
         both.ask(
@@ -525,21 +533,6 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
             &Metadata::of_topics(latest_metadata, &[&refused, &beside, &twice]),
         )
         .await;
-    }
-
-    both.agree()
-}
-
-#[tokio::test]
-async fn create_topics_refuses_the_numbers_that_java_does_not_read() -> anyhow::Result<()> {
-    let kafka = KafkaCluster::plaintext().start().await?;
-    let gaslight = GaslightMq::broker().start().await?;
-    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
-    let latest = *both.versions_of::<CreateTopicsRequest>()?.end();
-
-    for (property, value) in NO_NUMBERS_OF_JAVA {
-        let topic = CreateTopics::topic_with_config(REFUSED_FOR_A_NUMBER, property, value);
-        both.ask(latest, &CreateTopics::of(vec![topic])).await;
     }
 
     both.agree()
