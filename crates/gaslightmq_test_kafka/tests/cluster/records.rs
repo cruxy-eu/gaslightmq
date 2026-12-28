@@ -164,7 +164,7 @@ async fn an_error_of_the_leader_comes_back_as_it_is() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn records_that_make_no_batch_are_not_written() -> anyhow::Result<()> {
+async fn records_that_are_years_apart_are_one_batch() -> anyhow::Result<()> {
     let cluster = kafka().await?;
     let orders = cluster.topics().create(NewTopic::unique("orders")).await?;
     let years_apart = [
@@ -172,9 +172,13 @@ async fn records_that_make_no_batch_are_not_written() -> anyhow::Result<()> {
         Record::new("paid").with_timestamp(1_700_000_000_000),
     ];
 
-    let error = orders.partition(0).produce(&years_apart).await.unwrap_err();
+    let first = orders.partition(0).produce(&years_apart).await?;
 
-    assert!(matches!(error, KafkaClusterError::InvalidRecords { .. }), "{error}");
-    assert_eq!(orders.partition(0).records().await?, []);
+    assert_eq!(first, Offset::new(0));
+    let expected: Vec<Record> = (0..)
+        .zip(years_apart)
+        .map(|(offset, record)| record.with_offset(Offset::new(offset)))
+        .collect();
+    assert_eq!(orders.partition(0).records().await?, expected);
     Ok(())
 }
