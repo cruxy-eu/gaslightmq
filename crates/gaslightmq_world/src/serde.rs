@@ -307,6 +307,7 @@ const GROUP_MIN_SESSION_TIMEOUT_MS: &str = "group.min.session.timeout.ms";
 const GROUP_MAX_SESSION_TIMEOUT_MS: &str = "group.max.session.timeout.ms";
 const GROUP_CONSUMER_SESSION_TIMEOUT_MS: &str = "group.consumer.session.timeout.ms";
 const GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: &str = "group.consumer.heartbeat.interval.ms";
+const GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS: &str = "group.consumer.assignment.interval.ms";
 const GROUP_CONSUMER_ASSIGNORS: &str = "group.consumer.assignors";
 const GROUP_CONSUMER_MIGRATION_POLICY: &str = "group.consumer.migration.policy";
 const MAX_MESSAGE_BYTES: &str = "max.message.bytes";
@@ -408,6 +409,11 @@ impl Serialize for ClusterConfigs {
             written_millis(self.group_consumer_heartbeat_interval),
         );
         differs(
+            GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS,
+            self.group_consumer_assignment_interval != default.group_consumer_assignment_interval,
+            written_millis(self.group_consumer_assignment_interval),
+        );
+        differs(
             GROUP_CONSUMER_MIGRATION_POLICY,
             self.group_consumer_migration_policy != default.group_consumer_migration_policy,
             Written::Text(self.group_consumer_migration_policy.name().to_owned()),
@@ -468,6 +474,7 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
         GROUP_MAX_SESSION_TIMEOUT_MS => configs.group_max_session_timeout = value.millis(name)?,
         GROUP_CONSUMER_SESSION_TIMEOUT_MS => configs.group_consumer_session_timeout = value.millis(name)?,
         GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS => configs.group_consumer_heartbeat_interval = value.millis(name)?,
+        GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS => configs.group_consumer_assignment_interval = value.millis(name)?,
         GROUP_CONSUMER_ASSIGNORS => {
             let text = value.word(name)?;
             let assignors = text

@@ -1,10 +1,13 @@
 //! The consumer group protocol.
 
+use std::time::Duration;
+
 use gaslightmq_test::{GaslightMq, world};
 use gaslightmq_test_kafka::{KafkaCluster, NewTopic};
 use gaslightmq_wire::messages::{
-    ConsumerGroupDescribeRequest, ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse, DeleteGroupsRequest,
-    DescribeGroupsRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest,
+    ConsumerGroupDescribeRequest, ConsumerGroupDescribeResponse, ConsumerGroupHeartbeatRequest,
+    ConsumerGroupHeartbeatResponse, DeleteGroupsRequest, DescribeGroupsRequest, ListGroupsRequest, OffsetCommitRequest,
+    OffsetFetchRequest,
 };
 
 use crate::both::{Both, Each};
@@ -27,6 +30,18 @@ const NO_SUCH_GROUP: &str = "no-such-group";
 
 /// The ID that a consumer makes up for itself, from the version on in which it does: a UUID as Kafka writes one.
 const OWN_MEMBER_ID: &str = "Z2FzbGlnaHRtcS10ZXN0MQ";
+/// The ID that a second consumer of the same group makes up for itself.
+const OWN_SECOND_MEMBER_ID: &str = "Z2FzbGlnaHRtcS10ZXN0Mg";
+/// The ID of a consumer that leaves it to the coordinator to make one up.
+const MADE_UP_BY_THE_COORDINATOR: &str = "";
+
+/// A topic that two members share evenly, so that no assignor has a partition over to give to one of them.
+const PAYMENTS: &str = "payments";
+const PAYMENTS_PARTITIONS: u32 = 4;
+
+/// `group.consumer.assignment.interval.ms` of a broker that sets none: how long after it computed a target
+/// assignment a group computes the next one.
+const ASSIGNMENT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The assignors that a broker of Kafka has for its consumer groups, and one that it does not have.
 const UNIFORM_ASSIGNOR: &str = "uniform";
@@ -174,6 +189,105 @@ async fn a_consumer_joins_heartbeats_and_leaves_a_consumer_group_as_in_kafka_at_
         .await;
         both.ask(delete, &DeleteGroups::of(&[&group])).await;
         both.ask(describe, &ConsumerGroupDescribe::of(&[&group])).await;
+    }
+
+    both.agree()
+}
+
+/// Puts the members of each group that `told` describes in one order: those that have partitions before those that
+/// have none. A coordinator tells the members of a group in no order.
+fn members_with_partitions_first(told: &mut ConsumerGroupDescribeResponse) {
+    for group in &mut told.groups {
+        group
+            .members
+            .sort_by_key(|member| member.assignment.topic_partitions.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_second_consumer_waits_for_the_next_target_assignment_as_in_kafka_at_every_version() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext().start().await?;
+    kafka
+        .topics()
+        .create(NewTopic::named(PAYMENTS).with_partitions(PAYMENTS_PARTITIONS))
+        .await?;
+    let gaslight = GaslightMq::broker()
+        .with_world(world! {
+            topics: [{ name: (PAYMENTS), partitions: (PAYMENTS_PARTITIONS) }],
+        })
+        .start()
+        .await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    both.wait_for_coordinator(NO_SUCH_GROUP).await?;
+
+    for version in both.versions_of::<ConsumerGroupHeartbeatRequest>()? {
+        let describe = both.version_beside::<ConsumerGroupDescribeRequest>(version)?;
+        let second_id = if version >= ConsumerGroupHeartbeat::BRINGS_ITS_OWN_ID {
+            OWN_SECOND_MEMBER_ID
+        } else {
+            MADE_UP_BY_THE_COORDINATOR
+        };
+        let joined_within = format!("joined-within-the-interval-at-v{version}");
+        let joined_after = format!("joined-after-the-interval-at-v{version}");
+        both.wait_for_coordinator(&joined_within).await?;
+        both.wait_for_coordinator(&joined_after).await?;
+
+        // The first member of each group joins: its coordinator computes a target assignment at once, and the next
+        // one no sooner than the interval after it.
+        both.ask(
+            version,
+            &ConsumerGroupHeartbeat::joining(&Consumer::new_to(version, &joined_within), &[PAYMENTS]),
+        )
+        .await;
+        both.ask(
+            version,
+            &ConsumerGroupHeartbeat::joining(&Consumer::new_to(version, &joined_after), &[PAYMENTS]),
+        )
+        .await;
+
+        // A second member that joins within the interval takes the epoch of the target assignment that is there, and
+        // no partition. Its group has the epoch of two members and the target assignment of one: it is `Assigning`.
+        let new = ConsumerMember::joining(&joined_within, second_id);
+        let told = both
+            .ask(version, &ConsumerGroupHeartbeat::joining(&new, &[PAYMENTS]))
+            .await
+            .both("the heartbeat with which a second member joins within the interval")?;
+        let waiting = Consumer::as_told(&new, &told);
+        both.ask_in_order(
+            describe,
+            &Each::same(()),
+            |()| ConsumerGroupDescribe::of(&[&joined_within]),
+            |(), told| members_with_partitions_first(told),
+        )
+        .await;
+
+        tokio::time::sleep(ASSIGNMENT_INTERVAL).await;
+
+        // A second member that joins after the interval takes the epoch of the target assignment of two members, and
+        // waits for the partitions that the first one still has. Its group is `Reconciling`.
+        both.ask(
+            version,
+            &ConsumerGroupHeartbeat::joining(&ConsumerMember::joining(&joined_after, second_id), &[PAYMENTS]),
+        )
+        .await;
+        both.ask_in_order(
+            describe,
+            &Each::same(()),
+            |()| ConsumerGroupDescribe::of(&[&joined_after]),
+            |(), told| members_with_partitions_first(told),
+        )
+        .await;
+
+        // The first heartbeat after the interval makes the other group compute its target assignment too: the member
+        // that waited takes its epoch.
+        both.ask_with(version, &waiting, ConsumerGroupHeartbeat::of).await;
+        both.ask_in_order(
+            describe,
+            &Each::same(()),
+            |()| ConsumerGroupDescribe::of(&[&joined_within]),
+            |(), told| members_with_partitions_first(told),
+        )
+        .await;
     }
 
     both.agree()

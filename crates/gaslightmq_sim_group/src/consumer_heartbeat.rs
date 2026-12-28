@@ -12,7 +12,7 @@ use gaslightmq_world::{
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
-use crate::classic_members::retarget;
+use crate::classic_members::retarget_when_due;
 use crate::consumer::{ConsumerCoordination, subscribed_of, subscription_regex, topics_of};
 use crate::coordinator::{GroupCoordinator, coordinated, millis};
 use crate::reconcile::reconcile;
@@ -57,7 +57,10 @@ impl GroupCoordinator {
     ///   from each heartbeat.
     /// - The group takes its next epoch when a member joins or leaves, a member subscribes to other topics, or a
     ///   topic that a member subscribes to gets other partitions. The assignor that most members ask for, or the
-    ///   first of `group.consumer.assignors`, then gives every member its target.
+    ///   first of `group.consumer.assignors`, then gives every member its target: at once in a group that has no
+    ///   target assignment yet, and otherwise with the first heartbeat that arrives
+    ///   `group.consumer.assignment.interval.ms` after the target assignment before. Until then the group is
+    ///   `Assigning`, and a member that joined takes the epoch of the older target assignment, without partitions.
     /// - A member gives up the partitions that its target no longer has before it takes the next epoch, and takes a
     ///   partition only once no other member has it. A member that does not give up its partitions within its
     ///   rebalance timeout is fenced.
@@ -211,10 +214,8 @@ impl GroupCoordinator {
             group.subscribed = subscribed;
         }
 
-        // 3. The target assignment of the epoch.
-        if group.epoch > group.assignment_epoch {
-            retarget(group, &configs.group_consumer_assignors);
-        }
+        // 3. The target assignment of the epoch, once the group computes one.
+        retarget_when_due(group, configs, arrived.at);
 
         // 4. The member moves toward its target.
         let Some(current) = group.members.get(&member_id).cloned() else {

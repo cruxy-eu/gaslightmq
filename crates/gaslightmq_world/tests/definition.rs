@@ -194,6 +194,7 @@ fn every_property_of_the_cluster_reads_by_its_name_in_kafka() {
             "group.max.session.timeout.ms": "60000",
             "group.consumer.session.timeout.ms": 30000,
             "group.consumer.heartbeat.interval.ms": 1000,
+            "group.consumer.assignment.interval.ms": 500,
             "group.consumer.assignors": "range, uniform",
             "group.consumer.migration.policy": "DISABLED",
         },
@@ -214,6 +215,7 @@ fn every_property_of_the_cluster_reads_by_its_name_in_kafka() {
             group_max_session_timeout: Duration::from_mins(1),
             group_consumer_session_timeout: Duration::from_secs(30),
             group_consumer_heartbeat_interval: Duration::from_secs(1),
+            group_consumer_assignment_interval: Duration::from_millis(500),
             group_consumer_assignors: vec![ConsumerAssignor::Range, ConsumerAssignor::Uniform],
             group_consumer_migration_policy: MigrationPolicy::Disabled,
         }

@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
+use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 
 use crate::config::ConsumerAssignor;
@@ -421,6 +422,9 @@ pub struct ConsumerGroup {
     /// The epoch of the group for which the target assignment was computed. A group without members has nothing
     /// to assign, so its target assignment is the one of its epoch: when it is new, and when its last member left.
     pub assignment_epoch: GroupEpoch,
+    /// When the target assignment was computed, on the clock of the World. `None` in a group for which none was
+    /// computed since it was new or since its last member left: the next one is computed at once.
+    pub assigned_at: Option<Instant>,
     pub members: BTreeMap<MemberId, ConsumerMember>,
     /// The topics that the members subscribe to, by name, as the World had them when the group took its epoch.
     pub subscribed: BTreeMap<TopicName, SubscribedTopic>,
@@ -432,6 +436,7 @@ impl Default for ConsumerGroup {
         Self {
             epoch: Self::FIRST_EPOCH,
             assignment_epoch: Self::FIRST_EPOCH,
+            assigned_at: None,
             members: BTreeMap::new(),
             subscribed: BTreeMap::new(),
         }
@@ -503,12 +508,24 @@ impl ConsumerGroup {
     /// The epoch after the current one, once members left the group.
     ///
     /// As in Kafka, a group that they left empty has the target assignment of its new epoch at once: nothing is left
-    /// to assign.
+    /// to assign. It is as a new group then, and computes its next target assignment at once.
     pub fn bump_after_members_left(&mut self) {
         self.bump();
         if self.members.is_empty() {
             self.assignment_epoch = self.epoch;
+            self.assigned_at = None;
         }
+    }
+
+    /// Whether the group computes the target assignment of its epoch at `now`, as Kafka's
+    /// `maybeUpdateTargetAssignment` decides: when its target assignment is of an older epoch, and `interval` passed
+    /// since that one was computed. `interval` is `group.consumer.assignment.interval.ms`, and none is waited for
+    /// when it is zero.
+    pub fn assignment_is_due(&self, interval: Duration, now: Instant) -> bool {
+        self.epoch > self.assignment_epoch
+            && self
+                .assigned_at
+                .is_none_or(|assigned_at| interval.is_zero() || now >= assigned_at + interval)
     }
 }
 

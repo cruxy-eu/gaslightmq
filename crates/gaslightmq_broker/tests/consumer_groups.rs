@@ -37,6 +37,9 @@ const SECOND_MEMBER: &str = "cXV4YmF6YmFyZm9vNDMyMQ";
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(300);
 /// `group.consumer.session.timeout.ms` of a World that sets none.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(45);
+/// `group.consumer.assignment.interval.ms` of a World that sets none: how long after it computed a target assignment
+/// a group computes the next one.
+const ASSIGNMENT_INTERVAL: Duration = Duration::from_secs(1);
 const FIND_COORDINATOR_V6: i16 = 6;
 const HEARTBEAT_V1: i16 = 1;
 const DESCRIBE_V1: i16 = 1;
@@ -185,7 +188,9 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
     assert_eq!(assigned(&joined), Some(vec![0, 1, 2, 3]));
     assert!(changed(&outputs), "the group changed: {outputs:?}");
 
-    // The second member joins, and waits until the first gave up half of them.
+    // The second member joins when the group computes its next target assignment, and waits until the first gave up
+    // half of them.
+    broker.step(ASSIGNMENT_INTERVAL);
     let (second_join, outputs) = ask(
         &mut broker,
         SECOND_CONSUMER,
@@ -319,12 +324,13 @@ fn run() -> anyhow::Result<Vec<String>> {
     let (mut broker, coordinator) = three_nodes_and_the_coordinator()?;
     let mut call = CallId::new(10)?;
     let mut seen = Vec::new();
+    // The second member joins when the group computes its next target assignment, and the others follow at once.
     let requests = [
-        (FIRST_CONSUMER, join(FIRST_MEMBER)),
-        (SECOND_CONSUMER, join(SECOND_MEMBER)),
-        (FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?),
-        (FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1])?),
-        (SECOND_CONSUMER, beat(SECOND_MEMBER, 3, &[])?),
+        (Duration::ZERO, FIRST_CONSUMER, join(FIRST_MEMBER)),
+        (ASSIGNMENT_INTERVAL, SECOND_CONSUMER, join(SECOND_MEMBER)),
+        (Duration::ZERO, FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?),
+        (Duration::ZERO, FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1])?),
+        (Duration::ZERO, SECOND_CONSUMER, beat(SECOND_MEMBER, 3, &[])?),
     ];
     let mut record = |outputs: &Outputs| {
         for output in outputs {
@@ -337,7 +343,10 @@ fn run() -> anyhow::Result<Vec<String>> {
             });
         }
     };
-    for (correlation, (connection, request)) in (2..).zip(requests) {
+    for (correlation, (later, connection, request)) in (2..).zip(requests) {
+        if !later.is_zero() {
+            record(&broker.step(later));
+        }
         call = call.next();
         record(&broker.handle(Input::Request(BackendRequest::new(
             call,
@@ -406,6 +415,8 @@ fn a_classic_member_joins_a_consumer_group_and_is_answered_at_once() -> anyhow::
     let required: JoinGroupResponse = response_of(&outputs, required_call)?.body()?;
     assert_eq!(required.error_code, ErrorCode::MEMBER_ID_REQUIRED.value());
 
+    // It joins when the group computes its next target assignment, and takes the epoch of that one.
+    broker.step(ASSIGNMENT_INTERVAL);
     let joined_call = required_call.next();
     let outputs = broker.handle(Input::Request(BackendRequest::new(
         joined_call,

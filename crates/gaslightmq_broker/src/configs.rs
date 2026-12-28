@@ -172,6 +172,13 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             &millis(default.group_consumer_heartbeat_interval),
         ),
         of_cluster(
+            "group.consumer.assignment.interval.ms",
+            INT,
+            "The interval between assignment updates for a consumer group.",
+            &millis(configs.group_consumer_assignment_interval),
+            &millis(default.group_consumer_assignment_interval),
+        ),
+        of_cluster(
             "group.consumer.assignors",
             LIST,
             "The server side assignors as a list of either names for builtin assignors or full class names for \

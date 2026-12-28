@@ -401,6 +401,11 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
 - **A group of the consumer protocol counts its epochs as Kafka does.**
   A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
   When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
+- **A group of the consumer protocol computes a target assignment at most once in `group.consumer.assignment.interval.ms`.**
+  A group that has none yet, because it is new or its last member left, computes one with the heartbeat that gives it its next epoch.
+  Any other group waits: the first heartbeat that arrives the interval after its last target assignment, on the clock of the World, computes the next one.
+  Until then the group is `Assigning`, with an epoch that is higher than the one of its target assignment.
+  By the default, a second member that joins within a second of the first one takes the epoch of the first member and no partition, and takes the epoch of the group with its first heartbeat after the interval.
   A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
 - **A member commits in an epoch that it left behind, on the partitions that it had by then.**
   A commit can be on its way while its member takes the next epoch of its group.
@@ -465,6 +470,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
 | `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |
 | `group.consumer.heartbeat.interval.ms` | `5000` | Tells a member of the consumer protocol to send a heartbeat that often. |
+| `group.consumer.assignment.interval.ms` | `1000` | Computes the target assignment of a group of the consumer protocol no sooner than that long after the one before. `0` computes each at once. |
 | `group.consumer.migration.policy` | `bidirectional` | Lets a group with members of one protocol take a member of the other: `upgrade` turns a classic group into a consumer group when a member of the consumer protocol joins, `downgrade` turns it back when its last member of the consumer protocol leaves, `bidirectional` does both and `disabled` neither. |
 | `group.consumer.assignors` | `uniform,range` | Lets a member of the consumer protocol ask for these assignors, and assigns the partitions of a group whose members ask for none with the first. |
 | `authorizer.class.name` | Empty: no authorizer. | Has an [authorizer](../domains/acls.md#the-authorizer) when it names Kafka's standard one, `org.apache.kafka.metadata.authorizer.StandardAuthorizer`, and takes no other name. |

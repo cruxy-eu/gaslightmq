@@ -52,7 +52,7 @@ const TOPIC_PROPERTIES: [&str; 5] = [
 const NO_SUCH_PROPERTY: &str = "no.such.property";
 
 /// The properties of a broker that the broker of GaslightMQ has.
-const BROKER_PROPERTIES: [&str; 12] = [
+const BROKER_PROPERTIES: [&str; 13] = [
     "auto.create.topics.enable",
     "num.partitions",
     "default.replication.factor",
@@ -63,6 +63,7 @@ const BROKER_PROPERTIES: [&str; 12] = [
     "group.max.session.timeout.ms",
     "group.consumer.session.timeout.ms",
     "group.consumer.heartbeat.interval.ms",
+    "group.consumer.assignment.interval.ms",
     "group.consumer.migration.policy",
     "group.consumer.assignors",
 ];

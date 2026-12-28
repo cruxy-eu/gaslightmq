@@ -35,6 +35,9 @@ pub struct ClusterConfigs {
     pub group_consumer_session_timeout: Duration,
     /// `group.consumer.heartbeat.interval.ms`: how often a member of the consumer protocol sends a heartbeat.
     pub group_consumer_heartbeat_interval: Duration,
+    /// `group.consumer.assignment.interval.ms`: how long a group of the consumer protocol waits after it computed a
+    /// target assignment before it computes the next one.
+    pub group_consumer_assignment_interval: Duration,
     /// `group.consumer.assignors`: the assignors that a member of the consumer protocol may ask for.
     /// The first one assigns the partitions of a group whose members ask for none.
     pub group_consumer_assignors: Vec<ConsumerAssignor>,
@@ -57,6 +60,7 @@ impl Default for ClusterConfigs {
             group_max_session_timeout: Duration::from_mins(30),
             group_consumer_session_timeout: Duration::from_secs(45),
             group_consumer_heartbeat_interval: Duration::from_secs(5),
+            group_consumer_assignment_interval: Duration::from_secs(1),
             group_consumer_assignors: vec![ConsumerAssignor::Uniform, ConsumerAssignor::Range],
             group_consumer_migration_policy: MigrationPolicy::Bidirectional,
         }
