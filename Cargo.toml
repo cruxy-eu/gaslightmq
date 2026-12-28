@@ -226,8 +226,6 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 # Only `gaslightmq_tls` names it: the certificate authorities that the machine trusts.
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
-# Only the checks in `xtask/` name it: the checksum of each file of Kafka's definitions that the repository holds.
-sha2 = "0.10"
 serde_json = "1"
 # Only `gaslightmq_workspace_fs` names it: the path of the key that a file of a workspace failed to read at.
 serde_path_to_error = "0.1"
@@ -236,6 +234,8 @@ serde_path_to_error = "0.1"
 # `gaslightmq_workspace_fs` reads and writes the files of a workspace with it, and finds their comments.
 serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 serde_test = "1"
+# Only the checks in `xtask/` name it: the checksum of each file of Kafka's definitions that the repository holds.
+sha2 = "0.10"
 # Only `gaslightmq_listener` names it: the option of a socket that lets one listener take IPv6 and IPv4.
 socket2 = "0.6"
 syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
