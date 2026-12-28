@@ -19,7 +19,8 @@ use gaslightmq_wire::messages::{
 };
 use gaslightmq_wire::protocol::{Decodable, Encodable, StrBytes};
 use gaslightmq_world::{
-    ClusterConfigs, ConsumerGroupState, GroupEpoch, MigrationPolicy, TopicStart, World, WorldStart,
+    ClusterConfigs, ConsumerGroupState, GroupEpoch, MemberEpoch, MemberState, MigrationPolicy, TopicStart, World,
+    WorldStart,
 };
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
@@ -30,6 +31,7 @@ const CONSUMER_HEARTBEAT_VERSION: i16 = 1;
 /// The version of the consumer protocol that a consumer of Kafka 4 embeds: it says which partitions it owns.
 const EMBEDDED_VERSION: i16 = 1;
 const ORDERS_ID: [u8; 16] = [1; 16];
+const INVOICES_ID: [u8; 16] = [2; 16];
 const ORDERS_PARTITIONS: u32 = 4;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -447,7 +449,11 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
 
 #[test]
 fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_keeps_its_epoch() -> anyhow::Result<()> {
-    let mut world = orders_world(MigrationPolicy::Bidirectional)?;
+    let orders_id = TopicId::new(ORDERS_ID)?;
+    let orders =
+        TopicStart::new(TopicName::new("orders")?, orders_id).with_partitions(PartitionCount::new(ORDERS_PARTITIONS)?);
+    let invoices = TopicStart::new(TopicName::new("invoices")?, TopicId::new(INVOICES_ID)?);
+    let mut world = World::new(WorldStart::new(CLUSTER).with_topic(orders).with_topic(invoices))?;
     let mut coordinator = GroupCoordinator::new();
     let payments = GroupId::new("payments")?;
     let consumer_group = |world: &World| {
@@ -457,11 +463,12 @@ fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_k
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("payments is a consumer group"))
     };
-    // A member of the consumer protocol makes the group a group of the consumer protocol.
+    // A member of the consumer protocol makes the group a group of the consumer protocol. It subscribes to
+    // `invoices` alone, so no member has a partition of `orders`.
     let joined = coordinator.consumer_group_heartbeat(
         &mut world,
         &arrived(CONSUMER_HEARTBEAT_VERSION, Instant::ZERO)?,
-        &consumer_join(),
+        &consumer_join().with_subscribed_topic_names(Some(vec![WireTopicName(StrBytes::from_static_str("invoices"))])),
     );
     assert_eq!(
         joined.response.error_code,
@@ -472,7 +479,9 @@ fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_k
 
     let of_one_member = consumer_group(&world)?.epoch;
 
-    // A static member of the classic protocol joins: it gets its member ID at once, and the group a new epoch.
+    // A static member of the classic protocol joins: it gets its member ID at once, and the group a new epoch. It
+    // subscribes to `orders`, and has every partition of it at once, in the epoch that its answer names as the
+    // generation.
     let join_static = join_request("", &[])?.with_group_instance_id(Some(text(STATIC_INSTANCE)));
     let Reply::Now(first) = coordinator
         .join(&mut world, &arrived(JOIN_VERSION, Instant::ZERO)?, &join_static)
@@ -485,6 +494,16 @@ fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_k
     let before = consumer_group(&world)?;
     assert!(before.epoch > of_one_member);
     let replaced = &before.members[&first_member];
+    let every_partition_of_orders = [0_u32, 1, 2, 3].map(|partition| (orders_id, partition));
+    let partitions = |assignment: &gaslightmq_world::Assignment| -> Vec<(TopicId, u32)> {
+        assignment
+            .iter()
+            .map(|(topic, partition)| (topic, partition.value()))
+            .collect()
+    };
+    assert_eq!(replaced.epoch, MemberEpoch(before.assignment_epoch.0));
+    assert_eq!(i64::from(first.generation_id), i64::from(replaced.epoch.0));
+    assert_eq!(partitions(&replaced.assigned), every_partition_of_orders);
 
     // Its process starts again, and joins as the same instance without a member ID. Kafka copies the member under a
     // new member ID. The copy subscribes to what the member subscribed to, so the group keeps its epoch and the
@@ -506,5 +525,19 @@ fn a_static_classic_member_that_replaces_another_is_a_copy_of_it_and_the_group_k
     assert_eq!(copy.instance, replaced.instance);
     assert_eq!(copy.subscribed_topics, replaced.subscribed_topics);
     assert_eq!(copy.target, replaced.target);
+    // The copy starts from the epoch 0, and takes the epoch of the target assignment at once: the epoch that the
+    // member had, and the generation that both answers name.
+    assert_eq!(copy.epoch, MemberEpoch(group.assignment_epoch.0));
+    assert_eq!(copy.epoch, replaced.epoch);
+    assert_eq!(copy.previous_epoch, MemberEpoch(0));
+    assert_eq!(second.generation_id, first.generation_id);
+    // It has the partitions that the member had, each from the epoch in which the member was given it, and none
+    // to give up.
+    assert_eq!(copy.state, MemberState::Stable);
+    assert_eq!(partitions(&copy.assigned), every_partition_of_orders);
+    assert!(copy.pending_revocation.is_empty(), "{:?}", copy.pending_revocation);
+    assert_eq!(copy.assignment_epochs.len(), every_partition_of_orders.len());
+    assert_eq!(copy.assignment_epochs, replaced.assignment_epochs);
+    assert!(copy.assignment_epochs.values().all(|given| *given == copy.epoch));
     Ok(())
 }
