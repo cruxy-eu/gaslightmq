@@ -31,6 +31,12 @@ const VERIFIABLE_PRODUCER: &str = "/opt/kafka/bin/kafka-verifiable-producer.sh";
 /// The file that a tool of Kafka reads the properties of its client from, in its container.
 const PROPERTIES_FILE: &str = "/tmp/client.properties";
 
+/// `retries` at the default of the Java producer, which the properties of a verifiable producer start with.
+///
+/// The tool sets `retries` to 0 before it reads its properties. A Java producer that never tries again is not
+/// idempotent, and it gives up on each record whose connection ended before the answer came.
+const RETRIES: (&str, &str) = ("retries", "2147483647");
+
 /// What an [`Example`](crate::Example) opens with: its directory, the network that its reader's machine is on, the
 /// images of the programs that its README names, and how long they get.
 ///
@@ -311,8 +317,10 @@ impl VerifiableConsumerConfiguration {
 /// What a [`VerifiableProducer`](crate::VerifiableProducer) starts with: the flags of Kafka's
 /// `kafka-verifiable-producer.sh`, the properties of its producer, and where and how long it runs.
 ///
-/// The producer is the Java producer with its defaults, so it is idempotent: it asks for a producer ID, and numbers
-/// its batches.
+/// The producer is the Java producer with its defaults, so it is idempotent: it asks for a producer ID, numbers its
+/// batches, and sends again what got no answer. The tool by itself sets `retries` to 0, which makes a producer that
+/// is not idempotent and never tries again, so the [properties](Self::properties) start with the `retries` of the
+/// Java producer. A test that wants the producer of the tool sets `retries` to 0.
 ///
 /// ```
 /// use gaslightmq_test_clients::VerifiableProducer;
@@ -323,6 +331,7 @@ impl VerifiableConsumerConfiguration {
 ///     .with_max_messages(300);
 /// assert_eq!(configuration.max_messages, Some(300));
 /// assert_eq!(configuration.throughput, None);
+/// assert_eq!(configuration.properties["retries"], "2147483647");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiableProducerConfiguration {
@@ -344,7 +353,8 @@ pub struct VerifiableProducerConfiguration {
     /// `--repeating-keys`: each record has a key, which counts from 0 up to this number and starts again. Default:
     /// none, and no record has a key, so the producer picks the partition of each batch.
     pub repeating_keys: Option<u32>,
-    /// The properties of the producer that no flag names, as `--command-config` hands them over. Default: none.
+    /// The properties of the producer that no flag names, as `--command-config` hands them over. Default: `retries`
+    /// at 2147483647, the default of the Java producer, which the tool sets to 0 otherwise.
     pub properties: BTreeMap<String, String>,
     /// How long the tool gets until it says that it started. Default: 60 s.
     pub start_timeout: TimeSpan,
@@ -368,7 +378,7 @@ impl VerifiableProducerConfiguration {
             max_messages: None,
             throughput: None,
             repeating_keys: None,
-            properties: BTreeMap::new(),
+            properties: BTreeMap::from([(RETRIES.0.to_owned(), RETRIES.1.to_owned())]),
             start_timeout: START_TIMEOUT,
             stop_timeout: STOP_TIMEOUT,
             events_kept: LINES_KEPT,
@@ -522,6 +532,23 @@ mod tests {
             "printf '%s\\n' 'linger.ms=5' 'retries=3' > /tmp/client.properties && exec \
              /opt/kafka/bin/kafka-verifiable-producer.sh --bootstrap-server 'gaslight:9092' --topic 'orders' \
              --max-messages '300' --throughput '100' --command-config /tmp/client.properties"
+        );
+    }
+
+    #[test]
+    fn a_producer_tries_again_as_the_java_producer_does_unless_the_test_says_otherwise() {
+        let producer = VerifiableProducerConfiguration::to(ORDERS).at(BOOTSTRAP_SERVERS);
+        let of_the_tool = producer.clone().with_property("retries", "0");
+
+        let command = producer.command();
+        assert!(
+            command.starts_with("printf '%s\\n' 'retries=2147483647' > /tmp/client.properties && "),
+            "{command}"
+        );
+        let command = of_the_tool.command();
+        assert!(
+            command.starts_with("printf '%s\\n' 'retries=0' > /tmp/client.properties && "),
+            "{command}"
         );
     }
 
