@@ -8,6 +8,9 @@
 //!
 //! `cargo xtask --list` runs no check either.
 //! It prints every check as a JSON array of `{"name": …, "title": …}`, from which CI makes a job per check.
+//!
+//! `examples/broker_properties.rs` is no check: it writes the table of the properties of a broker from what a real
+//! broker of Kafka answers, and `just broker-properties-refresh` runs it.
 
 mod ci_parity;
 mod crate_layout;
@@ -34,6 +37,11 @@ mod workspace_rules;
 mod wrapped_errors;
 
 use std::process::ExitCode;
+
+// `examples/broker_properties.rs` asks a real broker with it. `cargo test` takes a dev-dependency that only an
+// example uses for unused, and warns.
+#[cfg(test)]
+use gaslightmq_test_kafka as _;
 
 use crate::crate_layout::CrateLayout;
 use crate::wasm_crates::WasmCrates;

@@ -6,7 +6,7 @@
 //! lists behind whatever a broker sets, and what Kafka says about the property whoever sets it.
 //!
 //! ```text
-//! cargo run -p gaslightmq_test_kafka --example broker_properties -- crates/gaslightmq_broker/src/kafka_properties.rs
+//! cargo run -p gaslightmq_checks --example broker_properties -- crates/gaslightmq_broker/src/kafka_properties.rs
 //! ```
 
 use std::fmt::Write as _;

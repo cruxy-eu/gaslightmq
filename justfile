@@ -58,7 +58,7 @@ wasm: (checks "wasm-boundary")
 # Ask a broker of Kafka for every property that it has, and write them to the table that `DescribeConfigs` of the
 # simulated broker answers from. It needs Docker, and runs the image of Kafka that the tests run.
 broker-properties-refresh:
-    cargo run -p gaslightmq_test_kafka --example broker_properties -- crates/gaslightmq_broker/src/kafka_properties.rs
+    cargo run -p gaslightmq_checks --example broker_properties -- crates/gaslightmq_broker/src/kafka_properties.rs
 
 # Lint with and without the optional features, warnings denied.
 clippy:
