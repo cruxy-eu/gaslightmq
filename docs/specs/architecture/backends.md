@@ -451,8 +451,10 @@ Its [World](../domains/world.md) says which broker nodes the cluster has, and th
 A broker has Kafka's own properties, as [a Kafka client has](crates.md#principles):
 the name, the meaning, the unit and the default of the property of a broker of Kafka.
 The [world definition](../domains/world.md#seeding) sets them, for the cluster and for a topic, so a World behaves the same wherever it runs.
-The broker has a property of a broker only for behaviour that it has, and `DescribeConfigs` answers for a broker with those and with no other.
-A topic is different: a client reads the properties of a topic to learn what the topic does, so the broker has every one that Kafka 4.4 has.
+The broker has a property of a broker for behaviour that it has, and `DescribeConfigs` answers for a broker with those and with no other.
+One kind of property is the exception: the thirty or so that the brokers set for their topics, such as `log.retention.ms`, which this section describes further down.
+The broker keeps those without acting on them, because the value of a property of a topic comes from them, and a client reads that value.
+A topic is different too: a client reads the properties of a topic to learn what the topic does, so the broker has every one that Kafka 4.4 has.
 
 | Property of the cluster | Default | The broker |
 |---|---|---|
@@ -478,6 +480,16 @@ A topic is different: a client reads the properties of a topic to learn what the
 | `message.timestamp.type` | `log.message.timestamp.type` of the brokers, or `CreateTime`. | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
 | Each of the 34 others that a topic of Kafka 4.4 has, such as `cleanup.policy` and `retention.ms`. | That of Kafka. | Keeps it and shows it, and does nothing else with it. |
 
+Kafka acts on those 34, and the broker does not.
+Most of them change what a broker does with its log, which no client sees.
+Two of them make Kafka refuse a Produce, and a test of a client that relies on the refusal does not get it from the broker:
+
+- `message.timestamp.after.max.ms`, an hour by default: Kafka refuses a record whose timestamp lies further ahead of its clock with `INVALID_TIMESTAMP`.
+  `message.timestamp.before.max.ms` does the same for a timestamp that lies too far back, and refuses nothing by default.
+  The broker takes a record whatever its timestamp says.
+- `cleanup.policy` with `compact`: Kafka refuses a record without a key with `INVALID_RECORD`.
+  The broker takes it.
+
 `DescribeConfigs` answers for a topic with all 37 properties, as Kafka does:
 each with its value, where the value comes from, its type, the properties that it falls back to, and Kafka's own documentation.
 The answer to `CreateTopics` lists the same 37, in the order of their names.
@@ -502,14 +514,20 @@ A topic that does not set `retention.ms` takes `log.retention.ms` of its brokers
 `DescribeConfigs` names the properties that a property falls back to from the first of them on, as Kafka does.
 So a topic whose brokers set `log.retention.hours` alone takes its retention from there, and the answer names no property that it falls back to, and says that nobody set the value.
 The world definition sets such a property of a broker in its `configs`, under the name that Kafka gives it.
+It takes the values that a broker of Kafka starts with, and refuses the others in Kafka's words:
+a `log.roll.ms` below 1, a `log.roll.jitter.ms` below 0, a retention of no time at all, and a flush interval below 0.
+Kafka requires that of the value that counts, so `log.retention.hours` may be 0 behind a `log.retention.ms` that is not.
+A definition reads its properties in the order of the file, and each one has to fit beside those before it.
 The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
 `DescribeConfigs` for a broker does not list them: it lists the properties of the table above.
 
 The broker refuses the properties of a new topic as Kafka does, with `INVALID_CONFIG`, in Kafka's words and in Kafka's order:
-a property without a value, a value of more than 32767 characters, a name that Kafka does not know, a value that Kafka does not take,
+a property without a value, a name that Kafka does not know, a value that Kafka does not take,
 and then `min.compaction.lag.ms` above `max.compaction.lag.ms`.
 It refuses `remote.storage.enable` set to `true` too, because a simulated cluster has no tiered storage.
 All of that comes after the name of the topic and before its partitions and its replicas.
+A `CreateTopics` with a string of more than 32767 bytes gets no answer: Kafka reads no such string, in the name of a topic, the name of a property or its value, and closes the connection, and so does the broker.
+A request before version 5 cannot hold one.
 
 `DescribeConfigs` also answers for the other resources that Kafka has.
 It refuses a name that Kafka refuses, for each of them, in Kafka's words.
