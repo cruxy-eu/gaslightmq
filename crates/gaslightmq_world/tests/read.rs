@@ -525,7 +525,7 @@ fn a_number_with_a_fraction_that_kafka_does_not_take_does_not_read() {
     );
     assert_eq!(
         read("name: ledgers\nconfigs:\n  num.partitions: 1.5\n"),
-        "configs: `num.partitions` is a whole number of at least 0, and not 1.5"
+        "configs: Invalid value 1.5 for configuration num.partitions: Not a number of type INT"
     );
 }
 

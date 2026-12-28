@@ -34,7 +34,7 @@ pub(crate) struct Kind {
 
 /// The values of a type that Kafka takes.
 #[derive(Debug, Clone, Copy)]
-enum Check {
+pub(crate) enum Check {
     /// Every value of the type.
     Any,
     /// A number that is at least this.
@@ -51,12 +51,26 @@ enum Check {
     Throttled,
 }
 
-const BOOLEAN: Kind = Kind {
+pub(crate) const BOOLEAN: Kind = Kind {
     config_type: ConfigType::Boolean,
     check: Check::Any,
 };
 
-const fn int(check: Check) -> Kind {
+/// Text, whatever it says: what a world definition is read with.
+#[cfg(feature = "serde")]
+pub(crate) const TEXT: Kind = Kind {
+    config_type: ConfigType::String,
+    check: Check::Any,
+};
+
+/// A list, whatever its elements say: what a world definition is read with.
+#[cfg(feature = "serde")]
+pub(crate) const LIST: Kind = Kind {
+    config_type: ConfigType::List,
+    check: Check::Any,
+};
+
+pub(crate) const fn int(check: Check) -> Kind {
     Kind {
         config_type: ConfigType::Int,
         check,
@@ -157,6 +171,17 @@ pub(crate) enum Refused {
     Invalid { value: String, reason: String },
     /// A list has an element that is empty.
     EmptyElement,
+}
+
+impl Refused {
+    /// What Kafka says when it refuses the value for the property `name`: what a world definition is refused with.
+    #[cfg(feature = "serde")]
+    pub(crate) fn in_the_words_of_kafka(&self, name: &str) -> String {
+        match self {
+            Self::Invalid { value, reason } => format!("Invalid value {value} for configuration {name}: {reason}"),
+            Self::EmptyElement => format!("Configuration '{name}' values must not be empty."),
+        }
+    }
 }
 
 impl Kind {

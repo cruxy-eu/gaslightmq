@@ -473,6 +473,13 @@ A topic is different too: a client reads the properties of a topic to learn what
 | `authorizer.class.name` | Empty: no authorizer. | Has an [authorizer](../domains/acls.md#the-authorizer) when it names Kafka's standard one, `org.apache.kafka.metadata.authorizer.StandardAuthorizer`, and takes no other name. |
 | `allow.everyone.if.no.acl.found` | `false` | Lets every client do everything with a resource that [no binding covers](../domains/acls.md#the-decision). It does nothing without an authorizer. |
 
+A value of such a property reads from the world definition as a broker of Kafka reads it from its `server.properties`:
+`TRUE` is `true`, a number reads as Java reads one, and a list may have white space around its commas.
+A value that Kafka does not take is a reading error in Kafka's words, such as a `num.partitions` of 0.
+A World is stricter than Kafka in three places, and says so in its own words:
+a count of bytes or of milliseconds is at least 0 and `default.replication.factor` at least 1, where Kafka sets no bound,
+and `group.consumer.assignors` names no other assignor than `uniform` and `range`, where Kafka also takes the name of a class.
+
 | Property of a topic | Default | The broker |
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |

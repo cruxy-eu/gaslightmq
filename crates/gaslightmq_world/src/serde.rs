@@ -5,6 +5,7 @@
 //! A key that the tables do not have is a reading error, and so is a property of the cluster that the broker does not
 //! act on. A topic takes every property of a topic of Kafka, with the checks of Kafka.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -24,6 +25,7 @@ use crate::definition::{Brokers, TopicDefinition, WorldDefinition};
 use crate::name::{WorldName, WorldTitle};
 use crate::number::double_text;
 use crate::start::{default_start, instant_of};
+use crate::topic_property::{BOOLEAN, Check, Kind, LIST, TEXT, Value, int};
 
 /// The keys of a world, in the order in which GaslightMQ writes them.
 #[derive(Serialize, Deserialize)]
@@ -225,49 +227,6 @@ impl PropertyValue {
             Self::Text(text) => text.clone(),
         }
     }
-
-    fn boolean(&self, name: &str) -> Result<bool, String> {
-        match self {
-            Self::Boolean(boolean) => Ok(*boolean),
-            Self::Text(text) if text.eq_ignore_ascii_case("true") => Ok(true),
-            Self::Text(text) if text.eq_ignore_ascii_case("false") => Ok(false),
-            _ => Err(format!("`{name}` is `true` or `false`, and not {}", self.text())),
-        }
-    }
-
-    fn whole(&self, name: &str) -> Result<u64, String> {
-        let number = match self {
-            Self::Number(number) => Some(*number),
-            Self::Text(text) => text.trim().parse().ok(),
-            Self::Boolean(_) | Self::Fraction(_) => None,
-        };
-        number
-            .and_then(|number| u64::try_from(number).ok())
-            .ok_or_else(|| format!("`{name}` is a whole number of at least 0, and not {}", self.text()))
-    }
-
-    fn int(&self, name: &str) -> Result<u32, String> {
-        let whole = self.whole(name)?;
-        u32::try_from(whole)
-            .ok()
-            .filter(|int| i32::try_from(*int).is_ok())
-            .ok_or_else(|| format!("`{name}` is at most {}, and not {whole}", i32::MAX))
-    }
-
-    fn at_least_one(&self, name: &str) -> Result<NonZeroU32, String> {
-        NonZeroU32::new(self.int(name)?).ok_or_else(|| format!("`{name}` is at least 1"))
-    }
-
-    fn millis(&self, name: &str) -> Result<Duration, String> {
-        self.int(name).map(|millis| Duration::from_millis(u64::from(millis)))
-    }
-
-    fn word(&self, name: &str) -> Result<String, String> {
-        match self {
-            Self::Text(text) => Ok(text.trim().to_owned()),
-            _ => Err(format!("`{name}` is text, and not {}", self.text())),
-        }
-    }
 }
 
 impl<'de> Deserialize<'de> for PropertyValue {
@@ -427,8 +386,8 @@ impl Serialize for ClusterConfigs {
     }
 }
 
-/// Reads the properties of the cluster by their names in Kafka. A property that the broker neither acts on nor
-/// keeps for its topics is an error.
+/// Reads the properties of the cluster by their names in Kafka, each value as Kafka reads it from its text. A
+/// property that the broker neither acts on nor keeps for its topics is an error.
 impl<'de> Deserialize<'de> for ClusterConfigs {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Properties;
@@ -466,40 +425,38 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
                 refused => refused.to_string(),
             });
     };
+    // Kafka reads the value from its text, by the rules of Java, and refuses what it does not take in its own words.
+    let read = kind_of(property)
+        .read(name, &value.text())
+        .map_err(|refused| refused.in_the_words_of_kafka(name))?;
+    // The World counts and waits from nothing up, where Kafka takes a number below nothing.
+    let count = || {
+        read.whole()
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| format!("`{name}` is at least 0, and not {}", read.written()))
+    };
+    let at_least_one = || NonZeroU32::new(count()?).ok_or_else(|| format!("`{name}` is at least 1"));
+    let millis = || count().map(|millis| Duration::from_millis(u64::from(millis)));
     let before = configs.clone();
     match property {
-        ClusterProperty::AutoCreateTopicsEnable => configs.auto_create_topics_enable = value.boolean(name)?,
+        ClusterProperty::AutoCreateTopicsEnable => configs.auto_create_topics_enable = read == Value::Boolean(true),
         ClusterProperty::NumPartitions => {
-            configs.num_partitions =
-                PartitionCount::new(value.int(name)?).map_err(|error| format!("`{name}`: {error}"))?;
+            configs.num_partitions = PartitionCount::new(count()?).map_err(|error| format!("`{name}`: {error}"))?;
         }
-        ClusterProperty::DefaultReplicationFactor => configs.default_replication_factor = value.at_least_one(name)?,
-        ClusterProperty::MessageMaxBytes => configs.message_max_bytes = value.int(name)?,
-        ClusterProperty::MinInsyncReplicas => configs.min_insync_replicas = value.at_least_one(name)?,
-        ClusterProperty::OffsetMetadataMaxBytes => configs.offset_metadata_max_bytes = value.int(name)?,
-        ClusterProperty::GroupInitialRebalanceDelayMs => configs.group_initial_rebalance_delay = value.millis(name)?,
-        ClusterProperty::GroupMinSessionTimeoutMs => configs.group_min_session_timeout = value.millis(name)?,
-        ClusterProperty::GroupMaxSessionTimeoutMs => configs.group_max_session_timeout = value.millis(name)?,
-        ClusterProperty::GroupConsumerSessionTimeoutMs => {
-            configs.group_consumer_session_timeout = value.millis(name)?;
-        }
-        ClusterProperty::GroupConsumerHeartbeatIntervalMs => {
-            configs.group_consumer_heartbeat_interval = value.millis(name)?;
-        }
+        ClusterProperty::DefaultReplicationFactor => configs.default_replication_factor = at_least_one()?,
+        ClusterProperty::MessageMaxBytes => configs.message_max_bytes = count()?,
+        ClusterProperty::MinInsyncReplicas => configs.min_insync_replicas = at_least_one()?,
+        ClusterProperty::OffsetMetadataMaxBytes => configs.offset_metadata_max_bytes = count()?,
+        ClusterProperty::GroupInitialRebalanceDelayMs => configs.group_initial_rebalance_delay = millis()?,
+        ClusterProperty::GroupMinSessionTimeoutMs => configs.group_min_session_timeout = millis()?,
+        ClusterProperty::GroupMaxSessionTimeoutMs => configs.group_max_session_timeout = millis()?,
+        ClusterProperty::GroupConsumerSessionTimeoutMs => configs.group_consumer_session_timeout = millis()?,
+        ClusterProperty::GroupConsumerHeartbeatIntervalMs => configs.group_consumer_heartbeat_interval = millis()?,
         ClusterProperty::GroupConsumerAssignors => {
-            let text = value.word(name)?;
-            let assignors = text
-                .split(',')
-                .map(str::trim)
-                .map(|word| {
-                    ConsumerAssignor::named(word)
-                        .ok_or_else(|| format!("`{name}` names the assignors `uniform` and `range`, and not {word:?}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            configs.group_consumer_assignors = assignors;
+            configs.group_consumer_assignors = assignors_of(name, &read)?;
         }
         ClusterProperty::GroupConsumerMigrationPolicy => {
-            let word = value.word(name)?;
+            let word = read.written();
             configs.group_consumer_migration_policy = MigrationPolicy::named(&word).ok_or_else(|| {
                 format!("`{name}` is `disabled`, `upgrade`, `downgrade` or `bidirectional`, and not {word:?}")
             })?;
@@ -510,6 +467,57 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
         configs.set_to_default.insert(property);
     }
     Ok(())
+}
+
+/// What a value of the property is to a broker of Kafka 4.4, and the values that Kafka takes for it.
+///
+/// Kafka checks a list of assignors and a migration policy further than their type says: [`assignors_of`] has the
+/// checks of the list, and a policy is one of four words.
+fn kind_of(property: ClusterProperty) -> Kind {
+    match property {
+        ClusterProperty::AutoCreateTopicsEnable => BOOLEAN,
+        ClusterProperty::NumPartitions
+        | ClusterProperty::MinInsyncReplicas
+        | ClusterProperty::GroupConsumerSessionTimeoutMs
+        | ClusterProperty::GroupConsumerHeartbeatIntervalMs => int(Check::AtLeast(1)),
+        ClusterProperty::MessageMaxBytes => int(Check::AtLeast(0)),
+        ClusterProperty::DefaultReplicationFactor
+        | ClusterProperty::OffsetMetadataMaxBytes
+        | ClusterProperty::GroupInitialRebalanceDelayMs
+        | ClusterProperty::GroupMinSessionTimeoutMs
+        | ClusterProperty::GroupMaxSessionTimeoutMs => int(Check::Any),
+        ClusterProperty::GroupConsumerAssignors => LIST,
+        ClusterProperty::GroupConsumerMigrationPolicy => TEXT,
+    }
+}
+
+/// The assignors that a list names, with what Kafka requires of the list in Kafka's words: an assignor at least, none
+/// of them twice, and no element that is empty.
+fn assignors_of(name: &str, read: &Value) -> Result<Vec<ConsumerAssignor>, String> {
+    let empty: &[String] = &[];
+    let names = match read {
+        Value::List(names) => names.as_slice(),
+        _ => empty,
+    };
+    if names.is_empty() {
+        return Err(format!(
+            "Configuration '{name}' must not be empty. Valid values include: any non-empty value"
+        ));
+    }
+    let distinct: BTreeSet<&String> = names.iter().collect();
+    if distinct.len() != names.len() {
+        return Err(format!("Configuration '{name}' values must not be duplicated."));
+    }
+    if names.iter().any(String::is_empty) {
+        return Err(format!("Configuration '{name}' values must not be empty."));
+    }
+    names
+        .iter()
+        .map(|word| {
+            ConsumerAssignor::named(word)
+                .ok_or_else(|| format!("`{name}` names the assignors `uniform` and `range`, and not {word:?}"))
+        })
+        .collect()
 }
 
 /// Writes the properties that the topic sets, by their names in Kafka: those that the World acts on, and then the

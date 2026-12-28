@@ -302,6 +302,15 @@ impl TopicDefaults {
         )
     }
 
+    /// The value that a topic takes for its property `of_a_topic` from the brokers: what they set, or else the
+    /// default of Kafka. `None` for a property without a default that the brokers do not set.
+    fn taken_or_default(&self, of_a_topic: &str) -> Option<i64> {
+        self.taken(of_a_topic).or_else(|| {
+            let definition = definition(of_a_topic)?;
+            definition.kind.read(definition.name, definition.default?).ok()?.whole()
+        })
+    }
+
     /// What a broker of Kafka 4.4 requires when it starts, of the values that its topics take from its properties.
     ///
     /// Kafka reads every property first, and requires each thing of the value that counts: of `log.retention.hours`
@@ -318,21 +327,21 @@ impl TopicDefaults {
         if self.taken(RETENTION_MS) == Some(0) {
             return Err(TopicDefaultsStartError::NoRetention);
         }
+        // Kafka checks the two lags against each other as those of a topic, just before it builds the properties
+        // that a topic has by default. Each of them is what the brokers set, or else its default.
+        if let (Some(min), Some(max)) = (
+            self.taken_or_default(MIN_COMPACTION_LAG_MS),
+            self.taken_or_default(MAX_COMPACTION_LAG_MS),
+        ) && min > max
+        {
+            return Err(TopicDefaultsStartError::CompactionLags { min, max });
+        }
         // Kafka checks the interval as the `flush.ms` of a topic, when it builds the properties that a topic has
         // by default.
         if let Some(millis) = self.taken(FLUSH_MS)
             && millis < 0
         {
             return Err(TopicDefaultsStartError::NegativeFlushInterval { millis });
-    /// The value that a topic takes for its property `of_a_topic` from the brokers: what they set, or else the
-    /// default of Kafka. `None` for a property without a default that the brokers do not set.
-    fn taken_or_default(&self, of_a_topic: &str) -> Option<i64> {
-        self.taken(of_a_topic).or_else(|| {
-            let definition = definition(of_a_topic)?;
-            definition.kind.read(definition.name, definition.default?).ok()?.whole()
-        })
-    }
-
         }
         Ok(())
     }
@@ -349,15 +358,6 @@ impl TopicDefaults {
             .and_then(|written| TimestampType::named(trimmed(written)))
             .unwrap_or_default()
     }
-        // Kafka checks the two lags against each other as those of a topic, just before it builds the properties
-        // that a topic has by default. Each of them is what the brokers set, or else its default.
-        if let (Some(min), Some(max)) = (
-            self.taken_or_default(MIN_COMPACTION_LAG_MS),
-            self.taken_or_default(MAX_COMPACTION_LAG_MS),
-        ) && min > max
-        {
-            return Err(TopicDefaultsStartError::CompactionLags { min, max });
-        }
 }
 
 /// Why the brokers cannot set a property for their topics, in the words of Kafka.
@@ -394,6 +394,10 @@ pub enum TopicDefaultsStartError {
     /// count in its place.
     #[error("requirement failed: log.retention.ms must be unlimited (-1) or, greater than or equal to 1")]
     NoRetention,
+    /// A record would have to stay uncompacted for longer than it may: `log.cleaner.min.compaction.lag.ms` is above
+    /// `log.cleaner.max.compaction.lag.ms`. Kafka names the properties of the topic.
+    #[error("conflict topic config setting min.compaction.lag.ms ({min}) > max.compaction.lag.ms ({max})")]
+    CompactionLags { min: i64, max: i64 },
     /// A topic would flush after less than no time: `log.flush.interval.ms` is below 0, or
     /// `log.flush.scheduler.interval.ms` that counts in its place. Kafka names the property of the topic.
     #[error("Invalid value {millis} for configuration flush.ms: Value must be at least 0")]
@@ -416,10 +420,6 @@ impl ConsumerAssignor {
     pub const ALL: [ConsumerAssignor; 2] = [ConsumerAssignor::Uniform, ConsumerAssignor::Range];
 
     /// The name of the assignor, as a member asks for it and as `group.consumer.assignors` lists it.
-    /// A record would have to stay uncompacted for longer than it may: `log.cleaner.min.compaction.lag.ms` is above
-    /// `log.cleaner.max.compaction.lag.ms`. Kafka names the properties of the topic.
-    #[error("conflict topic config setting min.compaction.lag.ms ({min}) > max.compaction.lag.ms ({max})")]
-    CompactionLags { min: i64, max: i64 },
     pub fn name(self) -> &'static str {
         match self {
             Self::Uniform => "uniform",
@@ -1266,6 +1266,24 @@ mod tests {
             start(&[("log.retention.minutes", "0"), ("log.retention.hours", "24")]),
             no_retention
         );
+        // The two lags of the cleaner contradict each other: Kafka says so as of the two lags of a topic, and before
+        // it looks at the interval of a flush.
+        let lags = Err(TopicDefaultsStartError::CompactionLags { min: 9, max: 3 });
+        let (min_lag, max_lag) = ("log.cleaner.min.compaction.lag.ms", "log.cleaner.max.compaction.lag.ms");
+        assert_eq!(start(&[(min_lag, "9"), (max_lag, "3")]), lags);
+        assert_eq!(start(&[(max_lag, "3"), (min_lag, "9")]), lags);
+        assert_eq!(
+            start(&[(min_lag, "9"), (max_lag, "3"), ("log.flush.interval.ms", "-1")]),
+            lags
+        );
+        assert_eq!(start(&[(min_lag, "3"), (max_lag, "3")]), Ok(()));
+        // One lag alone stands beside the default of the other: no lag at all, and a lag without an end.
+        assert_eq!(start(&[(min_lag, "9")]), Ok(()));
+        assert_eq!(start(&[(max_lag, "3")]), Ok(()));
+        assert_eq!(
+            lags.map_err(|error| error.to_string()),
+            Err("conflict topic config setting min.compaction.lag.ms (9) > max.compaction.lag.ms (3)".to_owned())
+        );
         // Kafka checks the interval of a flush as the `flush.ms` of a topic, and says so.
         let negative = Err(TopicDefaultsStartError::NegativeFlushInterval { millis: -1 });
         assert_eq!(start(&[("log.flush.interval.ms", "-1")]), negative);
@@ -1287,24 +1305,6 @@ mod tests {
         assert_eq!(
             negative.map_err(|error| error.to_string()),
             Err("Invalid value -1 for configuration flush.ms: Value must be at least 0".to_owned())
-        );
-        // The two lags of the cleaner contradict each other: Kafka says so as of the two lags of a topic, and before
-        // it looks at the interval of a flush.
-        let lags = Err(TopicDefaultsStartError::CompactionLags { min: 9, max: 3 });
-        let (min_lag, max_lag) = ("log.cleaner.min.compaction.lag.ms", "log.cleaner.max.compaction.lag.ms");
-        assert_eq!(start(&[(min_lag, "9"), (max_lag, "3")]), lags);
-        assert_eq!(start(&[(max_lag, "3"), (min_lag, "9")]), lags);
-        assert_eq!(
-            start(&[(min_lag, "9"), (max_lag, "3"), ("log.flush.interval.ms", "-1")]),
-            lags
-        );
-        assert_eq!(start(&[(min_lag, "3"), (max_lag, "3")]), Ok(()));
-        // One lag alone stands beside the default of the other: no lag at all, and a lag without an end.
-        assert_eq!(start(&[(min_lag, "9")]), Ok(()));
-        assert_eq!(start(&[(max_lag, "3")]), Ok(()));
-        assert_eq!(
-            lags.map_err(|error| error.to_string()),
-            Err("conflict topic config setting min.compaction.lag.ms (9) > max.compaction.lag.ms (3)".to_owned())
         );
     }
 
