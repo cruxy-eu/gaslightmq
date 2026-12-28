@@ -8,7 +8,7 @@ use gaslightmq_incident::PartitionCount;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_virtual_log::Seed;
 
-use crate::config::{ClusterConfigs, TopicConfigError, TopicConfigs};
+use crate::config::{ClusterConfigs, TopicConfigs, TopicConfigsConflict};
 use crate::log::StoredBatch;
 
 /// The instant at which the clock of a World starts when its definition names none: `2026-01-01T00:00:00Z`.
@@ -239,7 +239,10 @@ pub enum WorldStartError {
     /// The properties of a topic do not go together, or not with those of the cluster: what Kafka refuses a new
     /// topic for when it has read every value.
     #[error("topic {topic} cannot have its properties: {error}")]
-    InvalidTopicConfigs { topic: TopicName, error: TopicConfigError },
+    InvalidTopicConfigs {
+        topic: TopicName,
+        error: TopicConfigsConflict,
+    },
     /// A partition would hold more existing records than a log has offsets.
     #[error("topic {topic} has {existing} existing records, more than its partitions have offsets")]
     TooManyRecords { topic: TopicName, existing: u64 },

@@ -12,7 +12,9 @@ use gaslightmq_virtual_log::{
     VirtualRecords,
 };
 use gaslightmq_world::prelude::*;
-use gaslightmq_world::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+use gaslightmq_world::{
+    ClusterConfigs, ClusterProperty, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs,
+};
 use serde_json::json;
 
 /// The world of example 11, as the definition holds it.
@@ -230,7 +232,7 @@ fn the_cluster_keeps_what_its_brokers_set_for_their_topics_and_what_they_set_to_
     let configs = world.configs();
 
     assert_eq!(configs.num_partitions, ClusterConfigs::default().num_partitions);
-    assert!(configs.set_to_default.contains("num.partitions"));
+    assert!(configs.set_to_default.contains(&ClusterProperty::NumPartitions));
     assert_eq!(
         configs.topic_defaults.written().collect::<Vec<_>>(),
         [("log.cleanup.policy", "compact"), ("log.retention.ms", "-1")]
@@ -267,6 +269,15 @@ fn a_key_or_a_property_that_the_tables_do_not_have_is_a_reading_error() {
     assert_eq!(
         read(json!({ "name": "w", "configs": { "log.roll.hours": 0 } })),
         "configs: Invalid value 0 for configuration log.roll.hours: Value must be at least 1"
+    );
+    // What no broker of Kafka starts with.
+    assert_eq!(
+        read(json!({ "name": "w", "configs": { "log.retention.minutes": 0 } })),
+        "configs: requirement failed: log.retention.ms must be unlimited (-1) or, greater than or equal to 1"
+    );
+    assert_eq!(
+        read(json!({ "name": "w", "configs": { "log.flush.interval.ms": -1 } })),
+        "configs: Invalid value -1 for configuration flush.ms: Value must be at least 0"
     );
     assert_eq!(
         read(json!({ "name": "w", "topics": [{ "name": "t", "configs": { "cleanup.policy.max": "compact" } }] })),

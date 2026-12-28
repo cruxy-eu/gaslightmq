@@ -63,8 +63,17 @@ pub(crate) fn long_of(text: &str) -> Option<i64> {
     if negative { Some(number) } else { number.checked_neg() }
 }
 
-/// The number that Java's `Integer.parseInt` reads from a text without white space around it.
-pub(crate) fn int_of(text: &str) -> Option<i32> {
+/// The whole number that Kafka reads from `text` where it reads one with `Integer.parseInt` of Java, as it reads
+/// the ID of a broker: a sign or none, and then digits of any script, as `١٢` is 12. `None` for every other text,
+/// white space around a number among them.
+///
+/// ```
+/// assert_eq!(gaslightmq_world::int_of("+12"), Some(12));
+/// assert_eq!(gaslightmq_world::int_of("١٢"), Some(12));
+/// assert_eq!(gaslightmq_world::int_of(" 12"), None);
+/// assert_eq!(gaslightmq_world::int_of("2147483648"), None);
+/// ```
+pub fn int_of(text: &str) -> Option<i32> {
     long_of(text).and_then(|number| i32::try_from(number).ok())
 }
 

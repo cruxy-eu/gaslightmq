@@ -9,7 +9,9 @@ use gaslightmq_wire::messages::describe_configs_response::{
 };
 use gaslightmq_wire::messages::{DescribeConfigsRequest, DescribeConfigsResponse};
 use gaslightmq_wire::{Request, Response, ResponseError};
-use gaslightmq_world::{ClusterConfigs, ConfigSource, ConfigType, ConsumerAssignor, TopicProperty};
+use gaslightmq_world::{
+    ClusterConfigs, ClusterProperty, ConfigSource, ConfigType, ConsumerAssignor, TopicProperty, int_of,
+};
 
 use crate::answer::Unanswered;
 use crate::broker::Broker;
@@ -109,7 +111,9 @@ fn of_cluster<T: PartialEq + ToString>(
     default: &T,
 ) -> Entry {
     let mut synonyms = Vec::new();
-    if value != default || configs.set_to_default.contains(name) {
+    let set_to_default =
+        ClusterProperty::named(name).is_some_and(|property| configs.set_to_default.contains(&property));
+    if value != default || set_to_default {
         synonyms.push((name, value.to_string(), STATIC_BROKER_CONFIG));
     }
     synonyms.push((name, default.to_string(), DEFAULT_CONFIG));
@@ -548,10 +552,10 @@ fn invalid_request(message: impl Into<String>) -> Refusal {
     Refusal::new(ResponseError::InvalidRequest, message)
 }
 
-/// The broker that `name` names, as Kafka reads the name of a resource of a broker: a whole number.
+/// The broker that `name` names, as Kafka reads the name of a resource of a broker: a whole number, in the digits
+/// of any script.
 fn broker_named(name: &str) -> Result<i32, Refusal> {
-    name.parse()
-        .map_err(|_| invalid_request(format!("Broker id must be an integer, but it is: {name}")))
+    int_of(name).ok_or_else(|| invalid_request(format!("Broker id must be an integer, but it is: {name}")))
 }
 
 impl Broker {
@@ -698,7 +702,7 @@ mod tests {
             auto_create_topics_enable: false,
             ..ClusterConfigs::default()
         };
-        configs.set_to_default.insert("num.partitions".to_owned());
+        configs.set_to_default.insert(ClusterProperty::NumPartitions);
         let entries = cluster_entries(&configs);
 
         let auto_create = entry(&entries, "auto.create.topics.enable");

@@ -8,8 +8,8 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch,
-    TopicConfigError, TopicConfigs, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
+    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicConfigs,
+    TopicConfigsConflict, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
 };
 
 /// The ID of the cluster of the empty World, which follows from the seed 0 and the empty name.
@@ -367,7 +367,7 @@ fn a_topic_whose_properties_kafka_refuses_together_starts_no_world() -> anyhow::
         refused,
         Some(WorldStartError::InvalidTopicConfigs {
             topic: orders,
-            error: TopicConfigError::CompactionLagsConflict { min: 9, max: 3 },
+            error: TopicConfigsConflict::CompactionLags { min: 9, max: 3 },
         })
     );
     assert_eq!(

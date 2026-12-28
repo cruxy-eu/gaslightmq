@@ -11,7 +11,7 @@
 //! | [`World`] | The state of a simulated cluster: nodes, topics, partitions, logs, groups and producers. |
 //! | [`WorldStart`], [`TopicStart`], [`TopicRecords`], [`StoredLog`] | The start of a World, as its definition gives it. |
 //! | [`Node`], [`NodeState`], [`EndpointState`] | A broker node, whether it is live, unresponsive or down, and whether its endpoint is open. |
-//! | [`ClusterConfigs`], [`TopicDefaults`], [`TopicConfigs`], [`TimestampType`], [`ConfigType`] | The properties of the cluster and of a topic, as Kafka names them, and the types of their values. |
+//! | [`ClusterConfigs`], [`ClusterProperty`], [`TopicDefaults`], [`TopicConfigs`], [`TimestampType`], [`ConfigType`] | The properties of the cluster and of a topic, as Kafka names them, and the types of their values. |
 //! | [`TopicProperty`], [`PropertySynonym`], [`CreatedTopicProperty`], [`ConfigSource`] | A property of a topic as Kafka describes it, with where its value comes from. |
 //! | [`Topic`], [`RecordSource`], [`Placement`] | A topic, where its records come from, and where the replicas of a new topic go. |
 //! | [`Partition`], [`EpochStart`] | A partition: replicas, in-sync replicas, leader, leader epochs and log. |
@@ -19,11 +19,13 @@
 //! | [`Group`], [`GroupMembers`], [`ClassicGroup`], [`ConsumerGroup`], [`ConsumerMember`], [`Assignment`] | A consumer group: coordinator, members, generation or epoch, target and current assignments, committed offsets. |
 //! | [`Producers`], [`Producer`], [`ProducerBatch`] | The idempotent producers, with their epochs, their sequence numbers and their last batches. |
 //!
+//! [`int_of`] reads a whole number from text as Kafka does.
+//!
 //! | Error | Says |
 //! |---|---|
 //! | [`WorldReadError`], [`WorldMisfit`] | Why a world definition does not read: everything that does not fit, each with the path of its key. |
 //! | [`WorldNameError`], [`WorldTitleError`], [`BrokersError`] | Why a value of a world definition is not valid. |
-//! | [`TopicConfigError`], [`TopicDefaultsError`] | Why a property of a topic cannot be set, or one that the brokers set for their topics, in the words of Kafka. |
+//! | [`TopicConfigError`], [`TopicConfigsConflict`], [`NewTopicConfigsError`], [`TopicDefaultsError`] | Why a topic cannot set a property, why its properties do not go together, why a new topic cannot have them, and why the brokers cannot set a property for their topics, in the words of Kafka. |
 //! | [`WorldStartError`] | Why a [`WorldStart`] does not start a World. |
 //! | [`ImpossibleIncident`] | Why an incident cannot happen in the World as it is. |
 //! | [`TopicCreationError`] | Why the World creates no topic. |
@@ -90,8 +92,9 @@ mod world;
 
 pub use cluster::{EndpointState, Node, NodeState};
 pub use config::{
-    ClusterConfigs, ConfigSource, ConfigType, ConsumerAssignor, CreatedTopicProperty, MigrationPolicy, PropertySynonym,
-    TimestampType, TopicConfigError, TopicConfigs, TopicDefaults, TopicDefaultsError, TopicProperty,
+    ClusterConfigs, ClusterProperty, ConfigSource, ConfigType, ConsumerAssignor, CreatedTopicProperty, MigrationPolicy,
+    NewTopicConfigsError, PropertySynonym, TimestampType, TopicConfigError, TopicConfigs, TopicConfigsConflict,
+    TopicDefaults, TopicDefaultsError, TopicProperty,
 };
 pub use definition::{Brokers, BrokersError, TopicDefinition, WorldDefinition};
 pub use files::WorldFiles;
@@ -103,6 +106,7 @@ pub use group::{
 pub use incident::ImpossibleIncident;
 pub use log::{EpochStart, Log, StoredBatch, Stretch};
 pub use name::{WorldName, WorldNameError, WorldTitle, WorldTitleError};
+pub use number::int_of;
 pub use producer::{PRODUCER_BATCHES_RETAINED, Producer, ProducerBatch, Producers};
 pub use read::{ReadWorld, WorldMisfit, WorldReadError};
 pub use start::{StoredLog, TopicRecords, TopicStart, WorldStart, WorldStartError};

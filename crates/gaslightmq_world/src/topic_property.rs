@@ -424,6 +424,11 @@ pub(crate) const MAX_COMPACTION_LAG_MS: &str = "max.compaction.lag.ms";
 pub(crate) const REMOTE_STORAGE_ENABLE: &str = "remote.storage.enable";
 pub(crate) const RETENTION_MS: &str = "retention.ms";
 
+/// The names of the properties that a broker of Kafka requires something of when it starts, beside `retention.ms`.
+pub(crate) const SEGMENT_MS: &str = "segment.ms";
+pub(crate) const SEGMENT_JITTER_MS: &str = "segment.jitter.ms";
+pub(crate) const FLUSH_MS: &str = "flush.ms";
+
 /// The properties of a broker that the cluster has as properties of its own, and that a topic takes a property from.
 pub(crate) const MESSAGE_MAX_BYTES: &str = "message.max.bytes";
 
@@ -467,7 +472,7 @@ pub(crate) const TOPIC_PROPERTIES: [Definition; 38] = [
         )],
     ),
     topic(
-        "segment.ms",
+        SEGMENT_MS,
         long(Check::AtLeast(1)),
         A_WEEK_OF_MILLIS,
         documentation::SEGMENT_MS,
@@ -482,7 +487,7 @@ pub(crate) const TOPIC_PROPERTIES: [Definition; 38] = [
         ],
     ),
     topic(
-        "segment.jitter.ms",
+        SEGMENT_JITTER_MS,
         long(Check::AtLeast(0)),
         "0",
         documentation::SEGMENT_JITTER_MS,
@@ -519,7 +524,7 @@ pub(crate) const TOPIC_PROPERTIES: [Definition; 38] = [
         )],
     ),
     topic(
-        "flush.ms",
+        FLUSH_MS,
         long(Check::AtLeast(0)),
         NEVER,
         documentation::FLUSH_MS,

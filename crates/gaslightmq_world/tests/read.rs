@@ -9,7 +9,7 @@ use gaslightmq_schema::{SchemaId, SubjectName};
 use gaslightmq_virtual_log::FilePath;
 use gaslightmq_wire::RecordBatch;
 use gaslightmq_world::prelude::*;
-use gaslightmq_world::{StoredLog, TopicRecords, WorldStart};
+use gaslightmq_world::{ConfigSource, StoredLog, TopicRecords, WorldStart};
 
 const ORDERS_WORLD: &str = include_str!("../../../examples/11-complete-orders-setup/gaslight/worlds/orders-world.yaml");
 const ORDER_TEMPLATE: &str = include_str!("../../../examples/11-complete-orders-setup/gaslight/templates/order.json");
@@ -465,6 +465,67 @@ fn two_topics_that_give_one_subject_two_schemas_do_not_read() {
     assert_eq!(
         misfits(&world, &WorldFiles::new()),
         ["topics[1].records.subject: the subject `shared` has another schema in topics[0]"]
+    );
+}
+
+#[test]
+fn a_number_with_a_fraction_reads_without_quotes_as_kafka_reads_its_text() {
+    let ratio = "min.cleanable.dirty.ratio";
+    let world = world(
+        "name: ledgers\n\
+         configs:\n  \
+           log.cleaner.min.cleanable.ratio: 0.75\n\
+         topics:\n  \
+           - name: orders\n    \
+             configs:\n      \
+               min.cleanable.dirty.ratio: 0.5\n  \
+           - name: payments\n    \
+             configs:\n      \
+               min.cleanable.dirty.ratio: 0.0001\n  \
+           - name: refunds\n",
+    );
+    let read = world.read(&WorldFiles::new()).expect("the world reads");
+    let start = read.start();
+    let described = |name: &str| {
+        topic(start, name)
+            .configs
+            .described(&start.configs)
+            .into_iter()
+            .find(|property| property.name == ratio)
+            .map(|property| (property.value, property.source))
+    };
+
+    assert_eq!(
+        topic(start, "orders").configs.written().collect::<Vec<_>>(),
+        [(ratio, "0.5")]
+    );
+    assert_eq!(described("orders"), Some(("0.5".to_owned(), ConfigSource::Topic)));
+    // Kafka writes a small number with its exponent.
+    assert_eq!(described("payments"), Some(("1.0E-4".to_owned(), ConfigSource::Topic)));
+    assert_eq!(described("refunds"), Some(("0.75".to_owned(), ConfigSource::Brokers)));
+}
+
+#[test]
+fn a_number_with_a_fraction_that_kafka_does_not_take_does_not_read() {
+    let read = |yaml: &str| {
+        DefinitionText::<WorldDefinition>::new(yaml)
+            .read()
+            .expect_err("a reading error")
+            .to_string()
+    };
+
+    assert_eq!(
+        read("name: ledgers\ntopics:\n  - name: orders\n    configs:\n      min.cleanable.dirty.ratio: 1.5\n"),
+        "topics[0].configs: Invalid value 1.5 for configuration min.cleanable.dirty.ratio: Value must be no more than 1"
+    );
+    // A number of milliseconds has no fraction.
+    assert_eq!(
+        read("name: ledgers\ntopics:\n  - name: orders\n    configs:\n      retention.ms: 1.5\n"),
+        "topics[0].configs: Invalid value 1.5 for configuration retention.ms: Not a number of type LONG"
+    );
+    assert_eq!(
+        read("name: ledgers\nconfigs:\n  num.partitions: 1.5\n"),
+        "configs: `num.partitions` is a whole number of at least 0, and not 1.5"
     );
 }
 

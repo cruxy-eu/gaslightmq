@@ -8,9 +8,10 @@ use gaslightmq_incident::PartitionCount;
 
 use crate::number::{int_of, trimmed};
 use crate::topic_property::{
-    BrokerProperty, Definition, LOG_MESSAGE_TIMESTAMP_TYPE, LONGEST_VALUE, MAX_COMPACTION_LAG_MS, MAX_MESSAGE_BYTES,
-    MESSAGE_MAX_BYTES, MESSAGE_TIMESTAMP_TYPE, MIN_COMPACTION_LAG_MS, MIN_INSYNC_REPLICAS, REMOTE_STORAGE_ENABLE,
-    RETENTION_MS, Refused, TOPIC_PROPERTIES, Value, broker_property, definition, in_the_order_of_kafka,
+    BrokerProperty, Definition, FLUSH_MS, LOG_MESSAGE_TIMESTAMP_TYPE, LONGEST_VALUE, MAX_COMPACTION_LAG_MS,
+    MAX_MESSAGE_BYTES, MESSAGE_MAX_BYTES, MESSAGE_TIMESTAMP_TYPE, MIN_COMPACTION_LAG_MS, MIN_INSYNC_REPLICAS,
+    REMOTE_STORAGE_ENABLE, RETENTION_MS, Refused, SEGMENT_JITTER_MS, SEGMENT_MS, TOPIC_PROPERTIES, Value,
+    broker_property, definition, in_the_order_of_kafka,
 };
 
 /// The properties of the cluster, as a broker of Kafka has them.
@@ -51,11 +52,11 @@ pub struct ClusterConfigs {
     /// What the brokers set for the topics that set nothing themselves: `log.retention.ms`, `log.cleanup.policy` and
     /// the other properties of a broker that a topic takes a property from.
     pub topic_defaults: TopicDefaults,
-    /// The names of the properties above that the brokers set to the value that is their default anyway.
+    /// The properties above that the brokers set to the value that is their default anyway.
     ///
     /// Kafka tells a property that a broker sets from one that nobody set, whatever its value.
-    /// A property with another value than its default is set, and so is one that this names.
-    pub set_to_default: BTreeSet<String>,
+    /// A property with another value than its default is set, and so is one that this holds.
+    pub set_to_default: BTreeSet<ClusterProperty>,
 }
 
 impl Default for ClusterConfigs {
@@ -87,10 +88,10 @@ impl ClusterConfigs {
         let default = Self::default();
         match name {
             MESSAGE_MAX_BYTES => (self.message_max_bytes != default.message_max_bytes
-                || self.set_to_default.contains(name))
+                || self.set_to_default.contains(&ClusterProperty::MessageMaxBytes))
             .then(|| self.message_max_bytes.to_string()),
             MIN_INSYNC_REPLICAS => (self.min_insync_replicas != default.min_insync_replicas
-                || self.set_to_default.contains(name))
+                || self.set_to_default.contains(&ClusterProperty::MinInsyncReplicas))
             .then(|| self.min_insync_replicas.to_string()),
             _ => self.topic_defaults.written.get(name).cloned(),
         }
@@ -158,6 +159,80 @@ impl ClusterConfigs {
 /// `retention.ms` of a topic that keeps its records for ever.
 const FOR_EVER: i64 = -1;
 
+/// A property of the cluster that [`ClusterConfigs`] has a field for, as Kafka names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ClusterProperty {
+    /// `auto.create.topics.enable`.
+    AutoCreateTopicsEnable,
+    /// `num.partitions`.
+    NumPartitions,
+    /// `default.replication.factor`.
+    DefaultReplicationFactor,
+    /// `message.max.bytes`.
+    MessageMaxBytes,
+    /// `min.insync.replicas`.
+    MinInsyncReplicas,
+    /// `offset.metadata.max.bytes`.
+    OffsetMetadataMaxBytes,
+    /// `group.initial.rebalance.delay.ms`.
+    GroupInitialRebalanceDelayMs,
+    /// `group.min.session.timeout.ms`.
+    GroupMinSessionTimeoutMs,
+    /// `group.max.session.timeout.ms`.
+    GroupMaxSessionTimeoutMs,
+    /// `group.consumer.session.timeout.ms`.
+    GroupConsumerSessionTimeoutMs,
+    /// `group.consumer.heartbeat.interval.ms`.
+    GroupConsumerHeartbeatIntervalMs,
+    /// `group.consumer.assignors`.
+    GroupConsumerAssignors,
+    /// `group.consumer.migration.policy`.
+    GroupConsumerMigrationPolicy,
+}
+
+impl ClusterProperty {
+    /// Every property that [`ClusterConfigs`] has a field for.
+    pub const ALL: [ClusterProperty; 13] = [
+        ClusterProperty::AutoCreateTopicsEnable,
+        ClusterProperty::NumPartitions,
+        ClusterProperty::DefaultReplicationFactor,
+        ClusterProperty::MessageMaxBytes,
+        ClusterProperty::MinInsyncReplicas,
+        ClusterProperty::OffsetMetadataMaxBytes,
+        ClusterProperty::GroupInitialRebalanceDelayMs,
+        ClusterProperty::GroupMinSessionTimeoutMs,
+        ClusterProperty::GroupMaxSessionTimeoutMs,
+        ClusterProperty::GroupConsumerSessionTimeoutMs,
+        ClusterProperty::GroupConsumerHeartbeatIntervalMs,
+        ClusterProperty::GroupConsumerAssignors,
+        ClusterProperty::GroupConsumerMigrationPolicy,
+    ];
+
+    /// The name of the property, as Kafka writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AutoCreateTopicsEnable => "auto.create.topics.enable",
+            Self::NumPartitions => "num.partitions",
+            Self::DefaultReplicationFactor => "default.replication.factor",
+            Self::MessageMaxBytes => MESSAGE_MAX_BYTES,
+            Self::MinInsyncReplicas => MIN_INSYNC_REPLICAS,
+            Self::OffsetMetadataMaxBytes => "offset.metadata.max.bytes",
+            Self::GroupInitialRebalanceDelayMs => "group.initial.rebalance.delay.ms",
+            Self::GroupMinSessionTimeoutMs => "group.min.session.timeout.ms",
+            Self::GroupMaxSessionTimeoutMs => "group.max.session.timeout.ms",
+            Self::GroupConsumerSessionTimeoutMs => "group.consumer.session.timeout.ms",
+            Self::GroupConsumerHeartbeatIntervalMs => "group.consumer.heartbeat.interval.ms",
+            Self::GroupConsumerAssignors => "group.consumer.assignors",
+            Self::GroupConsumerMigrationPolicy => "group.consumer.migration.policy",
+        }
+    }
+
+    /// The property that Kafka writes as `name`, if [`ClusterConfigs`] has a field for it.
+    pub fn named(name: &str) -> Option<ClusterProperty> {
+        Self::ALL.into_iter().find(|property| property.name() == name)
+    }
+}
+
 /// What the brokers of a cluster set for the topics that set nothing themselves: the properties of a broker of
 /// Kafka 4.4 that a topic takes a property from, such as `log.retention.ms` for `retention.ms`.
 ///
@@ -171,7 +246,8 @@ pub struct TopicDefaults {
 }
 
 impl TopicDefaults {
-    /// Sets the property of a broker of that name to `value`, as Kafka writes the value, with the checks of Kafka.
+    /// Sets the property of a broker of that name to `value`, as Kafka writes the value, with the checks of Kafka:
+    /// what a broker takes for the property, and what it requires of its properties together when it starts.
     ///
     /// ```
     /// use gaslightmq_world::{TopicDefaults, TopicDefaultsError};
@@ -183,13 +259,18 @@ impl TopicDefaults {
     ///     defaults.set("log.roll.hours", "0").map_err(|error| error.to_string()),
     ///     Err("Invalid value 0 for configuration log.roll.hours: Value must be at least 1".to_owned()),
     /// );
+    /// assert_eq!(
+    ///     defaults.set("log.roll.ms", "0").map_err(|error| error.to_string()),
+    ///     Err("requirement failed: log.roll.ms must be greater than or equal to 1".to_owned()),
+    /// );
     /// # Ok::<(), TopicDefaultsError>(())
     /// ```
     ///
     /// # Errors
     ///
-    /// [`TopicDefaultsError::UnknownName`] for a name that is no such property, and the other variants for a value
-    /// that Kafka does not take. Nothing changes then.
+    /// [`TopicDefaultsError::UnknownName`] for a name that is no such property,
+    /// [`TopicDefaultsError::NoStart`] for a value that no broker of Kafka starts with beside what the brokers set
+    /// already, and the other variants for a value that Kafka does not take. Nothing changes then.
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), TopicDefaultsError> {
         let property = broker_property(name)
             .filter(|property| ![MESSAGE_MAX_BYTES, MIN_INSYNC_REPLICAS].contains(&property.name))
@@ -205,7 +286,60 @@ impl TopicDefaults {
                 },
                 Refused::EmptyElement => TopicDefaultsError::EmptyListElement { name: name.to_owned() },
             })?;
-        self.written.insert(property.name, value.to_owned());
+        let mut set = self.clone();
+        set.written.insert(property.name, value.to_owned());
+        set.check_start()?;
+        *self = set;
+        Ok(())
+    }
+
+    /// The value that a topic takes for its property `of_a_topic` from what the brokers set, in the unit of the
+    /// topic. `None` when they set nothing that it takes the property from.
+    fn taken(&self, of_a_topic: &str) -> Option<i64> {
+        let (property, set) = definition(of_a_topic)?
+            .of_brokers
+            .iter()
+            .find_map(|property| Some((property, self.written.get(property.name)?)))?;
+        let count = property.kind.read(property.name, set).ok()?.whole()?;
+        Some(
+            property
+                .unit
+                .millis()
+                .map_or(count, |millis| count.saturating_mul(millis)),
+        )
+    }
+
+    /// What a broker of Kafka 4.4 requires when it starts, of the values that its topics take from its properties.
+    ///
+    /// It requires them of the value that counts: of `log.retention.hours` only when the brokers set neither
+    /// `log.retention.ms` nor `log.retention.minutes`.
+    fn check_start(&self) -> Result<(), TopicDefaultsError> {
+        let no_start = |reason: &str| TopicDefaultsError::NoStart {
+            reason: reason.to_owned(),
+        };
+        if self.taken(SEGMENT_MS).is_some_and(|millis| millis < 1) {
+            return Err(no_start("log.roll.ms must be greater than or equal to 1"));
+        }
+        if self.taken(SEGMENT_JITTER_MS).is_some_and(|millis| millis < 0) {
+            return Err(no_start("log.roll.jitter.ms must be greater than or equal to 0"));
+        }
+        // Less than no time is for ever, and no time at all is nothing that Kafka takes.
+        if self.taken(RETENTION_MS) == Some(0) {
+            return Err(no_start(
+                "log.retention.ms must be unlimited (-1) or, greater than or equal to 1",
+            ));
+        }
+        // Kafka checks the interval as the `flush.ms` of a topic, and names that property.
+        if let Some(millis) = self.taken(FLUSH_MS)
+            && let Some(flush) = definition(FLUSH_MS)
+            && let Err(Refused::Invalid { value, reason }) = flush.kind.read(flush.name, &millis.to_string())
+        {
+            return Err(TopicDefaultsError::InvalidValue {
+                name: flush.name.to_owned(),
+                value,
+                reason,
+            });
+        }
         Ok(())
     }
 
@@ -239,6 +373,10 @@ pub enum TopicDefaultsError {
     /// The value is a list with an element that is empty, as `delete,,compact` has one.
     #[error("Configuration '{name}' values must not be empty.")]
     EmptyListElement { name: String },
+    /// No broker of Kafka starts with the property set so, beside what the brokers set already. `reason` is what
+    /// Kafka requires, as Kafka says it: it names the property of milliseconds also for hours and minutes.
+    #[error("requirement failed: {reason}")]
+    NoStart { reason: String },
 }
 
 /// An assignor that a broker of Kafka has built in for the consumer protocol, as `group.consumer.assignors` names it.
@@ -345,25 +483,29 @@ impl TopicConfigs {
     /// with those of the `cluster`. The last value of a name counts.
     ///
     /// ```
-    /// use gaslightmq_world::{ClusterConfigs, TopicConfigError, TopicConfigs};
+    /// use gaslightmq_world::{ClusterConfigs, NewTopicConfigsError, TopicConfigs, TopicConfigsConflict};
     ///
     /// let cluster = ClusterConfigs::default();
     /// let configs = TopicConfigs::of([("cleanup.policy", "compact"), ("max.message.bytes", "4096")], &cluster)?;
     /// assert_eq!(configs.max_message_bytes(&cluster), 4096);
     /// assert_eq!(
     ///     TopicConfigs::of([("min.compaction.lag.ms", "9"), ("max.compaction.lag.ms", "3")], &cluster),
-    ///     Err(TopicConfigError::CompactionLagsConflict { min: 9, max: 3 }),
+    ///     Err(NewTopicConfigsError::Conflict {
+    ///         error: TopicConfigsConflict::CompactionLags { min: 9, max: 3 },
+    ///     }),
     /// );
-    /// # Ok::<(), TopicConfigError>(())
+    /// # Ok::<(), NewTopicConfigsError>(())
     /// ```
     ///
     /// # Errors
     ///
-    /// [`TopicConfigError`] for the first thing that Kafka refuses.
+    /// The first thing that Kafka refuses: [`NewTopicConfigsError::Property`] for a property that it does not take,
+    /// and [`NewTopicConfigsError::Conflict`] for properties that do not go together, or not with the cluster.
     pub fn of<'a>(
         written: impl IntoIterator<Item = (&'a str, &'a str)>,
         cluster: &ClusterConfigs,
-    ) -> Result<Self, TopicConfigError> {
+    ) -> Result<Self, NewTopicConfigsError> {
+        let property = |error: TopicConfigError| NewTopicConfigsError::Property { error };
         let mut names = Vec::new();
         let mut values = BTreeMap::new();
         for (name, value) in written {
@@ -372,23 +514,25 @@ impl TopicConfigs {
             }
         }
         if values.values().any(|value| is_too_long(value)) {
-            return Err(TopicConfigError::ValueTooLong);
+            return Err(property(TopicConfigError::ValueTooLong));
         }
         if let Some(unknown) = in_the_order_of_kafka(&names)
             .into_iter()
             .find(|name| definition(name).is_none())
         {
-            return Err(TopicConfigError::UnknownName {
+            return Err(property(TopicConfigError::UnknownName {
                 name: unknown.to_owned(),
-            });
+            }));
         }
         let mut configs = Self::default();
         for definition in &TOPIC_PROPERTIES {
             if let Some(value) = values.get(definition.name) {
-                configs.set(definition.name, value)?;
+                configs.set(definition.name, value).map_err(property)?;
             }
         }
-        configs.check_in(cluster)?;
+        configs
+            .check_in(cluster)
+            .map_err(|error| NewTopicConfigsError::Conflict { error })?;
         Ok(configs)
     }
 
@@ -411,7 +555,8 @@ impl TopicConfigs {
     /// # Errors
     ///
     /// [`TopicConfigError::UnknownName`] for a name that a topic of Kafka does not have, and another variant for a
-    /// value that Kafka does not take. Nothing changes then.
+    /// value that Kafka does not take. Nothing changes then. What the properties say together is not checked here:
+    /// [`of`](Self::of) checks it for a new topic, and a World when it starts.
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), TopicConfigError> {
         let definition = definition(name).ok_or_else(|| TopicConfigError::UnknownName { name: name.to_owned() })?;
         if is_too_long(value) {
@@ -578,17 +723,17 @@ impl TopicConfigs {
 
     /// What Kafka checks when it has read every value: the properties against each other, with those that the
     /// topic takes from the brokers, and against what the cluster can do.
-    pub(crate) fn check_in(&self, cluster: &ClusterConfigs) -> Result<(), TopicConfigError> {
+    pub(crate) fn check_in(&self, cluster: &ClusterConfigs) -> Result<(), TopicConfigsConflict> {
         let value = |name: &str| definition(name).and_then(|definition| self.value(definition, cluster));
         let whole = |name: &str| value(name).and_then(|value| value.whole());
         if let (Some(min), Some(max)) = (whole(MIN_COMPACTION_LAG_MS), whole(MAX_COMPACTION_LAG_MS))
             && min > max
         {
-            return Err(TopicConfigError::CompactionLagsConflict { min, max });
+            return Err(TopicConfigsConflict::CompactionLags { min, max });
         }
         // A simulated cluster has no tiered storage: Kafka's `remote.log.storage.system.enable` is `false`.
         if value(REMOTE_STORAGE_ENABLE) == Some(Value::Boolean(true)) {
-            return Err(TopicConfigError::NoTieredStorage);
+            return Err(TopicConfigsConflict::NoTieredStorage);
         }
         Ok(())
     }
@@ -599,7 +744,7 @@ fn is_too_long(value: &str) -> bool {
     value.encode_utf16().count() > LONGEST_VALUE
 }
 
-/// Why the properties of a topic cannot be set, in the words of Kafka.
+/// Why a topic cannot set a property, in the words of Kafka.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TopicConfigError {
     /// A topic of Kafka has no property of that name.
@@ -616,20 +761,37 @@ pub enum TopicConfigError {
     /// The value is a list with an element that is empty, as `delete,,compact` has one.
     #[error("Configuration '{name}' values must not be empty.")]
     EmptyListElement { name: String },
-    /// A value is longer than Kafka stores.
+    /// The value is longer than Kafka stores.
     #[error(
         "The configuration value cannot be added because it exceeds the maximum value size of {LONGEST_VALUE} bytes."
     )]
     ValueTooLong,
+}
+
+/// Why the properties of a topic do not go together, or not with those of its cluster, in the words of Kafka: what
+/// Kafka refuses a new topic for when it has read every value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TopicConfigsConflict {
     /// A record would have to stay uncompacted for longer than it may: `min.compaction.lag.ms` is above
     /// `max.compaction.lag.ms`, of the topic or of the brokers.
     #[error("conflict topic config setting min.compaction.lag.ms ({min}) > max.compaction.lag.ms ({max})")]
-    CompactionLagsConflict { min: i64, max: i64 },
+    CompactionLags { min: i64, max: i64 },
     /// The topic sets `remote.storage.enable`, and a simulated cluster has no tiered storage.
     #[error(
         "Tiered Storage functionality is disabled in the broker. Topic cannot be configured with remote log storage."
     )]
     NoTieredStorage,
+}
+
+/// Why a new topic cannot have the properties that it sets, in the words of Kafka.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NewTopicConfigsError {
+    /// Kafka does not take one of the properties.
+    #[error("{error}")]
+    Property { error: TopicConfigError },
+    /// Kafka takes each property, and they do not go together, or not with those of the cluster.
+    #[error("{error}")]
+    Conflict { error: TopicConfigsConflict },
 }
 
 /// Where the value of a property comes from, as Kafka tells the origins apart.
@@ -815,7 +977,7 @@ mod tests {
 
     #[test]
     fn a_property_that_the_topic_sets_is_described_as_kafka_read_it_and_created_as_it_was_written()
-    -> Result<(), TopicConfigError> {
+    -> Result<(), NewTopicConfigsError> {
         let cluster = ClusterConfigs::default();
         let configs = TopicConfigs::of([("preallocate", "TRUE"), ("retention.ms", "0060000")], &cluster)?;
 
@@ -931,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn the_internal_property_is_taken_and_shown_only_for_a_topic_that_sets_it() -> Result<(), TopicConfigError> {
+    fn the_internal_property_is_taken_and_shown_only_for_a_topic_that_sets_it() -> Result<(), NewTopicConfigsError> {
         let cluster = ClusterConfigs::default();
         let configs = TopicConfigs::of([("internal.segment.bytes", "1024")], &cluster)?;
 
@@ -951,7 +1113,9 @@ mod tests {
 
         assert_eq!(
             TopicConfigs::of([("first.unknown", "1"), ("retention.ms", long.as_str())], &cluster),
-            Err(TopicConfigError::ValueTooLong)
+            Err(NewTopicConfigsError::Property {
+                error: TopicConfigError::ValueTooLong
+            })
         );
         // Kafka meets `second.unknown` before `first.unknown`: see `in_the_order_of_kafka`.
         assert_eq!(
@@ -963,8 +1127,10 @@ mod tests {
                 ],
                 &cluster
             ),
-            Err(TopicConfigError::UnknownName {
-                name: "second.unknown".to_owned()
+            Err(NewTopicConfigsError::Property {
+                error: TopicConfigError::UnknownName {
+                    name: "second.unknown".to_owned()
+                }
             })
         );
         // Kafka defines `segment.bytes` before `retention.ms`, and reads it first.
@@ -989,7 +1155,9 @@ mod tests {
         let brokers = brokers_that_set("log.cleaner.max.compaction.lag.ms", "3");
         assert_eq!(
             TopicConfigs::of([("min.compaction.lag.ms", "9")], &brokers),
-            Err(TopicConfigError::CompactionLagsConflict { min: 9, max: 3 })
+            Err(NewTopicConfigsError::Conflict {
+                error: TopicConfigsConflict::CompactionLags { min: 9, max: 3 }
+            })
         );
     }
 
@@ -999,7 +1167,9 @@ mod tests {
 
         assert_eq!(
             TopicConfigs::of([("remote.storage.enable", "true")], &cluster),
-            Err(TopicConfigError::NoTieredStorage)
+            Err(NewTopicConfigsError::Conflict {
+                error: TopicConfigsConflict::NoTieredStorage
+            })
         );
         assert!(TopicConfigs::of([("remote.storage.enable", "false")], &cluster).is_ok());
     }
@@ -1024,9 +1194,56 @@ mod tests {
     }
 
     #[test]
+    fn the_brokers_set_nothing_that_no_broker_of_kafka_starts_with() {
+        let refused = |sets: &[(&str, &str)]| {
+            let mut defaults = TopicDefaults::default();
+            let refused = sets
+                .iter()
+                .find_map(|(name, value)| defaults.set(name, value).err())
+                .map(|error| error.to_string());
+            (refused, defaults.written().count())
+        };
+        let no_start = |reason: &str| Some(format!("requirement failed: {reason}"));
+        let roll = no_start("log.roll.ms must be greater than or equal to 1");
+        let jitter = no_start("log.roll.jitter.ms must be greater than or equal to 0");
+        let retention = no_start("log.retention.ms must be unlimited (-1) or, greater than or equal to 1");
+
+        assert_eq!(refused(&[("log.roll.ms", "0")]), (roll, 0));
+        assert_eq!(refused(&[("log.roll.ms", "1")]), (None, 1));
+        assert_eq!(refused(&[("log.roll.jitter.ms", "-1")]), (jitter, 0));
+        assert_eq!(refused(&[("log.roll.jitter.ms", "0")]), (None, 1));
+        assert_eq!(refused(&[("log.retention.ms", "0")]), (retention.clone(), 0));
+        assert_eq!(refused(&[("log.retention.minutes", "0")]), (retention.clone(), 0));
+        assert_eq!(refused(&[("log.retention.hours", "0")]), (retention.clone(), 0));
+        // Less than no time is for ever.
+        assert_eq!(refused(&[("log.retention.ms", "-5")]), (None, 1));
+        assert_eq!(refused(&[("log.retention.hours", "-5")]), (None, 1));
+        // The property that counts first decides: Kafka does not look at the hours behind the milliseconds.
+        assert_eq!(
+            refused(&[("log.retention.ms", "1000"), ("log.retention.hours", "0")]),
+            (None, 2)
+        );
+        assert_eq!(
+            refused(&[("log.retention.hours", "24"), ("log.retention.minutes", "0")]),
+            (retention, 1)
+        );
+        // Kafka checks the interval of a flush as the `flush.ms` of a topic, and says so.
+        let flush = Some("Invalid value -1 for configuration flush.ms: Value must be at least 0".to_owned());
+        assert_eq!(refused(&[("log.flush.interval.ms", "-1")]), (flush.clone(), 0));
+        assert_eq!(refused(&[("log.flush.scheduler.interval.ms", "-1")]), (flush, 0));
+        assert_eq!(
+            refused(&[
+                ("log.flush.interval.ms", "0"),
+                ("log.flush.scheduler.interval.ms", "-1")
+            ]),
+            (None, 2)
+        );
+    }
+
+    #[test]
     fn a_property_of_the_cluster_that_a_broker_sets_to_its_default_is_one_that_the_brokers_set() {
         let mut cluster = ClusterConfigs::default();
-        cluster.set_to_default.insert("message.max.bytes".to_owned());
+        cluster.set_to_default.insert(ClusterProperty::MessageMaxBytes);
         let bytes = described(&TopicConfigs::default(), &cluster, "max.message.bytes");
 
         assert_eq!(bytes.source, ConfigSource::Brokers);
