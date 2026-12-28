@@ -387,8 +387,9 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A replica that fell out of sync refuses the same way: a World holds one log for a partition, so it cannot serve what a lagging replica of Kafka would, up to the high watermark that it last heard of.
 - **Records are record batches of the current format.**
   The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
-  Before it appends, it checks what a broker of Kafka checks: the checksum, the size against `max.message.bytes`,
+  Before it appends, it checks what a broker of Kafka checks, in the order of Kafka:
   the in-sync replicas against `min.insync.replicas` for a Produce that asks for all of them,
+  that the batch starts at offset 0, its size against `max.message.bytes`, its checksum,
   and the sequence numbers of an idempotent producer.
 - **Producers are idempotent, and not transactional.**
   `InitProducerId` without a transactional ID gives a producer its ID and its epoch.

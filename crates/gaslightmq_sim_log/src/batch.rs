@@ -77,13 +77,17 @@ impl ProducedBatch {
         self.attributes() & COMPRESSION == ZSTD
     }
 
-    /// Whether a client wrote the batch as Kafka lets a client write one: at base offset 0, with as many records
-    /// as its offsets span, no control records, and a sequence number when it has a producer.
+    /// Whether the batch is at base offset 0, where Kafka has a client write one.
+    pub(crate) fn starts_at_zero(&self) -> bool {
+        read_i64(&self.bytes, BASE_OFFSET) == 0
+    }
+
+    /// Whether a client wrote the records of the batch as Kafka lets a client write them: as many records as its
+    /// offsets span, no control records, and a sequence number when it has a producer.
     pub(crate) fn is_valid(&self) -> bool {
         let spans = i64::from(read_i32(&self.bytes, LAST_OFFSET_DELTA)) + 1;
         let records = i64::from(read_i32(&self.bytes, RECORDS));
-        read_i64(&self.bytes, BASE_OFFSET) == 0
-            && records > 0
+        records > 0
             && spans == records
             && self.attributes() & CONTROL == 0
             && (self.producer_id().is_none() || self.first_sequence() >= 0)

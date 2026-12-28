@@ -18,6 +18,10 @@ const LEADER_ONLY: i16 = 1;
 const NO_OFFSET: i64 = -1;
 /// Where the log of a test starts.
 const LOG_START: i64 = 0;
+/// Where a batch holds its base offset: in its first eight bytes, which its checksum does not cover.
+const BASE_OFFSET: std::ops::Range<usize> = 0..8;
+/// A base offset that Kafka lets no client write: a client writes 0.
+const NOT_THE_BASE_OFFSET_OF_A_CLIENT: i64 = 5;
 
 #[test]
 fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyhow::Result<()> {
@@ -114,6 +118,55 @@ fn a_batch_that_breaks_a_rule_of_the_topic_or_of_the_format_is_refused() -> anyh
             .map(|partition| partition.log().high_watermark()),
         Some(Offset::ZERO)
     );
+    Ok(())
+}
+
+#[test]
+fn the_log_reads_where_a_batch_starts_before_its_size_and_its_checksum() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    let orders_0 = orders.partition(PartitionNumber::from(0));
+    let small = 100;
+    let orders_configs = TopicConfigs {
+        max_message_bytes: Some(small),
+        ..TopicConfigs::default()
+    };
+    let mut world = World::new(
+        WorldStart::new(ClusterId::from_bytes([7; 16]))
+            .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?).with_configs(orders_configs)),
+    )?;
+    let log = ClusterLog::new();
+
+    let fits = RecordBatch::new(vec![Record::new("order 1")]).encode()?;
+    let too_large = RecordBatch::new(vec![Record::new(vec![b'x'; usize::try_from(small)?])]).encode()?;
+    let mut corrupt = BytesMut::from(&fits[..]);
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0xff;
+    let moved = |batch: &[u8]| {
+        let mut moved = BytesMut::from(batch);
+        moved[BASE_OFFSET].copy_from_slice(&NOT_THE_BASE_OFFSET_OF_A_CLIENT.to_be_bytes());
+        moved.freeze()
+    };
+    // As in Kafka, a batch that does not start at offset 0 is refused for that, whatever else is wrong with it, and
+    // the answer tells where the log starts.
+    let cases = [
+        ("a batch that fits", moved(&fits)),
+        ("a batch over max.message.bytes", moved(&too_large)),
+        ("a batch whose checksum does not match", moved(&corrupt)),
+    ];
+    for (case, records) in cases {
+        let asked = Asked {
+            node: BrokerId::from(1),
+            version: PRODUCE_V11,
+            at: Instant::ZERO,
+        };
+        let produced = log.produce(&mut world, asked, &orders_0.produce_with_acks(LEADER_ONLY, records));
+        let partition = &produced.responses[0].partition_responses[0];
+        assert_eq!(
+            (partition.error_code, partition.base_offset, partition.log_start_offset),
+            (ErrorCode::INVALID_RECORD.value(), NO_OFFSET, LOG_START),
+            "{case}"
+        );
+    }
     Ok(())
 }
 

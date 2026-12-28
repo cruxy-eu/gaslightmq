@@ -180,6 +180,11 @@ fn check(
     if acks == ALL_IN_SYNC && in_sync < min_in_sync {
         return Err(Refusal::of_the_log(ErrorCode::NOT_ENOUGH_REPLICAS, led));
     }
+    // The log of Kafka reads a batch in this order: where it starts, how large it is, whether it has the checksum of
+    // its content, and then its records.
+    if !batch.starts_at_zero() {
+        return Err(Refusal::of_the_log(ErrorCode::INVALID_RECORD, led));
+    }
     let max_message_bytes = usize::try_from(configs.max_message_bytes(world.configs())).unwrap_or(usize::MAX);
     if batch.size() > max_message_bytes {
         return Err(ErrorCode::MESSAGE_TOO_LARGE.into());
