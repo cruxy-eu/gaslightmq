@@ -46,6 +46,7 @@ impl GroupCoordinator {
     ///
     /// As a broker of Kafka does, a group tells the metadata and the assignment of its members only while it is
     /// stable. A group that does not exist is `Dead`, and from version 6 `GROUP_ID_NOT_FOUND`.
+    /// A request that asks for them is told the operations of each group that is answered without an error.
     pub fn describe_groups(
         &self,
         world: &mut World,
@@ -62,14 +63,12 @@ impl GroupCoordinator {
             .groups
             .iter()
             .map(|asked| {
-                let described = DescribedGroup::default()
-                    .with_group_id(asked.clone())
-                    .with_authorized_operations(operations);
+                let described = DescribedGroup::default().with_group_id(asked.clone());
                 let id = match coordinated(world, arrived.node, asked) {
                     Ok(id) => id,
                     Err(error) => return described.with_error_code(code(Some(error))),
                 };
-                match world.group(&id).filter(|group| group.exists()) {
+                let described = match world.group(&id).filter(|group| group.exists()) {
                     None => not_found(version, described, &format!("Group {id} not found.")),
                     Some(group) => match group.members() {
                         Some(GroupMembers::Classic(classic)) => describe(version, described, classic),
@@ -79,6 +78,13 @@ impl GroupCoordinator {
                         // A group that only committed offsets is an empty group without a protocol.
                         None => described.with_group_state(text("Empty")),
                     },
+                };
+                // A broker of Kafka tells the operations of a group that it answered without an error, and of no
+                // other.
+                if described.error_code == code(None) {
+                    described.with_authorized_operations(operations)
+                } else {
+                    described
                 }
             })
             .collect();

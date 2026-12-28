@@ -19,9 +19,9 @@ use gaslightmq_wire::messages::offset_commit_request::{OffsetCommitRequestPartit
 use gaslightmq_wire::messages::offset_fetch_request::{OffsetFetchRequestGroup, OffsetFetchRequestTopics};
 use gaslightmq_wire::messages::sync_group_request::SyncGroupRequestAssignment;
 use gaslightmq_wire::messages::{
-    DescribeGroupsRequest, GroupId as WireGroupId, HeartbeatRequest, JoinGroupRequest, JoinGroupResponse,
-    LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest,
-    SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
+    DescribeGroupsRequest, DescribeGroupsResponse, GroupId as WireGroupId, HeartbeatRequest, JoinGroupRequest,
+    JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetCommitResponse,
+    OffsetFetchRequest, SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Api, Response};
@@ -1237,6 +1237,56 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let empty_only = ListGroupsRequest::default().with_states_filter(vec![StrBytes::from_static_str("empty")]);
     let response = coordinator.list_groups(&world, &list_at, &empty_only);
     assert_eq!(response.groups, []);
+    Ok(())
+}
+
+/// The last version of `DescribeGroups` that answers a group that is not there without an error.
+const DESCRIBE_VERSION_WITHOUT_NOT_FOUND: i16 = 5;
+/// The operations that Kafka allows on a group of a cluster without an authorizer, as the bits of `READ`, `DELETE`,
+/// `DESCRIBE`, `DESCRIBE_CONFIGS` and `ALTER_CONFIGS`, and what an answer writes where it tells none.
+const EVERY_GROUP_OPERATION: i32 = (1 << 3) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 11);
+const NO_OPERATIONS_TOLD: i32 = i32::MIN;
+
+#[test]
+fn a_describe_tells_the_operations_of_the_groups_that_it_answers_without_an_error() -> anyhow::Result<()> {
+    let mut world = World::empty(CLUSTER);
+    let mut coordinator = GroupCoordinator::new();
+    let join_at = Arrived {
+        node: BrokerId::from(1),
+        version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: Some(PAYMENTS_HOST.parse()?),
+        at: Instant::ZERO,
+    };
+    coordinator.join(&mut world, &join_at, &join_request(""));
+    coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
+    let describe = DescribeGroupsRequest::default()
+        .with_groups(vec![payments_group(), WireGroupId(text("nobody"))])
+        .with_include_authorized_operations(true);
+    let operations = |response: DescribeGroupsResponse| -> Vec<i32> {
+        response
+            .groups
+            .iter()
+            .map(|group| group.authorized_operations)
+            .collect()
+    };
+
+    // A group that is not there is an error from version 6, and an answer tells no operations beside an error.
+    let describe_at = Arrived {
+        version: DESCRIBE_VERSION,
+        at: Instant::ZERO + INITIAL_DELAY,
+        ..join_at
+    };
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(operations(response), [EVERY_GROUP_OPERATION, NO_OPERATIONS_TOLD]);
+
+    // Before that it is a dead group without an error, with the operations of any group.
+    let describe_at = Arrived {
+        version: DESCRIBE_VERSION_WITHOUT_NOT_FOUND,
+        ..describe_at
+    };
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(operations(response), [EVERY_GROUP_OPERATION, EVERY_GROUP_OPERATION]);
     Ok(())
 }
 
