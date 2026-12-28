@@ -1,5 +1,6 @@
 //! The properties of the cluster and of its topics, as `DescribeConfigs` shows them.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gaslightmq_kernel::prelude::*;
@@ -13,11 +14,13 @@ use gaslightmq_world::{
     BrokerResourceName, ClusterConfigs, ClusterProperty, ConfigSource, ConfigType, ConsumerAssignor, TopicProperty,
 };
 
+use crate::address::BrokerAddress;
 use crate::answer::Unanswered;
 use crate::broker::Broker;
 use crate::cluster::{INVALID_REQUEST, text};
-use crate::documentation;
 use crate::group_documentation;
+use crate::kafka_properties::KAFKA_PROPERTIES;
+use crate::kafka_property::{KafkaProperty, kafka_property};
 use crate::topics::{Refusal, not_a_topic_name};
 
 /// The resource types of `DescribeConfigs`, as Kafka numbers them: a topic, a broker, the loggers of a broker, a
@@ -42,9 +45,31 @@ const LONG: i8 = 5;
 const DOUBLE: i8 = 6;
 const LIST: i8 = 7;
 
-/// The properties of the cluster whose names a topic or the cluster itself falls back to.
-const MESSAGE_MAX_BYTES: &str = "message.max.bytes";
+/// The property that a cluster of Kafka sets for every broker while it runs.
 const MIN_INSYNC_REPLICAS: &str = "min.insync.replicas";
+
+/// The properties of the cluster that a group takes a property from.
+const GROUP_CONSUMER_SESSION_TIMEOUT_MS: &str = "group.consumer.session.timeout.ms";
+const GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: &str = "group.consumer.heartbeat.interval.ms";
+
+/// The properties with which a node says who it is and where clients reach it, and the name that `node.id` had
+/// before, which Kafka still fills in from it.
+const NODE_ID: &str = "node.id";
+const BROKER_ID: &str = "broker.id";
+const PROCESS_ROLES: &str = "process.roles";
+const ADVERTISED_LISTENERS: &str = "advertised.listeners";
+
+/// The role of a node that takes the requests of clients, and the listener of a cluster without TLS and SASL.
+const BROKER_ROLE: &str = "broker";
+const PLAINTEXT_LISTENER: &str = "PLAINTEXT";
+
+/// The properties of a broker that count for one value together, the one that counts first: Kafka's
+/// `brokerConfigSynonyms`. A broker of Kafka describes each of them with the others that count behind it.
+const ROLL: [&str; 2] = ["log.roll.ms", "log.roll.hours"];
+const ROLL_JITTER: [&str; 2] = ["log.roll.jitter.ms", "log.roll.jitter.hours"];
+const RETENTION: [&str; 3] = ["log.retention.ms", "log.retention.minutes", "log.retention.hours"];
+/// Kafka describes the first of these with the second, and the second alone.
+const FLUSH: [&str; 2] = ["log.flush.interval.ms", "log.flush.scheduler.interval.ms"];
 
 /// What Kafka has for every subscription to the metrics of clients, also for one that nobody made: how often a
 /// client pushes its metrics, in milliseconds, and no metrics and no clients.
@@ -72,10 +97,13 @@ const NOTHING: &str = "";
 /// One property with its value, where the value comes from, and the values it would take from elsewhere.
 struct Entry {
     name: &'static str,
-    value: String,
+    /// `None` for a property without a value, and for one whose value Kafka keeps to itself.
+    value: Option<String>,
     source: i8,
     /// Whether nobody can change the property while the cluster runs.
     read_only: bool,
+    /// Whether Kafka keeps the value to itself.
+    sensitive: bool,
     config_type: i8,
     /// What Kafka says about the property.
     documentation: &'static str,
@@ -84,53 +112,28 @@ struct Entry {
     synonyms: Vec<(&'static str, String, i8)>,
 }
 
-impl Entry {
-    /// A property of the cluster that someone can change while the cluster runs.
-    fn dynamic(mut self) -> Self {
-        self.read_only = false;
-        self
-    }
-
-    /// A property that the cluster sets for every broker while it runs, to the value that the brokers have.
-    fn set_by_the_cluster(mut self) -> Self {
-        self.synonyms
-            .insert(0, (self.name, self.value.clone(), DYNAMIC_DEFAULT_BROKER_CONFIG));
-        self.source = DYNAMIC_DEFAULT_BROKER_CONFIG;
-        self
-    }
+/// What a node sets for a property, as the `server.properties` of a broker of Kafka sets one.
+struct Set {
+    /// The value as it is written there, which Kafka shows where it says what the brokers set.
+    written: String,
+    /// The value as Kafka read it, which Kafka shows as the value of the property.
+    read: String,
 }
 
-/// A property of the cluster as a broker of Kafka describes it: with what the brokers set, when they set it, and
-/// with its default. No client changes it while the cluster runs, unless [`Entry::dynamic`] says so.
-fn of_cluster<T: PartialEq + ToString>(
-    configs: &ClusterConfigs,
-    name: &'static str,
-    config_type: i8,
-    documentation: &'static str,
-    value: &T,
-    default: &T,
-) -> Entry {
-    let mut synonyms = Vec::new();
-    let set_to_default =
-        ClusterProperty::named(name).is_some_and(|property| configs.set_to_default.contains(&property));
-    if value != default || set_to_default {
-        synonyms.push((name, value.to_string(), STATIC_BROKER_CONFIG));
-    }
-    synonyms.push((name, default.to_string(), DEFAULT_CONFIG));
-    Entry {
-        name,
-        value: value.to_string(),
-        source: synonyms.first().map_or(DEFAULT_CONFIG, |(_, _, source)| *source),
-        read_only: true,
-        config_type,
-        documentation,
-        synonyms,
+impl Set {
+    /// A value that reads as it is written.
+    fn to(value: impl Into<String>) -> Self {
+        let written = value.into();
+        Self {
+            read: written.clone(),
+            written,
+        }
     }
 }
 
 /// A duration in milliseconds, as Kafka writes it.
-fn millis(duration: Duration) -> u128 {
-    duration.as_millis()
+fn millis(duration: Duration) -> String {
+    duration.as_millis().to_string()
 }
 
 /// A list of assignors, as Kafka writes it: their names, separated by commas.
@@ -142,147 +145,169 @@ fn assignors(assignors: &[ConsumerAssignor]) -> String {
         .join(",")
 }
 
-/// The properties of the cluster, in the order of their names.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the table of the properties of the cluster: an entry for each, with the words of Kafka"
-)]
-fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
-    let default = ClusterConfigs::default();
-    let mut entries = vec![
-        of_cluster(
-            configs,
-            "auto.create.topics.enable",
-            BOOLEAN,
-            documentation::AUTO_CREATE_TOPICS_ENABLE,
-            &configs.auto_create_topics_enable,
-            &default.auto_create_topics_enable,
-        ),
-        of_cluster(
-            configs,
-            "num.partitions",
-            INT,
-            documentation::NUM_PARTITIONS,
-            &configs.num_partitions.value(),
-            &default.num_partitions.value(),
-        ),
-        of_cluster(
-            configs,
-            "default.replication.factor",
-            INT,
-            documentation::DEFAULT_REPLICATION_FACTOR,
-            &configs.default_replication_factor,
-            &default.default_replication_factor,
-        ),
-        of_cluster(
-            configs,
-            MESSAGE_MAX_BYTES,
-            INT,
-            documentation::MESSAGE_MAX_BYTES,
-            &configs.message_max_bytes,
-            &default.message_max_bytes,
-        )
-        .dynamic(),
-        min_insync_replicas(configs),
-        of_cluster(
-            configs,
-            "offset.metadata.max.bytes",
-            INT,
-            documentation::OFFSET_METADATA_MAX_BYTES,
-            &configs.offset_metadata_max_bytes,
-            &default.offset_metadata_max_bytes,
-        ),
-        of_cluster(
-            configs,
-            "group.initial.rebalance.delay.ms",
-            INT,
-            documentation::GROUP_INITIAL_REBALANCE_DELAY_MS,
-            &millis(configs.group_initial_rebalance_delay),
-            &millis(default.group_initial_rebalance_delay),
-        ),
-        of_cluster(
-            configs,
-            "group.min.session.timeout.ms",
-            INT,
-            documentation::GROUP_MIN_SESSION_TIMEOUT_MS,
-            &millis(configs.group_min_session_timeout),
-            &millis(default.group_min_session_timeout),
-        ),
-        of_cluster(
-            configs,
-            "group.max.session.timeout.ms",
-            INT,
-            documentation::GROUP_MAX_SESSION_TIMEOUT_MS,
-            &millis(configs.group_max_session_timeout),
-            &millis(default.group_max_session_timeout),
-        ),
-        of_cluster(
-            configs,
-            "group.consumer.session.timeout.ms",
-            INT,
-            documentation::GROUP_CONSUMER_SESSION_TIMEOUT_MS,
-            &millis(configs.group_consumer_session_timeout),
-            &millis(default.group_consumer_session_timeout),
-        ),
-        of_cluster(
-            configs,
-            "group.consumer.heartbeat.interval.ms",
-            INT,
-            documentation::GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS,
-            &millis(configs.group_consumer_heartbeat_interval),
-            &millis(default.group_consumer_heartbeat_interval),
-        ),
-        of_cluster(
-            configs,
-            "group.consumer.assignors",
-            LIST,
-            documentation::GROUP_CONSUMER_ASSIGNORS,
-            &assignors(&configs.group_consumer_assignors),
-            &assignors(&default.group_consumer_assignors),
-        ),
-        of_cluster(
-            configs,
-            "group.consumer.migration.policy",
-            STRING,
-            documentation::GROUP_CONSUMER_MIGRATION_POLICY,
-            &configs.group_consumer_migration_policy.name(),
-            &default.group_consumer_migration_policy.name(),
-        ),
-    ];
-    entries.sort_by_key(|entry| entry.name);
-    entries
+/// The value of a property that the cluster acts on, as Kafka writes it.
+fn value_of(configs: &ClusterConfigs, property: ClusterProperty) -> String {
+    match property {
+        ClusterProperty::AutoCreateTopicsEnable => configs.auto_create_topics_enable.to_string(),
+        ClusterProperty::NumPartitions => configs.num_partitions.value().to_string(),
+        ClusterProperty::DefaultReplicationFactor => configs.default_replication_factor.to_string(),
+        ClusterProperty::MessageMaxBytes => configs.message_max_bytes.to_string(),
+        ClusterProperty::MinInsyncReplicas => configs.min_insync_replicas.to_string(),
+        ClusterProperty::OffsetMetadataMaxBytes => configs.offset_metadata_max_bytes.to_string(),
+        ClusterProperty::GroupInitialRebalanceDelayMs => millis(configs.group_initial_rebalance_delay),
+        ClusterProperty::GroupMinSessionTimeoutMs => millis(configs.group_min_session_timeout),
+        ClusterProperty::GroupMaxSessionTimeoutMs => millis(configs.group_max_session_timeout),
+        ClusterProperty::GroupConsumerSessionTimeoutMs => millis(configs.group_consumer_session_timeout),
+        ClusterProperty::GroupConsumerHeartbeatIntervalMs => millis(configs.group_consumer_heartbeat_interval),
+        ClusterProperty::GroupConsumerAssignors => assignors(&configs.group_consumer_assignors),
+        ClusterProperty::GroupConsumerMigrationPolicy => configs.group_consumer_migration_policy.name().to_owned(),
+    }
 }
 
-/// `min.insync.replicas` of a broker: a cluster of Kafka 4.4 sets it for every broker when it starts for the first
-/// time, to what its brokers have, so it is a property that the cluster sets while it runs.
-fn min_insync_replicas(configs: &ClusterConfigs) -> Entry {
-    of_cluster(
-        configs,
-        MIN_INSYNC_REPLICAS,
-        INT,
-        documentation::MIN_INSYNC_REPLICAS,
-        &configs.min_insync_replicas,
-        &ClusterConfigs::default().min_insync_replicas,
-    )
-    .dynamic()
-    .set_by_the_cluster()
+/// What every broker of the cluster sets, by the names of the properties: a property that the cluster acts on when
+/// it has another value than its default or was set to that, and what the brokers set for their topics.
+fn set_by_the_brokers(configs: &ClusterConfigs) -> BTreeMap<&'static str, Set> {
+    let default = ClusterConfigs::default();
+    let mut set = BTreeMap::new();
+    for property in ClusterProperty::ALL {
+        let value = value_of(configs, property);
+        if value != value_of(&default, property) || configs.set_to_default.contains(&property) {
+            set.insert(property.name(), Set::to(value));
+        }
+    }
+    let read = configs.topic_defaults.read();
+    for ((name, written), (_, read)) in configs.topic_defaults.written().zip(read) {
+        set.insert(
+            name,
+            Set {
+                written: written.to_owned(),
+                read,
+            },
+        );
+    }
+    set
+}
+
+/// What the node with the ID `node` sets: what every broker sets, who the node is, that it is a broker, and where
+/// clients reach it, when they do. A broker of Kafka has to set those to run, each to another value.
+fn set_by_the_node(
+    configs: &ClusterConfigs,
+    node: i32,
+    address: Option<&BrokerAddress>,
+) -> BTreeMap<&'static str, Set> {
+    let mut set = set_by_the_brokers(configs);
+    set.insert(NODE_ID, Set::to(node.to_string()));
+    // Kafka gives `broker.id` what `node.id` sets.
+    set.insert(BROKER_ID, Set::to(node.to_string()));
+    set.insert(PROCESS_ROLES, Set::to(BROKER_ROLE));
+    if let Some(address) = address {
+        set.insert(
+            ADVERTISED_LISTENERS,
+            Set::to(format!("{PLAINTEXT_LISTENER}://{address}")),
+        );
+    }
+    set
+}
+
+/// The properties that Kafka looks through for what `name` falls back to, `name` among them.
+fn counted_with(name: &'static str) -> Vec<&'static str> {
+    if ROLL.contains(&name) {
+        ROLL.to_vec()
+    } else if ROLL_JITTER.contains(&name) {
+        ROLL_JITTER.to_vec()
+    } else if FLUSH.first() == Some(&name) {
+        FLUSH.to_vec()
+    } else if RETENTION.contains(&name) {
+        RETENTION.to_vec()
+    } else {
+        vec![name]
+    }
+}
+
+/// A property of a broker as a broker of Kafka describes it, when its `server.properties` holds `set`.
+///
+/// Kafka lists what the cluster sets for every broker while it runs, then what the broker sets, then the defaults,
+/// each for the properties that count for the value together, and nothing before the property itself. The first of
+/// that list says where the value comes from. The value is what Kafka read for the property itself: a property
+/// without a default that nobody sets has none, also when another one counts in its place.
+fn of_a_broker(property: &KafkaProperty, configs: &ClusterConfigs, set: &BTreeMap<&'static str, Set>) -> Entry {
+    let names = counted_with(property.name);
+    // A cluster of Kafka 4.4 sets `min.insync.replicas` for every broker when it starts for the first time, to what
+    // its brokers have.
+    let of_the_cluster = names.iter().filter(|name| **name == MIN_INSYNC_REPLICAS).map(|name| {
+        (
+            *name,
+            configs.min_insync_replicas.to_string(),
+            DYNAMIC_DEFAULT_BROKER_CONFIG,
+        )
+    });
+    let of_the_broker = names
+        .iter()
+        .filter_map(|name| Some((*name, set.get(name)?.written.clone(), STATIC_BROKER_CONFIG)));
+    let defaults = names
+        .iter()
+        .filter_map(|name| Some((*name, kafka_property(name)?.default?.to_owned(), DEFAULT_CONFIG)));
+    let synonyms: Vec<(&'static str, String, i8)> = of_the_cluster
+        .chain(of_the_broker)
+        .chain(defaults)
+        .skip_while(|(name, _, _)| *name != property.name)
+        .collect();
+    let value = if property.sensitive {
+        None
+    } else if property.name == MIN_INSYNC_REPLICAS {
+        Some(configs.min_insync_replicas.to_string())
+    } else {
+        set.get(property.name)
+            .map(|set| set.read.clone())
+            .or_else(|| property.default.map(str::to_owned))
+    };
+    Entry {
+        name: property.name,
+        value,
+        source: synonyms.first().map_or(DEFAULT_CONFIG, |(_, _, source)| *source),
+        read_only: property.read_only,
+        sensitive: property.sensitive,
+        config_type: property.config_type,
+        documentation: property.documentation,
+        synonyms,
+    }
+}
+
+/// Every property of a broker of Kafka 4.4, in the order of the names, as the node with the ID `node` describes
+/// them: with the values of the World for the properties that the cluster acts on or keeps for its topics and for
+/// who the node is, and with the default of Kafka for every other one.
+fn broker_entries(configs: &ClusterConfigs, node: i32, address: Option<&BrokerAddress>) -> Vec<Entry> {
+    let set = set_by_the_node(configs, node, address);
+    KAFKA_PROPERTIES
+        .iter()
+        .map(|property| of_a_broker(property, configs, &set))
+        .collect()
 }
 
 /// What the cluster sets for every broker while it runs: `min.insync.replicas`, and nothing that a broker sets
 /// itself or leaves at its default.
 fn cluster_wide_entries(configs: &ClusterConfigs) -> Vec<Entry> {
-    let mut entry = min_insync_replicas(configs);
-    entry.synonyms.truncate(1);
-    vec![entry]
+    let set = set_by_the_brokers(configs);
+    kafka_property(MIN_INSYNC_REPLICAS)
+        .map(|property| {
+            let mut entry = of_a_broker(property, configs, &set);
+            entry
+                .synonyms
+                .retain(|(_, _, source)| *source == DYNAMIC_DEFAULT_BROKER_CONFIG);
+            entry
+        })
+        .into_iter()
+        .collect()
 }
 
 /// What Kafka has for a subscription to the metrics of clients that sets nothing, in the order of the names.
 fn client_metrics_entries() -> Vec<Entry> {
     let of_no_subscription = |name: &'static str, value: String, config_type: i8, documentation: &'static str| Entry {
         name,
-        value,
+        value: Some(value),
         source: DEFAULT_CONFIG,
         read_only: false,
+        sensitive: false,
         config_type,
         documentation,
         synonyms: Vec::new(),
@@ -310,9 +335,10 @@ fn of_a_broker_default(
 ) -> Entry {
     Entry {
         name,
-        value: default.to_owned(),
+        value: Some(default.to_owned()),
         source: DEFAULT_CONFIG,
         read_only: false,
+        sensitive: false,
         config_type,
         documentation,
         synonyms: vec![(of_brokers, default.to_owned(), DEFAULT_CONFIG)],
@@ -329,14 +355,20 @@ fn of_its_own_default(
     of_a_broker_default(name, name, config_type, default, documentation)
 }
 
-/// A property of a group that takes its value from a property of the cluster: it has the value, the origin and
-/// the fallbacks of that one, under its own name, and a client can change it while the cluster runs.
-fn of_the_cluster_for_groups(name: &'static str, of_cluster: Entry) -> Entry {
-    Entry {
+/// A property of a group that takes its value from the property `of_cluster` of the cluster: it has the value, the
+/// origin, the fallbacks and the documentation of that one, under its own name, and a client can change it while
+/// the cluster runs.
+fn of_the_cluster_for_groups(
+    name: &'static str,
+    of_cluster: &str,
+    configs: &ClusterConfigs,
+    set: &BTreeMap<&'static str, Set>,
+) -> Option<Entry> {
+    Some(Entry {
         name,
         read_only: false,
-        ..of_cluster
-    }
+        ..of_a_broker(kafka_property(of_cluster)?, configs, set)
+    })
 }
 
 /// What Kafka 4.4 has for every group, also for one that nobody made, in the order of the names: the 21 properties
@@ -350,30 +382,15 @@ fn of_the_cluster_for_groups(name: &'static str, of_cluster: Entry) -> Entry {
     reason = "the table of the properties of a group: an entry for each, with the words of Kafka"
 )]
 fn group_entries(configs: &ClusterConfigs) -> Vec<Entry> {
-    let default = ClusterConfigs::default();
-    let mut entries = vec![
-        of_the_cluster_for_groups(
-            "consumer.session.timeout.ms",
-            of_cluster(
-                configs,
-                "group.consumer.session.timeout.ms",
-                INT,
-                documentation::GROUP_CONSUMER_SESSION_TIMEOUT_MS,
-                &millis(configs.group_consumer_session_timeout),
-                &millis(default.group_consumer_session_timeout),
-            ),
-        ),
-        of_the_cluster_for_groups(
-            "consumer.heartbeat.interval.ms",
-            of_cluster(
-                configs,
-                "group.consumer.heartbeat.interval.ms",
-                INT,
-                documentation::GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS,
-                &millis(configs.group_consumer_heartbeat_interval),
-                &millis(default.group_consumer_heartbeat_interval),
-            ),
-        ),
+    let set = set_by_the_brokers(configs);
+    let mut entries: Vec<Entry> = [
+        ("consumer.session.timeout.ms", GROUP_CONSUMER_SESSION_TIMEOUT_MS),
+        ("consumer.heartbeat.interval.ms", GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS),
+    ]
+    .into_iter()
+    .filter_map(|(name, of_cluster)| of_the_cluster_for_groups(name, of_cluster, configs, &set))
+    .collect();
+    entries.extend([
         of_a_broker_default(
             "consumer.assignment.interval.ms",
             "group.consumer.assignment.interval.ms",
@@ -503,7 +520,7 @@ fn group_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             DISABLED,
             group_documentation::ERRORS_DEADLETTERQUEUE_COPY_RECORD_ENABLE,
         ),
-    ];
+    ]);
     entries.sort_by_key(|entry| entry.name);
     entries
 }
@@ -512,9 +529,10 @@ fn group_entries(configs: &ClusterConfigs) -> Vec<Entry> {
 fn of_topic(property: TopicProperty) -> Entry {
     Entry {
         name: property.name,
-        value: property.value,
+        value: Some(property.value),
         source: source(property.source),
         read_only: false,
+        sensitive: false,
         config_type: config_type(property.config_type),
         documentation: property.documentation,
         synonyms: property
@@ -630,7 +648,7 @@ impl Broker {
                 Ok(topic.configs().described(configs).into_iter().map(of_topic).collect())
             }
             BROKER if name.is_empty() => Ok(cluster_wide_entries(configs)),
-            BROKER if broker_named(name)? == own => Ok(cluster_entries(configs)),
+            BROKER if broker_named(name)? == own => Ok(broker_entries(configs, own, self.node_address(node))),
             BROKER => Err(invalid_request(format!(
                 "Unexpected broker id, expected {own} or empty string, but received {name}"
             ))),
@@ -669,8 +687,9 @@ fn written(entry: Entry, synonyms: bool, documentation: bool) -> DescribeConfigs
     };
     DescribeConfigsResourceResult::default()
         .with_name(text(entry.name))
-        .with_value(Some(text(entry.value)))
+        .with_value(entry.value.map(text))
         .with_read_only(entry.read_only)
+        .with_is_sensitive(entry.sensitive)
         .with_config_source(entry.source)
         .with_synonyms(synonyms)
         .with_config_type(entry.config_type)
@@ -681,20 +700,65 @@ fn written(entry: Entry, synonyms: bool, documentation: bool) -> DescribeConfigs
 mod tests {
     use super::*;
 
+    /// The ID of the node that describes its properties, and where clients reach it.
+    const NODE: i32 = 3;
+    const HOST: &str = "broker.test";
+    const PORT: u16 = 9092;
+
+    /// Defaults of Kafka 4.4, as Kafka writes them.
+    const IO_THREADS: &str = "8";
+    const NO_BROKER_ID: &str = "-1";
+    const A_WEEK_OF_HOURS: &str = "168";
+    const NEVER: &str = "9223372036854775807";
+
     fn entry<'a>(entries: &'a [Entry], name: &str) -> &'a Entry {
         entries.iter().find(|entry| entry.name == name).expect("the property")
     }
 
     #[test]
-    fn only_the_properties_that_kafka_changes_while_it_runs_are_not_read_only() {
-        let entries = cluster_entries(&ClusterConfigs::default());
-        let changeable: Vec<&str> = entries
-            .iter()
-            .filter(|entry| !entry.read_only)
-            .map(|entry| entry.name)
-            .collect();
+    fn a_broker_lists_every_property_of_a_broker_of_kafka_in_the_order_of_the_names() {
+        let entries = broker_entries(&ClusterConfigs::default(), NODE, None);
 
-        assert_eq!(changeable, [MESSAGE_MAX_BYTES, MIN_INSYNC_REPLICAS]);
+        let listed: Vec<&str> = entries.iter().map(|entry| entry.name).collect();
+        let of_kafka: Vec<&str> = KAFKA_PROPERTIES.iter().map(|property| property.name).collect();
+        assert_eq!(listed, of_kafka);
+    }
+
+    #[test]
+    fn a_property_that_nobody_sets_has_the_default_of_kafka_or_no_value() {
+        let entries = broker_entries(&ClusterConfigs::default(), NODE, None);
+
+        let threads = entry(&entries, "num.io.threads");
+        assert_eq!(threads.value.as_deref(), Some(IO_THREADS));
+        assert_eq!(threads.source, DEFAULT_CONFIG);
+        assert_eq!(threads.config_type, INT);
+        assert!(!threads.read_only);
+        assert_eq!(
+            threads.synonyms,
+            [("num.io.threads", IO_THREADS.to_owned(), DEFAULT_CONFIG)]
+        );
+        // Kafka gives `log.dirs` no default: `log.dir` counts in its place, and is no property that it falls back to.
+        let directories = entry(&entries, "log.dirs");
+        assert_eq!(directories.value, None);
+        assert_eq!(directories.source, DEFAULT_CONFIG);
+        assert_eq!(directories.synonyms, []);
+        // Kafka keeps a password to itself.
+        let password = entry(&entries, "ssl.keystore.password");
+        assert!(password.sensitive);
+        assert_eq!(password.value, None);
+        assert_eq!(password.synonyms, []);
+    }
+
+    #[test]
+    fn only_two_of_the_properties_that_the_cluster_acts_on_change_while_kafka_runs() {
+        let entries = broker_entries(&ClusterConfigs::default(), NODE, None);
+
+        let changeable: Vec<&str> = ClusterProperty::ALL
+            .into_iter()
+            .map(ClusterProperty::name)
+            .filter(|name| !entry(&entries, name).read_only)
+            .collect();
+        assert_eq!(changeable, ["message.max.bytes", MIN_INSYNC_REPLICAS]);
     }
 
     #[test]
@@ -704,9 +768,10 @@ mod tests {
             ..ClusterConfigs::default()
         };
         configs.set_to_default.insert(ClusterProperty::NumPartitions);
-        let entries = cluster_entries(&configs);
+        let entries = broker_entries(&configs, NODE, None);
 
         let auto_create = entry(&entries, "auto.create.topics.enable");
+        assert_eq!(auto_create.value.as_deref(), Some("false"));
         assert_eq!(auto_create.source, STATIC_BROKER_CONFIG);
         assert_eq!(
             auto_create.synonyms,
@@ -735,7 +800,7 @@ mod tests {
     #[test]
     fn the_cluster_sets_the_in_sync_replicas_of_every_broker_while_it_runs() {
         let configs = ClusterConfigs::default();
-        let entries = cluster_entries(&configs);
+        let entries = broker_entries(&configs, NODE, None);
 
         let replicas = entry(&entries, MIN_INSYNC_REPLICAS);
         assert_eq!(replicas.source, DYNAMIC_DEFAULT_BROKER_CONFIG);
@@ -751,6 +816,125 @@ mod tests {
         assert_eq!(
             cluster_wide[0].synonyms,
             [(MIN_INSYNC_REPLICAS, "1".to_owned(), DYNAMIC_DEFAULT_BROKER_CONFIG)]
+        );
+    }
+
+    #[test]
+    fn a_node_sets_who_it_is_and_where_clients_reach_it() -> anyhow::Result<()> {
+        let address = BrokerAddress::new(HOST, PORT)?;
+        let entries = broker_entries(&ClusterConfigs::default(), NODE, Some(&address));
+        let node = NODE.to_string();
+
+        // Kafka gives `node.id` no default, and `broker.id` what `node.id` sets.
+        let node_id = entry(&entries, NODE_ID);
+        assert_eq!(node_id.value.as_ref(), Some(&node));
+        assert_eq!(node_id.synonyms, [(NODE_ID, node.clone(), STATIC_BROKER_CONFIG)]);
+        let broker_id = entry(&entries, BROKER_ID);
+        assert_eq!(broker_id.value.as_ref(), Some(&node));
+        assert_eq!(
+            broker_id.synonyms,
+            [
+                (BROKER_ID, node.clone(), STATIC_BROKER_CONFIG),
+                (BROKER_ID, NO_BROKER_ID.to_owned(), DEFAULT_CONFIG),
+            ]
+        );
+        let roles = entry(&entries, PROCESS_ROLES);
+        assert_eq!(roles.value.as_deref(), Some(BROKER_ROLE));
+        assert_eq!(roles.source, STATIC_BROKER_CONFIG);
+        let advertised = entry(&entries, ADVERTISED_LISTENERS);
+        assert_eq!(advertised.value, Some(format!("PLAINTEXT://{HOST}:{PORT}")));
+        assert_eq!(advertised.source, STATIC_BROKER_CONFIG);
+
+        // A node that no client reaches advertises nothing, as a broker of Kafka that leaves the property out.
+        let unreached = broker_entries(&ClusterConfigs::default(), NODE, None);
+        let advertised = entry(&unreached, ADVERTISED_LISTENERS);
+        assert_eq!(advertised.value, None);
+        assert_eq!(advertised.source, DEFAULT_CONFIG);
+        assert_eq!(advertised.synonyms, []);
+        Ok(())
+    }
+
+    #[test]
+    fn properties_that_count_for_one_value_are_described_with_those_that_count_behind_them() -> anyhow::Result<()> {
+        let mut configs = ClusterConfigs::default();
+        configs.topic_defaults.set("log.retention.ms", "-1")?;
+        configs.topic_defaults.set("log.flush.scheduler.interval.ms", "1000")?;
+        let entries = broker_entries(&configs, NODE, None);
+
+        let (millis, minutes, hours) = ("log.retention.ms", "log.retention.minutes", "log.retention.hours");
+        assert_eq!(entry(&entries, millis).value.as_deref(), Some("-1"));
+        assert_eq!(entry(&entries, millis).source, STATIC_BROKER_CONFIG);
+        assert_eq!(
+            entry(&entries, millis).synonyms,
+            [
+                (millis, "-1".to_owned(), STATIC_BROKER_CONFIG),
+                (hours, A_WEEK_OF_HOURS.to_owned(), DEFAULT_CONFIG),
+            ]
+        );
+        // The minutes have no value, and Kafka lists nothing before the property itself: nothing is left.
+        assert_eq!(entry(&entries, minutes).value, None);
+        assert_eq!(entry(&entries, minutes).source, DEFAULT_CONFIG);
+        assert_eq!(entry(&entries, minutes).synonyms, []);
+        assert_eq!(entry(&entries, hours).value.as_deref(), Some(A_WEEK_OF_HOURS));
+        assert_eq!(entry(&entries, hours).source, DEFAULT_CONFIG);
+        assert_eq!(
+            entry(&entries, hours).synonyms,
+            [(hours, A_WEEK_OF_HOURS.to_owned(), DEFAULT_CONFIG)]
+        );
+
+        // The interval of a flush falls back to the interval of the scheduler, and that one to nothing.
+        let (interval, scheduler) = ("log.flush.interval.ms", "log.flush.scheduler.interval.ms");
+        assert_eq!(entry(&entries, interval).value, None);
+        assert_eq!(entry(&entries, interval).source, DEFAULT_CONFIG);
+        assert_eq!(entry(&entries, interval).synonyms, []);
+        assert_eq!(entry(&entries, scheduler).value.as_deref(), Some("1000"));
+        assert_eq!(
+            entry(&entries, scheduler).synonyms,
+            [
+                (scheduler, "1000".to_owned(), STATIC_BROKER_CONFIG),
+                (scheduler, NEVER.to_owned(), DEFAULT_CONFIG),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_broker_tells_a_value_as_kafka_read_it_and_what_it_sets_as_it_was_written() -> anyhow::Result<()> {
+        let mut configs = ClusterConfigs::default();
+        configs.topic_defaults.set("log.segment.bytes", "+0002097152")?;
+        let entries = broker_entries(&configs, NODE, None);
+
+        let segment = entry(&entries, "log.segment.bytes");
+        assert_eq!(segment.value.as_deref(), Some("2097152"));
+        assert_eq!(
+            segment.synonyms.first(),
+            Some(&("log.segment.bytes", "+0002097152".to_owned(), STATIC_BROKER_CONFIG))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_group_takes_its_session_timeout_from_the_cluster() {
+        let configs = ClusterConfigs {
+            group_consumer_session_timeout: Duration::from_secs(30),
+            ..ClusterConfigs::default()
+        };
+        let entries = group_entries(&configs);
+
+        let timeout = entry(&entries, "consumer.session.timeout.ms");
+        assert_eq!(timeout.value.as_deref(), Some("30000"));
+        assert_eq!(timeout.source, STATIC_BROKER_CONFIG);
+        assert!(!timeout.read_only);
+        assert_eq!(
+            timeout.synonyms,
+            [
+                (
+                    GROUP_CONSUMER_SESSION_TIMEOUT_MS,
+                    "30000".to_owned(),
+                    STATIC_BROKER_CONFIG
+                ),
+                (GROUP_CONSUMER_SESSION_TIMEOUT_MS, "45000".to_owned(), DEFAULT_CONFIG),
+            ]
         );
     }
 }

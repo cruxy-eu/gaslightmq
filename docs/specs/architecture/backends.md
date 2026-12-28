@@ -453,10 +453,10 @@ Its [World](../domains/world.md) says which broker nodes the cluster has, and th
 A broker has Kafka's own properties, as [a Kafka client has](crates.md#principles):
 the name, the meaning, the unit and the default of the property of a broker of Kafka.
 The [world definition](../domains/world.md#seeding) sets them, for the cluster and for a topic, so a World behaves the same wherever it runs.
-The broker has a property of a broker for behaviour that it has, and `DescribeConfigs` answers for a broker with those and with no other.
-One kind of property is the exception: the thirty or so that the brokers set for their topics, such as `log.retention.ms`, which this section describes further down.
+The broker acts on the properties of the first table below, and the world definition sets those.
+It sets one more kind: the thirty or so that the brokers set for their topics, such as `log.retention.ms`, which this section describes further down.
 The broker keeps those without acting on them, because the value of a property of a topic comes from them, and a client reads that value.
-A topic is different too: a client reads the properties of a topic to learn what the topic does, so the broker has every one that Kafka 4.4 has.
+A client reads the properties of a topic and of a broker to learn what they do, so `DescribeConfigs` answers with every one that Kafka 4.4 has: for a topic, and [for a broker](#every-property-of-a-broker).
 
 | Property of the cluster | Default | The broker |
 |---|---|---|
@@ -529,7 +529,6 @@ a `log.cleaner.min.compaction.lag.ms` above `log.cleaner.max.compaction.lag.ms`,
 Kafka reads every property and then requires that of the value that counts.
 So `log.retention.hours` may be 0 beside a `log.retention.ms` that is not, in whatever order a definition writes the two.
 The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
-`DescribeConfigs` for a broker does not list them: it lists the properties of the table above.
 
 The broker refuses the properties of a new topic as Kafka does, with `INVALID_CONFIG`, in Kafka's words and in Kafka's order:
 a property without a value, a name that Kafka does not know, a value that Kafka does not take,
@@ -561,6 +560,33 @@ Records leave a log through a "records expired" incident or a `DeleteRecords` ca
 What clients produce stays in memory, and nothing bounds it until `broker.storage` of its [environment](storage.md#environments) does.
 With it, a World keeps that many bytes of produced records, and a Produce that finds no room is answered with `KAFKA_STORAGE_ERROR`, as on a broker whose disk is full.
 That property is ours, and Kafka has none like it: it bounds the memory of the process, and not the behaviour of the cluster.
+
+#### Every property of a broker
+
+`DescribeConfigs` answers for a broker with every property that a broker of Kafka 4.4 has, some 350 of them, as Kafka does:
+each with its value, where the value comes from, its type, whether Kafka keeps the value to itself, whether someone can change it while the cluster runs, the properties that it falls back to, and Kafka's own documentation.
+
+| A property | Has | And comes from |
+|---|---|---|
+| That the world definition sets, of the cluster or for its topics. | The value of the World, as Kafka read it. | The configuration of the brokers. What the brokers set is listed as the definition wrote it, before the default. |
+| `min.insync.replicas` | The value of the World. | The cluster, while it runs, as in a cluster of Kafka 4.4. |
+| `node.id`, and `broker.id`, which Kafka fills in from it. | The ID of the node that answers. | The configuration of the brokers. |
+| `process.roles` | `broker`. | The configuration of the brokers. |
+| `advertised.listeners` | Where clients reach the node, as `PLAINTEXT://host:port`. No value for a node that no client reaches. | The configuration of the brokers. |
+| Every other one. | The default of Kafka, or no value where Kafka gives it no default, as with `log.dirs`. | Nobody. |
+
+A broker of Kafka has to set the properties of the three rows in the middle to run, each broker to a value of its own, so a node of a World sets them too.
+The broker does nothing with a property of the last row.
+That holds for every property of TLS and of SASL too: they are listed with the defaults of Kafka, the value of a password is never told, and a client that is configured for TLS or SASL still does not connect.
+
+Properties that count for one value together are described as Kafka describes them.
+`log.retention.ms` falls back to `log.retention.minutes` and to `log.retention.hours`, and the hours to nothing.
+So with `log.retention.ms` set alone, the minutes have no value and fall back to nothing, and the hours have their default.
+The same holds for `log.roll.ms` and `log.roll.jitter.ms` with their hours, and `log.flush.interval.ms` falls back to `log.flush.scheduler.interval.ms`.
+
+The properties, their types, their defaults and their documentation are a table in the code of the broker.
+`just broker-properties-refresh` writes it from what a broker of Kafka answers to `DescribeConfigs`, with the image of Kafka that the tests run.
+The table holds the default of each property and nothing that the cluster of that broker set, so no node ID, listener or directory of one cluster reaches a World.
 
 ### The clock of a broker
 

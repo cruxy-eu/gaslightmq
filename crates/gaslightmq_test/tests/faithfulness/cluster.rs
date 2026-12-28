@@ -148,7 +148,7 @@ const NO_SUCH_SUBSCRIPTION: &str = "no-such-subscription";
 /// The name that no group and no subscription has.
 const NO_NAME: &str = "";
 
-/// The properties of a broker that the broker of GaslightMQ has.
+/// The properties of a broker that the broker of GaslightMQ acts on.
 const BROKER_PROPERTIES: [&str; 13] = [
     "auto.create.topics.enable",
     "num.partitions",
@@ -167,6 +167,29 @@ const BROKER_PROPERTIES: [&str; 13] = [
 
 /// A broker that neither cluster has.
 const NO_SUCH_BROKER: i32 = 9;
+
+/// What the cluster of the test sets for its broker and a World does not: the listeners inside its container, where
+/// its controller is, its directory, and how many replicas the topics of Kafka itself have in a cluster of one broker.
+const SET_BY_THE_CLUSTER_OF_THE_TEST: [&str; 11] = [
+    "controller.listener.names",
+    "controller.quorum.voters",
+    "inter.broker.listener.name",
+    "listener.security.protocol.map",
+    "listeners",
+    "log.dirs",
+    "offsets.topic.replication.factor",
+    "share.coordinator.state.topic.min.isr",
+    "share.coordinator.state.topic.replication.factor",
+    "transaction.state.log.min.isr",
+    "transaction.state.log.replication.factor",
+];
+
+/// What the broker of each cluster sets to a value of its own: whether it is a controller too, and where clients
+/// reach it.
+const SET_TO_A_VALUE_OF_ITS_OWN: [&str; 2] = ["advertised.listeners", "process.roles"];
+
+/// Where a value comes from that nobody set, as Kafka writes it.
+const DEFAULT_CONFIG: i8 = 5;
 
 /// A page of two partitions.
 const PAGE_OF_PARTITIONS: i32 = 2;
@@ -799,6 +822,58 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
                 |(), told| {
                     for resource in &mut told.results {
                         resource.configs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+                    }
+                },
+            )
+            .await;
+        }
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
+async fn describe_configs_lists_every_property_of_a_broker_as_kafka_does() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext().start().await?;
+    let gaslight = GaslightMq::broker()
+        .with_world(world! {
+            // The cluster of the test sets the delay and the retention itself, in the properties of its brokers.
+            configs: { group.initial.rebalance.delay.ms: 0, log.retention.ms: -1 },
+        })
+        .start()
+        .await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+
+    for version in both.versions_of::<DescribeConfigsRequest>()? {
+        for request in [
+            DescribeConfigs::of_broker_named(&ONLY_BROKER.to_string()),
+            DescribeConfigs::of_every_property_of_broker_in_detail(version, ONLY_BROKER),
+        ] {
+            // A broker lists its properties in no order: they come by their names here. The properties that one
+            // falls back to keep the order that the broker gives them.
+            both.ask_in_order(
+                version,
+                &Each::same(()),
+                |()| request.clone(),
+                |(), told| {
+                    for resource in &mut told.results {
+                        resource.configs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+                        for property in &mut resource.configs {
+                            // Such a property is held against Kafka as a broker describes it that leaves it out,
+                            // without its value: its name, its type, its documentation and its default are left.
+                            if SET_BY_THE_CLUSTER_OF_THE_TEST.contains(&property.name.as_str()) {
+                                property.value = None;
+                                property.config_source = DEFAULT_CONFIG;
+                                property.synonyms.retain(|synonym| synonym.source == DEFAULT_CONFIG);
+                            }
+                            // Such a property keeps where its value comes from, and loses the value.
+                            if SET_TO_A_VALUE_OF_ITS_OWN.contains(&property.name.as_str()) {
+                                property.value = None;
+                                for synonym in &mut property.synonyms {
+                                    synonym.value = None;
+                                }
+                            }
+                        }
                     }
                 },
             )

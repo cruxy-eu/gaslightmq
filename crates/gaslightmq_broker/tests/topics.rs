@@ -49,6 +49,12 @@ const LIST: i8 = 7;
 /// How many properties Kafka 4.4 shows for a topic that sets none of those that it keeps to itself.
 const TOPIC_PROPERTIES: usize = 37;
 
+/// `num.io.threads` of a broker of Kafka 4.4 that does not set it.
+const IO_THREADS_OF_KAFKA: &str = "8";
+
+/// Fewer properties than a broker of Kafka 4.4 has, and far more than the broker acts on.
+const HUNDREDS: usize = 300;
+
 /// A name that no property of a group has.
 const NO_SUCH_GROUP_PROPERTY: &str = "no.such.property";
 
@@ -1281,6 +1287,86 @@ fn describe_configs_refuses_what_kafka_refuses_in_the_words_of_kafka() -> anyhow
             (invalid_request, INVALID_REQUEST.to_owned(), 0)
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn describe_configs_lists_the_properties_of_a_broker_of_kafka_with_what_the_node_sets() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let told = |described: &DescribeConfigsResponse| -> Vec<(String, Option<String>, i8, bool)> {
+        described.results[0]
+            .configs
+            .iter()
+            .map(|config| {
+                let value = config.value.as_deref().map(str::to_owned);
+                (
+                    config.name.to_string(),
+                    value,
+                    config.config_source,
+                    config.is_sensitive,
+                )
+            })
+            .collect()
+    };
+
+    // A property that the broker does nothing with has the default of Kafka, or no value where Kafka gives it none.
+    // The node sets who it is and where clients reach it, and Kafka keeps a password to itself.
+    let describe = DescribeConfigsRequest::default().with_resources(vec![resource(
+        BROKER,
+        "1",
+        Some(&[
+            "advertised.listeners",
+            "broker.id",
+            "log.dirs",
+            "node.id",
+            "num.io.threads",
+            "process.roles",
+            "ssl.keystore.password",
+        ]),
+    )]);
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST, DESCRIBE_CONFIGS_V4, &describe)?;
+    assert_eq!(
+        told(&described),
+        [
+            (
+                "advertised.listeners".to_owned(),
+                Some("PLAINTEXT://proxy.local:9093".to_owned()),
+                STATIC_BROKER_CONFIG,
+                false
+            ),
+            (
+                "broker.id".to_owned(),
+                Some("1".to_owned()),
+                STATIC_BROKER_CONFIG,
+                false
+            ),
+            ("log.dirs".to_owned(), None, DEFAULT_CONFIG, false),
+            ("node.id".to_owned(), Some("1".to_owned()), STATIC_BROKER_CONFIG, false),
+            (
+                "num.io.threads".to_owned(),
+                Some(IO_THREADS_OF_KAFKA.to_owned()),
+                DEFAULT_CONFIG,
+                false
+            ),
+            (
+                "process.roles".to_owned(),
+                Some("broker".to_owned()),
+                STATIC_BROKER_CONFIG,
+                false
+            ),
+            ("ssl.keystore.password".to_owned(), None, DEFAULT_CONFIG, true),
+        ]
+    );
+
+    // A request that names no property gets every property of a broker of Kafka, the hundreds that the broker does
+    // nothing with among them.
+    let describe = DescribeConfigsRequest::default().with_resources(vec![resource(BROKER, "1", None)]);
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST.next(), DESCRIBE_CONFIGS_V4, &describe)?;
+    let names: Vec<String> = told(&described).into_iter().map(|(name, _, _, _)| name).collect();
+    assert!(names.len() > HUNDREDS, "{} properties", names.len());
+    assert!(names.is_sorted(), "{names:?}");
     Ok(())
 }
 

@@ -351,6 +351,27 @@ impl TopicDefaults {
         self.written.iter().map(|(name, value)| (*name, value.as_str()))
     }
 
+    /// What the brokers set, in the order of the names: each property with its value as Kafka read it, which is how a
+    /// broker of Kafka shows the value of its own property. `007` is `7`, and `TRUE` is `true`.
+    ///
+    /// ```
+    /// use gaslightmq_world::{TopicDefaults, TopicDefaultsError};
+    ///
+    /// let mut defaults = TopicDefaults::default();
+    /// defaults.set("log.retention.ms", "+0060000")?;
+    /// assert_eq!(defaults.written().collect::<Vec<_>>(), [("log.retention.ms", "+0060000")]);
+    /// assert_eq!(defaults.read().collect::<Vec<_>>(), [("log.retention.ms", "60000".to_owned())]);
+    /// # Ok::<(), TopicDefaultsError>(())
+    /// ```
+    pub fn read(&self) -> impl Iterator<Item = (&'static str, String)> {
+        self.written.iter().map(|(name, written)| {
+            let read = broker_property(name)
+                .and_then(|property| property.kind.read(property.name, written).ok())
+                .map_or_else(|| written.clone(), |value| value.written());
+            (*name, read)
+        })
+    }
+
     /// `log.message.timestamp.type`: whose timestamps the records of a topic keep that does not say so itself.
     fn message_timestamp_type(&self) -> TimestampType {
         self.written

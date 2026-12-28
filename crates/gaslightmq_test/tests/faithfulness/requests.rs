@@ -467,6 +467,14 @@ impl DescribeConfigs {
         Self::of(Self::BROKER, name, None)
     }
 
+    /// Of every property of the broker `broker`, each with the properties that it falls back to, and with its
+    /// documentation from [`ASKS_FOR_DOCUMENTATION`](Self::ASKS_FOR_DOCUMENTATION) on.
+    pub fn of_every_property_of_broker_in_detail(version: i16, broker: i32) -> DescribeConfigsRequest {
+        Self::of_broker_named(&broker.to_string())
+            .with_include_synonyms(true)
+            .with_include_documentation(version >= Self::ASKS_FOR_DOCUMENTATION)
+    }
+
     /// Of every property that the cluster sets for all of its brokers while it runs.
     pub fn of_what_the_cluster_sets_for_every_broker() -> DescribeConfigsRequest {
         Self::of(Self::BROKER, Self::EVERY_BROKER, None)
