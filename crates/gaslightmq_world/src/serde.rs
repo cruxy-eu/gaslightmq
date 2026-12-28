@@ -25,7 +25,7 @@ use crate::definition::{Brokers, TopicDefinition, WorldDefinition};
 use crate::name::{WorldName, WorldTitle};
 use crate::number::double_text;
 use crate::start::{default_start, instant_of};
-use crate::topic_property::{BOOLEAN, Check, Kind, LIST, TEXT, Value, int};
+use crate::topic_property::{BOOLEAN, Check, Kind, LIST, Refused, TEXT, Value, int};
 
 /// The keys of a world, in the order in which GaslightMQ writes them.
 #[derive(Serialize, Deserialize)]
@@ -412,6 +412,11 @@ impl<'de> Deserialize<'de> for ClusterConfigs {
     }
 }
 
+/// What Kafka 4.4 says of a word that is no migration policy. Kafka keeps the policies in a set of Java, in upper
+/// case, and names them in the order of that set, which is neither the order of its documentation nor of its code.
+const NO_MIGRATION_POLICY: &str =
+    "String must be one of (case insensitive): DISABLED, DOWNGRADE, UPGRADE, BIDIRECTIONAL";
+
 /// Sets the property of that name, or says what is wrong with it.
 fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyValue) -> Result<(), String> {
     let Some(property) = ClusterProperty::named(name) else {
@@ -458,7 +463,11 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
         ClusterProperty::GroupConsumerMigrationPolicy => {
             let word = read.written();
             configs.group_consumer_migration_policy = MigrationPolicy::named(&word).ok_or_else(|| {
-                format!("`{name}` is `disabled`, `upgrade`, `downgrade` or `bidirectional`, and not {word:?}")
+                let refused = Refused::Invalid {
+                    value: word.clone(),
+                    reason: NO_MIGRATION_POLICY.to_owned(),
+                };
+                refused.in_the_words_of_kafka(name)
             })?;
         }
     }
@@ -472,7 +481,7 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
 /// What a value of the property is to a broker of Kafka 4.4, and the values that Kafka takes for it.
 ///
 /// Kafka checks a list of assignors and a migration policy further than their type says: [`assignors_of`] has the
-/// checks of the list, and a policy is one of four words.
+/// checks of the list, and a policy is one of four words, in any case.
 fn kind_of(property: ClusterProperty) -> Kind {
     match property {
         ClusterProperty::AutoCreateTopicsEnable => BOOLEAN,

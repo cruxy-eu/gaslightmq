@@ -293,6 +293,14 @@ fn a_property_of_the_cluster_that_kafka_does_not_take_is_refused_in_the_words_of
         refused(json!({ "group.consumer.heartbeat.interval.ms": 0 })),
         kafka_says("Invalid value 0 for configuration group.consumer.heartbeat.interval.ms: Value must be at least 1")
     );
+    // Kafka names the policies in upper case, in the order of the set that it keeps them in.
+    assert_eq!(
+        refused(json!({ "group.consumer.migration.policy": "sideways" })),
+        kafka_says(
+            "Invalid value sideways for configuration group.consumer.migration.policy: String must be one of (case \
+             insensitive): DISABLED, DOWNGRADE, UPGRADE, BIDIRECTIONAL"
+        )
+    );
     assert_eq!(
         refused(json!({ "group.consumer.assignors": "" })),
         kafka_says(
@@ -334,14 +342,6 @@ fn a_property_of_the_cluster_that_kafka_takes_and_a_world_cannot_have_is_refused
     assert_eq!(
         refused(json!({ "group.consumer.assignors": "sticky" })),
         Err("`group.consumer.assignors` names the assignors `uniform` and `range`, and not \"sticky\"".to_owned())
-    );
-    assert_eq!(
-        refused(json!({ "group.consumer.migration.policy": "sideways" })),
-        Err(
-            "`group.consumer.migration.policy` is `disabled`, `upgrade`, `downgrade` or `bidirectional`, and not \
-             \"sideways\""
-                .to_owned()
-        )
     );
 }
 
