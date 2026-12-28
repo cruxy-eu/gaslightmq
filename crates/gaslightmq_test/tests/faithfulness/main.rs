@@ -18,7 +18,8 @@
 //! | [`verdicts`] | The verdicts of a proxy: in front of a real cluster and in front of a broker, and over TCP. |
 //!
 //! The requests come from [`requests`]: one type for each API, which writes a request as a client of one version
-//! does. Both sides share the codec, so a fault that the codec makes the same way in both directions hides here.
+//! does. Both sides share the codec, so a fault that the codec makes the same way in both directions hides here:
+//! `cargo xtask kafka-parity` holds the codec to the definitions of Kafka.
 //!
 //! The tests need Docker, for the real cluster.
 
