@@ -1310,13 +1310,15 @@ fn describe_configs_lists_the_properties_of_a_broker_of_kafka_with_what_the_node
     };
 
     // A property that the broker does nothing with has the default of Kafka, or no value where Kafka gives it none.
-    // The node sets who it is and where clients reach it, and Kafka keeps a password to itself.
+    // The node sets who it is, the listener of its controllers and where clients reach it, and Kafka keeps a
+    // password to itself.
     let describe = DescribeConfigsRequest::default().with_resources(vec![resource(
         BROKER,
         "1",
         Some(&[
             "advertised.listeners",
             "broker.id",
+            "controller.listener.names",
             "log.dirs",
             "node.id",
             "num.io.threads",
@@ -1338,6 +1340,12 @@ fn describe_configs_lists_the_properties_of_a_broker_of_kafka_with_what_the_node
             (
                 "broker.id".to_owned(),
                 Some("1".to_owned()),
+                STATIC_BROKER_CONFIG,
+                false
+            ),
+            (
+                "controller.listener.names".to_owned(),
+                Some("CONTROLLER".to_owned()),
                 STATIC_BROKER_CONFIG,
                 false
             ),

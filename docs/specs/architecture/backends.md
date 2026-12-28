@@ -572,10 +572,12 @@ each with its value, where the value comes from, its type, whether Kafka keeps t
 | `min.insync.replicas` | The value of the World. | The cluster, while it runs, as in a cluster of Kafka 4.4. |
 | `node.id`, and `broker.id`, which Kafka fills in from it. | The ID of the node that answers. | The configuration of the brokers. |
 | `process.roles` | `broker`. | The configuration of the brokers. |
+| `controller.listener.names` | `CONTROLLER`, the name that the configurations of Kafka give the listener of the controllers. | The configuration of the brokers. |
 | `advertised.listeners` | Where clients reach the node, as `PLAINTEXT://host:port`. No value for a node that no client reaches. | The configuration of the brokers. |
 | Every other one. | The default of Kafka, or no value where Kafka gives it no default, as with `log.dirs`. | Nobody. |
 
-A broker of Kafka has to set the properties of the three rows in the middle to run, each broker to a value of its own, so a node of a World sets them too.
+Kafka gives `node.id`, `process.roles` and `controller.listener.names` no default, and no broker starts without them, so a node of a World sets them too.
+`advertised.listeners` is optional: a broker of Kafka that leaves it out advertises its `listeners`, and a node of a World sets it where a client reaches the node.
 The broker does nothing with a property of the last row.
 That holds for every property of TLS and of SASL too: they are listed with the defaults of Kafka, the value of a password is never told, and a client that is configured for TLS or SASL still does not connect.
 

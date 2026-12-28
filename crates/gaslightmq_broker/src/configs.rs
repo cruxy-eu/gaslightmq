@@ -52,15 +52,18 @@ const MIN_INSYNC_REPLICAS: &str = "min.insync.replicas";
 const GROUP_CONSUMER_SESSION_TIMEOUT_MS: &str = "group.consumer.session.timeout.ms";
 const GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: &str = "group.consumer.heartbeat.interval.ms";
 
-/// The properties with which a node says who it is and where clients reach it, and the name that `node.id` had
-/// before, which Kafka still fills in from it.
+/// The properties with which a node says who it is, on which listener it reaches its controllers and where clients
+/// reach it, and the name that `node.id` had before, which Kafka still fills in from it.
 const NODE_ID: &str = "node.id";
 const BROKER_ID: &str = "broker.id";
 const PROCESS_ROLES: &str = "process.roles";
+const CONTROLLER_LISTENER_NAMES: &str = "controller.listener.names";
 const ADVERTISED_LISTENERS: &str = "advertised.listeners";
 
-/// The role of a node that takes the requests of clients, and the listener of a cluster without TLS and SASL.
+/// The role of a node that takes the requests of clients, the name that the configurations of Kafka give the
+/// listener of the controllers, and the listener of a cluster without TLS and SASL.
 const BROKER_ROLE: &str = "broker";
+const CONTROLLER_LISTENER: &str = "CONTROLLER";
 const PLAINTEXT_LISTENER: &str = "PLAINTEXT";
 
 /// The properties of a broker that count for one value together, the one that counts first: Kafka's
@@ -188,8 +191,11 @@ fn set_by_the_brokers(configs: &ClusterConfigs) -> BTreeMap<&'static str, Set> {
     set
 }
 
-/// What the node with the ID `node` sets: what every broker sets, who the node is, that it is a broker, and where
-/// clients reach it, when they do. A broker of Kafka has to set those to run, each to another value.
+/// What the node with the ID `node` sets: what every broker sets, who the node is, that it is a broker, the
+/// listener of its controllers, and where clients reach it, when they do.
+///
+/// Kafka gives `node.id`, `process.roles` and `controller.listener.names` no default, and no broker starts without
+/// them. It gives `advertised.listeners` none either, and a broker that leaves it out advertises its `listeners`.
 fn set_by_the_node(
     configs: &ClusterConfigs,
     node: i32,
@@ -200,6 +206,7 @@ fn set_by_the_node(
     // Kafka gives `broker.id` what `node.id` sets.
     set.insert(BROKER_ID, Set::to(node.to_string()));
     set.insert(PROCESS_ROLES, Set::to(BROKER_ROLE));
+    set.insert(CONTROLLER_LISTENER_NAMES, Set::to(CONTROLLER_LISTENER));
     if let Some(address) = address {
         set.insert(
             ADVERTISED_LISTENERS,
@@ -841,6 +848,18 @@ mod tests {
         let roles = entry(&entries, PROCESS_ROLES);
         assert_eq!(roles.value.as_deref(), Some(BROKER_ROLE));
         assert_eq!(roles.source, STATIC_BROKER_CONFIG);
+        // Kafka gives the listener of the controllers no default, and no broker starts without one.
+        let controllers = entry(&entries, CONTROLLER_LISTENER_NAMES);
+        assert_eq!(controllers.value.as_deref(), Some(CONTROLLER_LISTENER));
+        assert_eq!(controllers.source, STATIC_BROKER_CONFIG);
+        assert_eq!(
+            controllers.synonyms,
+            [(
+                CONTROLLER_LISTENER_NAMES,
+                CONTROLLER_LISTENER.to_owned(),
+                STATIC_BROKER_CONFIG
+            )]
+        );
         let advertised = entry(&entries, ADVERTISED_LISTENERS);
         assert_eq!(advertised.value, Some(format!("PLAINTEXT://{HOST}:{PORT}")));
         assert_eq!(advertised.source, STATIC_BROKER_CONFIG);

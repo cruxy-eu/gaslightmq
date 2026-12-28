@@ -170,8 +170,8 @@ const NO_SUCH_BROKER: i32 = 9;
 
 /// What the cluster of the test sets for its broker and a World does not: the listeners inside its container, where
 /// its controller is, its directory, and how many replicas the topics of Kafka itself have in a cluster of one broker.
-const SET_BY_THE_CLUSTER_OF_THE_TEST: [&str; 11] = [
-    "controller.listener.names",
+/// The name of the listener of its controllers is not among them: every broker sets one, and a node of a World too.
+const SET_BY_THE_CLUSTER_OF_THE_TEST: [&str; 10] = [
     "controller.quorum.voters",
     "inter.broker.listener.name",
     "listener.security.protocol.map",
