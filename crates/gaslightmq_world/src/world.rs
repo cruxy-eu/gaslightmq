@@ -57,7 +57,8 @@ impl World {
     /// # Errors
     ///
     /// [`WorldStartError`] when the start names a node, a topic or a group twice, has no node,
-    /// gives a topic more replicas than nodes, or holds a log that does not fit its topic.
+    /// gives a topic properties that Kafka refuses together or more replicas than nodes, or holds a log that does
+    /// not fit its topic.
     pub fn new(start: WorldStart) -> Result<World, WorldStartError> {
         let WorldStart {
             cluster_id,
@@ -136,6 +137,10 @@ impl World {
             configs,
             records,
         } = start;
+        // Kafka checks the properties of a topic before its partitions and its replicas.
+        if let Err(error) = configs.check_in(&self.configs) {
+            return Err(WorldStartError::InvalidTopicConfigs { topic: name, error });
+        }
         let count = partitions.unwrap_or(self.configs.num_partitions).value();
         let replication = replication.unwrap_or(self.configs.default_replication_factor);
         if usize::try_from(replication.get()).map_or(true, |replication| replication > self.nodes.len()) {

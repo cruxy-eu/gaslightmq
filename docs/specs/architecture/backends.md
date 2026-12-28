@@ -484,6 +484,8 @@ The answer to `CreateTopics` lists the same 37, in the order of their names.
 The two answers tell a value in two ways, as they do in Kafka.
 `DescribeConfigs` writes a value as Kafka read it: `TRUE` is `true`, `007` is `7`, and a ratio of `1` is `1.0`.
 `CreateTopics` writes a value that the topic sets as the client wrote it.
+A number reads as Java reads one, because that is how Kafka reads it:
+a whole number in the digits of any script, and a ratio also as `1d`, as `0x1p-1` and as `NaN`, and never as `inf`.
 `internal.segment.bytes`, which Kafka keeps to itself, is in both answers only for a topic that sets it.
 
 A value comes from one of four places, and both answers say which:
@@ -497,6 +499,8 @@ A value comes from one of four places, and both answers say which:
 
 The brokers of a cluster set properties for their topics too.
 A topic that does not set `retention.ms` takes `log.retention.ms` of its brokers, then `log.retention.minutes`, then `log.retention.hours`.
+`DescribeConfigs` names the properties that a property falls back to from the first of them on, as Kafka does.
+So a topic whose brokers set `log.retention.hours` alone takes its retention from there, and the answer names no property that it falls back to, and says that nobody set the value.
 The world definition sets such a property of a broker in its `configs`, under the name that Kafka gives it.
 The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
 `DescribeConfigs` for a broker does not list them: it lists the properties of the table above.

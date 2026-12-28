@@ -57,11 +57,14 @@ const ANOTHER_UNKNOWN_PROPERTY: &str = "another.unknown.property";
 const AUDIT: &str = "audit";
 
 /// Properties of a topic written otherwise than Kafka writes them back: a boolean in capitals, a number with zeros
-/// before it, a ratio without its fraction, a list with spaces, a list that names a word twice, replicas with a space
-/// between them, and the property that Kafka keeps to itself.
-const WRITTEN_OTHERWISE: [(&str, Option<&str>); 7] = [
+/// before it, a number in Arabic-Indic digits, a number with a sign in full-width digits, a ratio without its
+/// fraction, a list with spaces, a list that names a word twice, replicas with a space between them, and the
+/// property that Kafka keeps to itself.
+const WRITTEN_OTHERWISE: [(&str, Option<&str>); 9] = [
     ("preallocate", Some("TRUE")),
     ("segment.index.bytes", Some("0010485760")),
+    ("retention.ms", Some("٦٠٠٠٠")),
+    ("max.message.bytes", Some("+２０４８")),
     ("min.cleanable.dirty.ratio", Some("1")),
     ("cleanup.policy", Some("compact , delete")),
     ("compression.type", Some(" gzip ")),
@@ -70,14 +73,41 @@ const WRITTEN_OTHERWISE: [(&str, Option<&str>); 7] = [
 ];
 
 /// The names of [`WRITTEN_OTHERWISE`].
-const WRITTEN_OTHERWISE_NAMES: [&str; 7] = [
+const WRITTEN_OTHERWISE_NAMES: [&str; 9] = [
     "preallocate",
     "segment.index.bytes",
+    "retention.ms",
+    "max.message.bytes",
     "min.cleanable.dirty.ratio",
     "cleanup.policy",
     "compression.type",
     "leader.replication.throttled.replicas",
     "internal.segment.bytes",
+];
+
+/// A topic whose ratio is written as Java alone reads a number: in base 16, with a power of two, and with the
+/// letter that marks a number with a fraction.
+const LEDGER: &str = "ledger";
+const A_RATIO_AS_JAVA_READS_ONE: [(&str, Option<&str>); 1] = [("min.cleanable.dirty.ratio", Some("0x1p-1d"))];
+const THE_RATIO: [&str; 1] = ["min.cleanable.dirty.ratio"];
+
+/// How many hours the brokers of the test keep a segment before they roll it. They set no `log.roll.ms`, which
+/// counts before it, so Kafka names no property that `segment.ms` of a topic falls back to.
+const ROLL_HOURS: &str = "24";
+const ROLLED_BY_THE_HOURS: [&str; 1] = ["segment.ms"];
+
+/// Numbers that Java does not read, although Rust reads most of them: a whole number with the letter of a fraction
+/// behind it or in digits of two units of UTF-16, and a ratio that is `inf`, `nan` or in base 16 without a power of
+/// two. And a ratio that Java reads and that lies outside the bounds: one without an end. No cluster creates the
+/// topic that sets one of them.
+const REFUSED_FOR_A_NUMBER: &str = "refused-for-a-number";
+const NO_NUMBERS_OF_JAVA: [(&str, &str); 6] = [
+    ("retention.ms", "1d"),
+    ("segment.bytes", "𝟏𝟎𝟒𝟖𝟓𝟕𝟔"),
+    ("min.cleanable.dirty.ratio", "inf"),
+    ("min.cleanable.dirty.ratio", "nan"),
+    ("min.cleanable.dirty.ratio", "0x10"),
+    ("min.cleanable.dirty.ratio", "-Infinity"),
 ];
 
 /// Lists that Kafka takes although nobody would write them: the same word twice, and no word at all.
@@ -501,6 +531,21 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
 }
 
 #[tokio::test]
+async fn create_topics_refuses_the_numbers_that_java_does_not_read() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext().start().await?;
+    let gaslight = GaslightMq::broker().start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    let latest = *both.versions_of::<CreateTopicsRequest>()?.end();
+
+    for (property, value) in NO_NUMBERS_OF_JAVA {
+        let topic = CreateTopics::topic_with_config(REFUSED_FOR_A_NUMBER, property, value);
+        both.ask(latest, &CreateTopics::of(vec![topic])).await;
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
 async fn delete_topics_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -602,6 +647,61 @@ async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::R
 }
 
 #[tokio::test]
+async fn describe_configs_tells_a_value_as_kafka_read_it_and_worked_it_out() -> anyhow::Result<()> {
+    let kafka = KafkaCluster::plaintext()
+        .with_broker_property("log.roll.hours", ROLL_HOURS)
+        .start()
+        .await?;
+    let gaslight = GaslightMq::broker()
+        .with_world(world! {
+            // The cluster of the test sets the delay and the retention itself, in the properties of its brokers.
+            configs: { group.initial.rebalance.delay.ms: 0, log.retention.ms: -1, log.roll.hours: (ROLL_HOURS) },
+        })
+        .start()
+        .await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    let latest_create = *both.versions_of::<CreateTopicsRequest>()?.end();
+    // The answer tells `segment.ms` of both topics in milliseconds, worked out from the hours of the brokers.
+    both.ask(
+        latest_create,
+        &CreateTopics::of(vec![
+            CreateTopics::topic_with_configs(AUDIT, 1, &WRITTEN_OTHERWISE),
+            CreateTopics::topic_with_configs(LEDGER, 1, &A_RATIO_AS_JAVA_READS_ONE),
+        ]),
+    )
+    .await;
+    both.wait_for_topic(AUDIT, 1).await?;
+    both.wait_for_topic(LEDGER, 1).await?;
+
+    for version in both.versions_of::<DescribeConfigsRequest>()? {
+        for request in [
+            // Kafka writes a value back as it read it, and not as the client wrote it.
+            DescribeConfigs::of_topic_in_detail(version, AUDIT, &WRITTEN_OTHERWISE_NAMES),
+            DescribeConfigs::of_every_property_of_topic(AUDIT),
+            DescribeConfigs::of_topic_in_detail(version, LEDGER, &THE_RATIO),
+            // The brokers set the hours and not the milliseconds that count before them: the topic takes the value,
+            // and Kafka says that nobody set it.
+            DescribeConfigs::of_topic_in_detail(version, LEDGER, &ROLLED_BY_THE_HOURS),
+        ] {
+            // A broker lists the properties of a resource in no order: they come by their names here.
+            both.ask_in_order(
+                version,
+                &Each::same(()),
+                |()| request.clone(),
+                |(), told| {
+                    for resource in &mut told.results {
+                        resource.configs.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+                    }
+                },
+            )
+            .await;
+        }
+    }
+
+    both.agree()
+}
+
+#[tokio::test]
 async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -643,14 +743,6 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
         .start()
         .await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
-    let latest_create = *both.versions_of::<CreateTopicsRequest>()?.end();
-    both.hear(
-        latest_create,
-        &CreateTopics::of(vec![CreateTopics::topic_with_configs(AUDIT, 1, &WRITTEN_OTHERWISE)]),
-    )
-    .await?;
-    both.wait_for_topic(AUDIT, 1).await?;
-
     for version in both.versions_of::<DescribeConfigsRequest>()? {
         let mut asked = Vec::new();
         for topic in [ORDERS, PAYMENTS] {
@@ -658,13 +750,6 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
             asked.push(DescribeConfigs::of_topic_in_detail(version, topic, &TOPIC_PROPERTIES));
             asked.push(DescribeConfigs::of_every_property_of_topic(topic));
         }
-        // Kafka writes a value back as it read it, and not as the client wrote it.
-        asked.push(DescribeConfigs::of_topic_in_detail(
-            version,
-            AUDIT,
-            &WRITTEN_OTHERWISE_NAMES,
-        ));
-        asked.push(DescribeConfigs::of_every_property_of_topic(AUDIT));
         asked.push(DescribeConfigs::of_topic(ORDERS, &[NO_SUCH_PROPERTY]));
         asked.push(DescribeConfigs::of_topic(ORDERS, &[]));
         asked.push(DescribeConfigs::of_topic(NO_SUCH_TOPIC, &TOPIC_PROPERTIES));

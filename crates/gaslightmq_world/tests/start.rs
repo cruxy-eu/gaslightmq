@@ -8,8 +8,8 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicRecords,
-    TopicStart, World, WorldStart, WorldStartError,
+    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch,
+    TopicConfigError, TopicConfigs, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
 };
 
 /// The ID of the cluster of the empty World, which follows from the seed 0 and the empty name.
@@ -348,5 +348,34 @@ fn a_start_that_does_not_fit_starts_no_world() -> anyhow::Result<()> {
         World::new(WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(orders_topic()?).with_topic(orders_topic()?)),
         Err(WorldStartError::DuplicateTopic { topic }) if topic == orders
     ));
+    Ok(())
+}
+
+#[test]
+fn a_topic_whose_properties_kafka_refuses_together_starts_no_world() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    // Each of the two is a value that Kafka takes, and a record cannot wait longer than it may.
+    let lags = TopicConfigs::default()
+        .with("min.compaction.lag.ms", "9")?
+        .with("max.compaction.lag.ms", "3")?;
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
+        .with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?).with_configs(lags));
+
+    let refused = World::new(start).err();
+
+    assert_eq!(
+        refused,
+        Some(WorldStartError::InvalidTopicConfigs {
+            topic: orders,
+            error: TopicConfigError::CompactionLagsConflict { min: 9, max: 3 },
+        })
+    );
+    assert_eq!(
+        refused.map(|error| error.to_string()).as_deref(),
+        Some(
+            "topic orders cannot have its properties: conflict topic config setting min.compaction.lag.ms (9) > \
+             max.compaction.lag.ms (3)"
+        )
+    );
     Ok(())
 }

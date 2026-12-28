@@ -467,3 +467,29 @@ fn two_topics_that_give_one_subject_two_schemas_do_not_read() {
         ["topics[1].records.subject: the subject `shared` has another schema in topics[0]"]
     );
 }
+
+#[test]
+fn a_topic_whose_properties_kafka_refuses_together_does_not_read() {
+    // `payments` takes `min.compaction.lag.ms` from the brokers, as a new topic of Kafka does.
+    let world = world(
+        "name: ledgers\n\
+         configs:\n  \
+           log.cleaner.min.compaction.lag.ms: 9\n\
+         topics:\n  \
+           - name: orders\n    \
+             configs:\n      \
+               remote.storage.enable: true\n  \
+           - name: payments\n    \
+             configs:\n      \
+               max.compaction.lag.ms: 3\n",
+    );
+
+    assert_eq!(
+        misfits(&world, &WorldFiles::new()),
+        [
+            "topics[0].configs: Tiered Storage functionality is disabled in the broker. Topic cannot be configured \
+             with remote log storage.",
+            "topics[1].configs: conflict topic config setting min.compaction.lag.ms (9) > max.compaction.lag.ms (3)",
+        ]
+    );
+}

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gaslightmq_incident::PartitionCount;
 
+use crate::number::{int_of, trimmed};
 use crate::topic_property::{
     BrokerProperty, Definition, LOG_MESSAGE_TIMESTAMP_TYPE, LONGEST_VALUE, MAX_COMPACTION_LAG_MS, MAX_MESSAGE_BYTES,
     MESSAGE_MAX_BYTES, MESSAGE_TIMESTAMP_TYPE, MIN_COMPACTION_LAG_MS, MIN_INSYNC_REPLICAS, REMOTE_STORAGE_ENABLE,
@@ -217,7 +218,7 @@ impl TopicDefaults {
     fn message_timestamp_type(&self) -> TimestampType {
         self.written
             .get(LOG_MESSAGE_TIMESTAMP_TYPE)
-            .and_then(|written| TimestampType::named(written.trim()))
+            .and_then(|written| TimestampType::named(trimmed(written)))
             .unwrap_or_default()
     }
 }
@@ -553,7 +554,7 @@ impl TopicConfigs {
         if let Some((property, set)) = cluster.first_set_for_topics(definition.of_brokers) {
             let value = match property.unit.millis() {
                 // The controller counts a number that it cannot read as 0.
-                Some(millis) => i64::from(set.trim().parse::<i32>().unwrap_or(0))
+                Some(millis) => i64::from(int_of(trimmed(&set)).unwrap_or(0))
                     .saturating_mul(millis)
                     .to_string(),
                 None => set,
@@ -577,7 +578,7 @@ impl TopicConfigs {
 
     /// What Kafka checks when it has read every value: the properties against each other, with those that the
     /// topic takes from the brokers, and against what the cluster can do.
-    fn check_in(&self, cluster: &ClusterConfigs) -> Result<(), TopicConfigError> {
+    pub(crate) fn check_in(&self, cluster: &ClusterConfigs) -> Result<(), TopicConfigError> {
         let value = |name: &str| definition(name).and_then(|definition| self.value(definition, cluster));
         let whole = |name: &str| value(name).and_then(|value| value.whole());
         if let (Some(min), Some(max)) = (whole(MIN_COMPACTION_LAG_MS), whole(MAX_COMPACTION_LAG_MS))
@@ -882,6 +883,36 @@ mod tests {
         assert_eq!(retention.synonyms, []);
         assert_eq!(
             at_creation(&TopicConfigs::default(), &cluster, "retention.ms"),
+            ("86400000".to_owned(), ConfigSource::Brokers)
+        );
+    }
+
+    #[test]
+    fn minutes_of_the_brokers_count_before_their_hours_and_less_than_no_time_is_for_ever()
+    -> Result<(), TopicDefaultsError> {
+        let mut cluster = brokers_that_set("log.retention.hours", "24");
+        cluster.topic_defaults.set("log.retention.minutes", "-5")?;
+        let retention = described(&TopicConfigs::default(), &cluster, "retention.ms");
+
+        assert_eq!(retention.value, "-1");
+        assert_eq!(retention.source, ConfigSource::Default);
+        assert_eq!(retention.synonyms, []);
+        // The controller of Kafka tells the minutes in milliseconds, and leaves them below zero.
+        assert_eq!(
+            at_creation(&TopicConfigs::default(), &cluster, "retention.ms"),
+            ("-300000".to_owned(), ConfigSource::Brokers)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn hours_in_the_digits_of_another_script_are_hours_to_the_broker_and_to_the_controller() {
+        let cluster = brokers_that_set("log.roll.hours", " ٢٤ ");
+        let segment = described(&TopicConfigs::default(), &cluster, "segment.ms");
+
+        assert_eq!(segment.value, "86400000");
+        assert_eq!(
+            at_creation(&TopicConfigs::default(), &cluster, "segment.ms"),
             ("86400000".to_owned(), ConfigSource::Brokers)
         );
     }

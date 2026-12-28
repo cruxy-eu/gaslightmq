@@ -204,6 +204,10 @@ impl<'a> Reading<'a> {
                 self.misfit(format!("{key}.name"), format!("topic {} is named twice", topic.name()));
                 continue;
             }
+            // What Kafka refuses a new topic for when it has read every value of its properties.
+            if let Err(error) = topic.configs().check_in(world.configs()) {
+                self.misfit(format!("{key}.configs"), error.to_string());
+            }
             let replication = topic
                 .replication()
                 .unwrap_or(world.configs().default_replication_factor);
@@ -530,6 +534,7 @@ impl<'a> Reading<'a> {
         match error {
             WorldStartError::NoNode | WorldStartError::DuplicateNode { .. } => "brokers".to_owned(),
             WorldStartError::DuplicateGroup { .. } => "groups".to_owned(),
+            WorldStartError::InvalidTopicConfigs { topic, .. } => format!("{}.configs", topic_key(topic)),
             WorldStartError::DuplicateTopic { topic }
             | WorldStartError::ReplicationAboveNodes { topic, .. }
             | WorldStartError::TooManyRecords { topic, .. } => topic_key(topic),

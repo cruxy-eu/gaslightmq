@@ -2,6 +2,7 @@
 //! that Kafka takes for each, how it reads a value and how it writes one.
 
 use crate::config::ConfigType;
+use crate::number::{double_of, double_text, int_of, long_of, trimmed};
 use crate::topic_documentation as documentation;
 
 /// How many units of UTF-16 the longest value has that Kafka stores for a property: its `Short.MAX_VALUE`.
@@ -170,8 +171,8 @@ impl Kind {
             ConfigType::Boolean if same_ignoring_case(text, "true") => Value::Boolean(true),
             ConfigType::Boolean if same_ignoring_case(text, "false") => Value::Boolean(false),
             ConfigType::Boolean => return Err(unreadable("Expected value to be either true or false")),
-            ConfigType::Int => Value::Int(text.parse().map_err(|_| unreadable("Not a number of type INT"))?),
-            ConfigType::Long => Value::Long(text.parse().map_err(|_| unreadable("Not a number of type LONG"))?),
+            ConfigType::Int => Value::Int(int_of(text).ok_or_else(|| unreadable("Not a number of type INT"))?),
+            ConfigType::Long => Value::Long(long_of(text).ok_or_else(|| unreadable("Not a number of type LONG"))?),
             ConfigType::Double => {
                 Value::Double(double_of(text).ok_or_else(|| unreadable("Not a number of type DOUBLE"))?)
             }
@@ -281,11 +282,6 @@ fn is_throttled_replica(text: &str) -> bool {
             .is_some_and(|(partition, broker)| digits(partition) && digits(broker))
 }
 
-/// The text without what Java's `String.trim` takes off its ends: every character up to the space.
-fn trimmed(text: &str) -> &str {
-    text.trim_matches(|character| character <= ' ')
-}
-
 /// Whether Java's `equalsIgnoreCase` takes the two for the same: character by character, in either case.
 fn same_ignoring_case(text: &str, word: &str) -> bool {
     fn only(mut cased: impl Iterator<Item = char>, otherwise: char) -> char {
@@ -313,90 +309,6 @@ fn elements_of(text: &str) -> Vec<String> {
     text.split(',')
         .map(|element| element.trim_matches(white).to_owned())
         .collect()
-}
-
-/// The number that Java's `Double.parseDouble` reads from a text without white space around it.
-///
-/// It reads `NaN` and `Infinity` in this case alone, a number with `d` or `f` behind it, and a number in base 16
-/// with an exponent of two, as `0x1p-1`.
-fn double_of(text: &str) -> Option<f64> {
-    let (negative, unsigned) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let magnitude = match unsigned {
-        "NaN" => f64::NAN,
-        "Infinity" => f64::INFINITY,
-        _ => {
-            let digits = unsigned.strip_suffix(['d', 'D', 'f', 'F']).unwrap_or(unsigned);
-            match digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
-                Some(hexadecimal) => hexadecimal_double_of(hexadecimal)?,
-                None => decimal_double_of(digits)?,
-            }
-        }
-    };
-    Some(if negative { -magnitude } else { magnitude })
-}
-
-/// The number that Java reads from digits of base 10: digits, a point among them or none, and an exponent or none.
-fn decimal_double_of(text: &str) -> Option<f64> {
-    let decimal = text
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'));
-    let starts = text.starts_with(|first: char| first.is_ascii_digit() || first == '.');
-    if decimal && starts { text.parse().ok() } else { None }
-}
-
-/// The number that Java reads from the digits of base 16 behind `0x`: digits, a point among them or none, and
-/// `p` with the power of two that the digits are multiplied by.
-fn hexadecimal_double_of(text: &str) -> Option<f64> {
-    /// The base, and what one digit behind the point is worth.
-    const BASE: f64 = 16.0;
-    let (digits, exponent) = text.split_once(['p', 'P'])?;
-    let exponent: i32 = exponent.parse().ok()?;
-    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    if whole.is_empty() && fraction.is_empty() {
-        return None;
-    }
-    let digit = |character: char| character.to_digit(16).map(f64::from);
-    let mut number = 0.0;
-    for character in whole.chars() {
-        number = number * BASE + digit(character)?;
-    }
-    let mut worth = 1.0 / BASE;
-    for character in fraction.chars() {
-        number += digit(character)? * worth;
-        worth /= BASE;
-    }
-    Some(number * 2.0_f64.powi(exponent))
-}
-
-/// A number with a fraction as Java writes it, which is how Kafka shows one: `1.0`, `0.5`, `1.0E-4`.
-fn double_text(number: f64) -> String {
-    /// From here on down, and from here on up, Java writes a number with an exponent.
-    const SMALLEST_PLAIN: f64 = 1e-3;
-    const FIRST_LARGE: f64 = 1e7;
-    if number.is_nan() {
-        return "NaN".to_owned();
-    }
-    let sign = if number.is_sign_negative() { "-" } else { "" };
-    let magnitude = number.abs();
-    if magnitude.is_infinite() {
-        return format!("{sign}Infinity");
-    }
-    let with_fraction = |digits: &str| {
-        if digits.contains('.') {
-            digits.to_owned()
-        } else {
-            format!("{digits}.0")
-        }
-    };
-    if magnitude == 0.0 || (SMALLEST_PLAIN..FIRST_LARGE).contains(&magnitude) {
-        return format!("{sign}{}", with_fraction(&magnitude.to_string()));
-    }
-    let scientific = format!("{magnitude:e}");
-    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    format!("{sign}{}E{exponent}", with_fraction(digits))
 }
 
 /// The names in the order in which Kafka meets them when it checks the names of the properties of a new topic.
@@ -966,6 +878,7 @@ mod tests {
         assert_eq!(read("preallocate", " TRUE "), Ok("true".to_owned()));
         assert_eq!(read("segment.index.bytes", "007"), Ok("7".to_owned()));
         assert_eq!(read("retention.ms", "+60000"), Ok("60000".to_owned()));
+        assert_eq!(read("retention.ms", "٦٠٠٠٠"), Ok("60000".to_owned()));
         assert_eq!(read("min.cleanable.dirty.ratio", "1"), Ok("1.0".to_owned()));
         assert_eq!(read("min.cleanable.dirty.ratio", ".25d"), Ok("0.25".to_owned()));
         assert_eq!(read("min.cleanable.dirty.ratio", "0x1p-1"), Ok("0.5".to_owned()));

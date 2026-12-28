@@ -76,6 +76,7 @@ mod group;
 mod incident;
 mod log;
 mod name;
+mod number;
 mod producer;
 mod read;
 #[cfg(feature = "serde")]
