@@ -67,9 +67,13 @@ clippy:
 # Then the tests of the example with GaslightMQ in process.
 # Every feature turns both crypto providers on, and the build then encrypts with `aws-lc-rs`, which the tests that
 # read `EXPECTED_CRYPTO_PROVIDER` check.
+# A run goes on after a test that failed, and the tests of the example run after a failure in the workspace, so one
+# run names every test that fails.
 test *args:
-    EXPECTED_CRYPTO_PROVIDER=aws-lc-rs cargo test --workspace --all-features --exclude gaslightmq_testcontainers --exclude gaslightmq_test_clients {{args}}
-    cargo test --manifest-path {{example_in_process}} --target-dir target {{args}}
+    failed=0; \
+        EXPECTED_CRYPTO_PROVIDER=aws-lc-rs cargo test --workspace --all-features --exclude gaslightmq_testcontainers --exclude gaslightmq_test_clients --no-fail-fast {{args}} || failed=$?; \
+        cargo test --manifest-path {{example_in_process}} --target-dir target --no-fail-fast {{args}} || failed=$?; \
+        exit $failed
 
 # Every test that encrypts, with `ring` in place of the default crypto provider and the other default features of
 # each crate as they are: those of `gaslightmq_tls`, of `gaslightmq_control_client`, and `control_over_https` of
@@ -123,16 +127,19 @@ test-clients *args: image
     GASLIGHTMQ_IMAGE={{gmq_image}} cargo test -p gaslightmq_test_clients --no-fail-fast {{args}}
 
 # Only the tests against real Kafka brokers, which `just test` runs too. They need Docker.
+# They are the tests `cluster`, `kafka`, `real_cluster` and `faithfulness` of these crates, in one run of cargo.
+# A run goes on after a test that failed, so one run names every test that fails.
 test-kafka *args:
-    cargo test -p gaslightmq_test_kafka --test cluster {{args}}
-    cargo test -p gaslightmq_kafka_client_native --test kafka {{args}}
-    cargo test -p gaslightmq_backend_upstream --test real_cluster {{args}}
-    cargo test -p gaslightmq_engine --test real_cluster {{args}}
-    cargo test -p gaslightmq_host --test real_cluster {{args}}
-    cargo test -p gaslightmq_control_server --test real_cluster {{args}}
-    cargo test -p gaslightmq_test --test real_cluster {{args}}
-    cargo test -p gaslightmq_test --test faithfulness {{args}}
-    cargo test -p gmq --test real_cluster {{args}}
+    cargo test --no-fail-fast \
+        -p gaslightmq_test_kafka \
+        -p gaslightmq_kafka_client_native \
+        -p gaslightmq_backend_upstream \
+        -p gaslightmq_engine \
+        -p gaslightmq_host \
+        -p gaslightmq_control_server \
+        -p gaslightmq_test \
+        -p gmq \
+        --test cluster --test kafka --test real_cluster --test faithfulness {{args}}
 
 # The API docs, warnings and broken links denied.
 doc:
