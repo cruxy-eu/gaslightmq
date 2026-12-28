@@ -398,6 +398,10 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A broker of Kafka takes an `OffsetCommit` and an `OffsetFetch` under the empty group ID, as the clients from before groups used it, and lets no member join under it.
   The broker does the same: the World keeps those offsets beside its groups, and the node that Kafka's hash of the empty ID picks coordinates them.
   `DescribeGroups` and `DeleteGroups`, which Kafka answers under that ID too, still refuse it with `INVALID_GROUP_ID`.
+- **A group of the consumer protocol counts its epochs as Kafka does.**
+  A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
+  When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
+  A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
 - **A call waits on the clock of the broker.**
   A Fetch waits for its minimum of bytes for as long as it says.
   A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.

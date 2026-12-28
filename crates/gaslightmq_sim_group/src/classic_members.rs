@@ -353,7 +353,7 @@ impl GroupCoordinator {
                 group.members.remove(member);
                 run.forget_member(member);
             }
-            group.bump();
+            group.bump_after_members_left();
             group.subscribed = subscribed_of(group, &topics);
             settled.groups_changed = true;
         }

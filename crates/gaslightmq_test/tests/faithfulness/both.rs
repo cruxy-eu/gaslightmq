@@ -57,6 +57,12 @@ const SHOWN_OF_A_REQUEST: usize = 400;
 /// How many lines that both answers share a deviation shows around a line that differs.
 const CONTEXT_OF_A_DIFFERENCE: usize = 2;
 
+/// The kind of the IDs that a coordinator makes up for the members of its groups.
+const MEMBER: &str = "member";
+
+/// The length of the ID of a member of the consumer protocol: a UUID as Kafka writes one, `Z2FzbGlnaHRtcS10ZXN0MQ`.
+const KAFKA_UUID_LEN: usize = 22;
+
 /// What two clusters that agree may still answer differently, by the name of the field that holds it:
 /// where they are, what they made up, and when.
 const DIFFERS: [(&str, Differs); 11] = [
@@ -65,9 +71,9 @@ const DIFFERS: [(&str, Differs); 11] = [
     ("client_host", Differs::Address),
     ("cluster_id", Differs::MadeUp("cluster")),
     ("producer_id", Differs::MadeUp("producer")),
-    ("member_id", Differs::MadeUp("member")),
+    ("member_id", Differs::MadeUp(MEMBER)),
     // The leader of a classic group, in the answer to `JoinGroup`: a member ID.
-    ("leader", Differs::MadeUp("member")),
+    ("leader", Differs::MadeUp(MEMBER)),
     // A real cluster names any of its live brokers as the controller, and another one each time.
     ("controller_id", Differs::AnyBroker),
     // The offset of the metadata log at which the features of a cluster were last finalized.
@@ -834,7 +840,8 @@ impl Cluster {
                 .filter(|(name, _)| is_field_name(name));
             let differs = field.and_then(|(name, _)| DIFFERS.iter().find(|(field, _)| *field == name));
             let (Some((name, first)), Some((_, differs))) = (field, differs) else {
-                let _ = writeln!(out, "{}", self.without_uuids(line, "id"));
+                let line = self.without_uuids(line, "id");
+                let _ = writeln!(out, "{}", self.without_members_named_before(&line));
                 continue;
             };
             // A value that takes several lines ends on the first line that is as far left as its field.
@@ -894,6 +901,21 @@ impl Cluster {
                     out.extend(characters.next());
                     rest = characters.as_str();
                 }
+            }
+        }
+        out
+    }
+
+    /// `line` with the placeholder of every member that the cluster named before by an ID of the consumer protocol.
+    ///
+    /// A coordinator writes the ID of a member into the words of an error, and before a consumer brings its own ID
+    /// the coordinator makes it up.
+    fn without_members_named_before(&self, line: &str) -> String {
+        let mut out = line.to_owned();
+        for ((kind, id), number) in &self.made_up {
+            let id = id.trim_matches('"');
+            if *kind == MEMBER && id.len() == KAFKA_UUID_LEN && out.contains(id) {
+                out = out.replace(id, &format!("<{MEMBER} {number}>"));
             }
         }
         out

@@ -181,7 +181,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
     );
     let joined: ConsumerGroupHeartbeatResponse = response_of(&outputs, first_join)?.body()?;
     assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
-    assert_eq!(joined.member_epoch, 1);
+    assert_eq!(joined.member_epoch, 2);
     assert_eq!(assigned(&joined), Some(vec![0, 1, 2, 3]));
     assert!(changed(&outputs), "the group changed: {outputs:?}");
 
@@ -192,7 +192,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
         Request::new(HEARTBEAT_V1, 2, Some("consumer-2"), &join(SECOND_MEMBER))?,
     );
     let second: ConsumerGroupHeartbeatResponse = response_of(&outputs, second_join)?.body()?;
-    assert_eq!((second.member_epoch, assigned(&second)), (2, Some(vec![])));
+    assert_eq!((second.member_epoch, assigned(&second)), (3, Some(vec![])));
     let (revoke, outputs) = ask(
         &mut broker,
         FIRST_CONSUMER,
@@ -200,32 +200,32 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
             HEARTBEAT_V1,
             3,
             Some("consumer-1"),
-            &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
+            &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?,
         )?,
     );
     let first: ConsumerGroupHeartbeatResponse = response_of(&outputs, revoke)?.body()?;
-    assert_eq!((first.member_epoch, assigned(&first)), (1, Some(vec![0, 1])));
+    assert_eq!((first.member_epoch, assigned(&first)), (2, Some(vec![0, 1])));
     let (revoked, outputs) = ask(
         &mut broker,
         FIRST_CONSUMER,
-        Request::new(HEARTBEAT_V1, 4, Some("consumer-1"), &beat(FIRST_MEMBER, 1, &[0, 1])?)?,
+        Request::new(HEARTBEAT_V1, 4, Some("consumer-1"), &beat(FIRST_MEMBER, 2, &[0, 1])?)?,
     );
     let first: ConsumerGroupHeartbeatResponse = response_of(&outputs, revoked)?.body()?;
-    assert_eq!(first.member_epoch, 2);
+    assert_eq!(first.member_epoch, 3);
     let (taken, outputs) = ask(
         &mut broker,
         SECOND_CONSUMER,
-        Request::new(HEARTBEAT_V1, 3, Some("consumer-2"), &beat(SECOND_MEMBER, 2, &[])?)?,
+        Request::new(HEARTBEAT_V1, 3, Some("consumer-2"), &beat(SECOND_MEMBER, 3, &[])?)?,
     );
     let second: ConsumerGroupHeartbeatResponse = response_of(&outputs, taken)?.body()?;
-    assert_eq!((second.member_epoch, assigned(&second)), (2, Some(vec![2, 3])));
+    assert_eq!((second.member_epoch, assigned(&second)), (3, Some(vec![2, 3])));
 
     // The second member stops; the first goes on. A step of the clock past the session of the second fences it.
     broker.step(SESSION_TIMEOUT.saturating_sub(Duration::from_secs(5)));
     let (alive, outputs) = ask(
         &mut broker,
         FIRST_CONSUMER,
-        Request::new(HEARTBEAT_V1, 5, Some("consumer-1"), &beat(FIRST_MEMBER, 2, &[0, 1])?)?,
+        Request::new(HEARTBEAT_V1, 5, Some("consumer-1"), &beat(FIRST_MEMBER, 3, &[0, 1])?)?,
     );
     let first: ConsumerGroupHeartbeatResponse = response_of(&outputs, alive)?.body()?;
     assert_eq!(first.error_code, ErrorCode::to_wire(None));
@@ -245,7 +245,7 @@ fn two_members_share_the_partitions_one_times_out_and_the_group_is_deleted() -> 
     );
     let described: ConsumerGroupDescribeResponse = response_of(&outputs, describe)?.body()?;
     let group = &described.groups[0];
-    assert_eq!(group.group_epoch, 3);
+    assert_eq!(group.group_epoch, 4);
     assert_eq!(group.group_state.as_str(), "Assigning");
     assert_eq!(
         group
@@ -305,7 +305,7 @@ fn a_heartbeat_to_a_coordinator_that_moved_hears_not_coordinator() -> anyhow::Re
             HEARTBEAT_V1,
             3,
             Some("consumer-1"),
-            &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
+            &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?,
         )?,
     )));
     let moved: ConsumerGroupHeartbeatResponse = response_of(&outputs, beat_call)?.body()?;
@@ -322,9 +322,9 @@ fn run() -> anyhow::Result<Vec<String>> {
     let requests = [
         (FIRST_CONSUMER, join(FIRST_MEMBER)),
         (SECOND_CONSUMER, join(SECOND_MEMBER)),
-        (FIRST_CONSUMER, beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?),
-        (FIRST_CONSUMER, beat(FIRST_MEMBER, 1, &[0, 1])?),
-        (SECOND_CONSUMER, beat(SECOND_MEMBER, 2, &[])?),
+        (FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?),
+        (FIRST_CONSUMER, beat(FIRST_MEMBER, 2, &[0, 1])?),
+        (SECOND_CONSUMER, beat(SECOND_MEMBER, 3, &[])?),
     ];
     let mut record = |outputs: &Outputs| {
         for output in outputs {
@@ -416,7 +416,7 @@ fn a_classic_member_joins_a_consumer_group_and_is_answered_at_once() -> anyhow::
     let joined: JoinGroupResponse = response_of(&outputs, joined_call)?.body()?;
     assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
     assert_eq!(
-        joined.generation_id, 2,
+        joined.generation_id, 3,
         "the epoch that the group took for the classic member"
     );
     assert!(changed(&outputs));

@@ -6,9 +6,7 @@ use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions as OwnedTopic;
 use gaslightmq_wire::messages::consumer_group_heartbeat_response::{Assignment as WireAssignment, TopicPartitions};
 use gaslightmq_wire::messages::{ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse};
-use gaslightmq_world::{
-    Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, GroupMembers, World,
-};
+use gaslightmq_world::{Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, World};
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
@@ -133,7 +131,7 @@ impl GroupCoordinator {
         if joining {
             self.upgrade(world, id, arrived.node, arrived.at, settled)?;
         }
-        let missing = not_found(world, id);
+        let missing = not_found(world, id, false);
         let found = world.group_mut(id).and_then(|group| {
             if joining {
                 group.consumer_or_insert()
@@ -260,7 +258,7 @@ impl GroupCoordinator {
         instance: Option<GroupInstanceId>,
         settled: &mut Settled,
     ) -> Result<(), Refusal> {
-        let missing = not_found(world, id);
+        let missing = not_found(world, id, true);
         let Some(group) = world.group_mut(id).and_then(Group::consumer_mut) else {
             return Err(missing);
         };
@@ -513,10 +511,16 @@ fn wire_assignment(assignment: &Assignment) -> WireAssignment {
 }
 
 /// The refusal of a heartbeat that names a group of the consumer protocol that is not there.
-fn not_found(world: &World, id: &GroupId) -> Refusal {
-    let message = match world.group(id).and_then(Group::members) {
-        Some(GroupMembers::Classic(_)) => format!("Group {id} is not a consumer group."),
-        _ => format!("Consumer group {id} not found."),
+///
+/// Kafka words a group that is not there at all in two ways: `Consumer group X not found.` to a member that sends a
+/// heartbeat, and `Group X not found.` to one that leaves.
+fn not_found(world: &World, id: &GroupId, leaving: bool) -> Refusal {
+    let message = if world.group(id).is_some_and(Group::exists) {
+        format!("Group {id} is not a consumer group.")
+    } else if leaving {
+        format!("Group {id} not found.")
+    } else {
+        format!("Consumer group {id} not found.")
     };
     Refusal::with(ErrorCode::GROUP_ID_NOT_FOUND, message)
 }

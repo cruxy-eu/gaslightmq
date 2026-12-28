@@ -400,19 +400,35 @@ impl ConsumerGroupState {
 }
 
 /// The members of a group of the consumer protocol, its epoch and its target assignment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerGroup {
     /// The epoch of the group. It is one higher whenever the members, their subscriptions or the partitions of the
-    /// topics that they subscribe to change.
+    /// topics that they subscribe to change. A new group is at [`ConsumerGroup::FIRST_EPOCH`].
     pub epoch: GroupEpoch,
-    /// The epoch of the group for which the target assignment was computed.
+    /// The epoch of the group for which the target assignment was computed. A group without members has nothing
+    /// to assign, so its target assignment is the one of its epoch: when it is new, and when its last member left.
     pub assignment_epoch: GroupEpoch,
     pub members: BTreeMap<MemberId, ConsumerMember>,
     /// The topics that the members subscribe to, by name, as the World had them when the group took its epoch.
     pub subscribed: BTreeMap<TopicName, SubscribedTopic>,
 }
 
+impl Default for ConsumerGroup {
+    /// A new group, without members: at the first epoch, with the target assignment of that epoch.
+    fn default() -> Self {
+        Self {
+            epoch: Self::FIRST_EPOCH,
+            assignment_epoch: Self::FIRST_EPOCH,
+            members: BTreeMap::new(),
+            subscribed: BTreeMap::new(),
+        }
+    }
+}
+
 impl ConsumerGroup {
+    /// The epoch of a new group, as Kafka starts one: the first member that joins brings it to the epoch after.
+    pub const FIRST_EPOCH: GroupEpoch = GroupEpoch(1);
+
     /// Where the group stands.
     pub fn state(&self) -> ConsumerGroupState {
         if self.members.is_empty() {
@@ -469,6 +485,17 @@ impl ConsumerGroup {
     /// The epoch after the current one.
     pub fn bump(&mut self) {
         self.epoch = GroupEpoch(self.epoch.0.saturating_add(1));
+    }
+
+    /// The epoch after the current one, once members left the group.
+    ///
+    /// As in Kafka, a group that they left empty has the target assignment of its new epoch at once: nothing is left
+    /// to assign.
+    pub fn bump_after_members_left(&mut self) {
+        self.bump();
+        if self.members.is_empty() {
+            self.assignment_epoch = self.epoch;
+        }
     }
 }
 
