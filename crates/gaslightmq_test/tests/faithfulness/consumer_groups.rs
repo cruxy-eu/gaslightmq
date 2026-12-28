@@ -98,6 +98,7 @@ async fn a_consumer_joins_heartbeats_and_leaves_a_consumer_group_as_in_kafka_at_
     let commit = *both.versions_of::<OffsetCommitRequest>()?.end();
     let fetch = *both.versions_of::<OffsetFetchRequest>()?.end();
     let delete = *both.versions_of::<DeleteGroupsRequest>()?.end();
+    let orders = both.topic(ORDERS).await?;
 
     for version in both.versions_of::<ConsumerGroupHeartbeatRequest>()? {
         let describe = both.version_beside::<ConsumerGroupDescribeRequest>(version)?;
@@ -130,23 +131,26 @@ async fn a_consumer_joins_heartbeats_and_leaves_a_consumer_group_as_in_kafka_at_
         .await;
 
         // A member commits at its epoch, and at no other.
-        both.ask_with(commit, &member, |member| {
-            OffsetCommit::of(commit, &member.committing(), ORDERS, FIRST_PARTITION, READ_UP_TO, NOTE)
+        let committing = member.as_ref().zip(orders.as_ref());
+        both.ask_with(commit, &committing, |(member, orders)| {
+            OffsetCommit::of(commit, &member.committing(), orders, FIRST_PARTITION, READ_UP_TO, NOTE)
         })
         .await;
-        both.ask_with(commit, &member, |member| {
+        both.ask_with(commit, &committing, |(member, orders)| {
             OffsetCommit::of(
                 commit,
                 &member.at_an_epoch_from_the_future().committing(),
-                ORDERS,
+                orders,
                 FIRST_PARTITION,
                 READ_UP_TO,
                 NOTE,
             )
         })
         .await;
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
 
         // What a coordinator refuses of a member: an epoch that it did not give, and a member that it does not have.
         both.ask_with(version, &member, |member| {
@@ -165,8 +169,10 @@ async fn a_consumer_joins_heartbeats_and_leaves_a_consumer_group_as_in_kafka_at_
         // The member is gone, and its group is empty, with the offset that it committed.
         both.ask_with(version, &member, ConsumerGroupHeartbeat::of).await;
         both.ask(describe, &ConsumerGroupDescribe::of(&[&group])).await;
-        both.ask(fetch, &OffsetFetch::of(fetch, &[&group], ORDERS, &EVERY_PARTITION))
-            .await;
+        both.ask_with(fetch, &orders, |orders| {
+            OffsetFetch::of(fetch, &[&group], orders, &EVERY_PARTITION)
+        })
+        .await;
         both.ask(delete, &DeleteGroups::of(&[&group])).await;
         both.ask(describe, &ConsumerGroupDescribe::of(&[&group])).await;
     }

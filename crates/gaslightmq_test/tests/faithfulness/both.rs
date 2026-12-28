@@ -129,6 +129,15 @@ impl<T> Each<T> {
             gaslight: &self.gaslight,
         }
     }
+
+    /// What each cluster has of two things: of this one, and of `other`. For a request that names two things that
+    /// each cluster made up, such as a member and the ID of a topic.
+    pub fn zip<U>(self, other: Each<U>) -> Each<(T, U)> {
+        Each {
+            kafka: (self.kafka, other.kafka),
+            gaslight: (self.gaslight, other.gaslight),
+        }
+    }
 }
 
 impl<T> Each<Option<T>> {

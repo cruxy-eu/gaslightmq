@@ -162,14 +162,18 @@ pub fn delete_records(_version: i16) -> DeleteRecordsRequest {
     DeleteRecordsRequest::default().with_topics(topics.to_vec())
 }
 
-pub fn offset_commit(_version: i16) -> OffsetCommitRequest {
+/// An `OffsetCommit` that names topics by ID since version 10.
+pub fn offset_commit(version: i16) -> OffsetCommitRequest {
     let topics = PARTITIONS.map(|(name, indexes)| {
         let partitions = indexes
             .iter()
             .map(|index| OffsetCommitRequestPartition::default().with_partition_index(*index));
-        OffsetCommitRequestTopic::default()
-            .with_name(wire_name(name))
-            .with_partitions(partitions.collect())
+        let topic = OffsetCommitRequestTopic::default().with_partitions(partitions.collect());
+        if version >= 10 {
+            topic.with_topic_id(wire_id(name))
+        } else {
+            topic.with_name(wire_name(name))
+        }
     });
     OffsetCommitRequest::default()
         .with_group_id(text("analytics-etl").into())
@@ -177,12 +181,16 @@ pub fn offset_commit(_version: i16) -> OffsetCommitRequest {
 }
 
 /// An `OffsetFetch` for one group, which is one of several groups since version 8.
+/// It names topics by ID since version 10.
 pub fn offset_fetch(version: i16) -> OffsetFetchRequest {
     if version >= 8 {
         let topics = PARTITIONS.map(|(name, indexes)| {
-            OffsetFetchRequestTopics::default()
-                .with_name(wire_name(name))
-                .with_partition_indexes(indexes.to_vec())
+            let topic = OffsetFetchRequestTopics::default().with_partition_indexes(indexes.to_vec());
+            if version >= 10 {
+                topic.with_topic_id(wire_id(name))
+            } else {
+                topic.with_name(wire_name(name))
+            }
         });
         let group = OffsetFetchRequestGroup::default()
             .with_group_id(text("analytics-etl").into())
@@ -214,14 +222,18 @@ pub fn offset_delete(_version: i16) -> OffsetDeleteRequest {
         .with_topics(topics.to_vec())
 }
 
-pub fn txn_offset_commit(_version: i16) -> TxnOffsetCommitRequest {
+/// A `TxnOffsetCommit` that names topics by ID since version 6.
+pub fn txn_offset_commit(version: i16) -> TxnOffsetCommitRequest {
     let topics = PARTITIONS.map(|(name, indexes)| {
         let partitions = indexes
             .iter()
             .map(|index| TxnOffsetCommitRequestPartition::default().with_partition_index(*index));
-        TxnOffsetCommitRequestTopic::default()
-            .with_name(wire_name(name))
-            .with_partitions(partitions.collect())
+        let topic = TxnOffsetCommitRequestTopic::default().with_partitions(partitions.collect());
+        if version >= 6 {
+            topic.with_topic_id(wire_id(name))
+        } else {
+            topic.with_name(wire_name(name))
+        }
     });
     TxnOffsetCommitRequest::default()
         .with_transactional_id(text("payments-tx-1").into())

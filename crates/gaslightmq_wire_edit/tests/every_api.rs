@@ -39,11 +39,13 @@ use gaslightmq_wire::messages::{
     ListGroupsRequest, ListPartitionReassignmentsRequest, ListTransactionsRequest, PushTelemetryRequest,
     ReadShareGroupStateRequest, ReadShareGroupStateSummaryRequest, RemoveRaftVoterRequest, RenewDelegationTokenRequest,
     SaslAuthenticateRequest, SaslHandshakeRequest, ShareAcknowledgeRequest, ShareFetchRequest,
-    ShareGroupDescribeRequest, ShareGroupHeartbeatRequest, SyncGroupRequest, UnregisterBrokerRequest,
-    UpdateFeaturesRequest, UpdateRaftVoterRequest, VoteRequest, WriteShareGroupStateRequest, WriteTxnMarkersRequest,
-    alter_configs_request, delete_share_group_state_request, describe_producers_request,
-    describe_topic_partitions_request, incremental_alter_configs_request, initialize_share_group_state_request,
-    read_share_group_state_request, read_share_group_state_summary_request, write_share_group_state_request,
+    ShareGroupDescribeRequest, ShareGroupHeartbeatRequest, StreamsGroupDescribeRequest, StreamsGroupHeartbeatRequest,
+    StreamsGroupTopologyDescriptionUpdateRequest, SyncGroupRequest, UnregisterBrokerRequest,
+    UnregisterControllerRequest, UpdateFeaturesRequest, UpdateRaftVoterRequest, VoteRequest,
+    WriteShareGroupStateRequest, WriteTxnMarkersRequest, alter_configs_request, delete_share_group_state_request,
+    describe_producers_request, describe_topic_partitions_request, incremental_alter_configs_request,
+    initialize_share_group_state_request, read_share_group_state_request, read_share_group_state_summary_request,
+    write_share_group_state_request,
 };
 use gaslightmq_wire::protocol::Request as KafkaRequest;
 use gaslightmq_wire::{ApiKey, Request, Response};
@@ -167,6 +169,9 @@ fn check_the_apis_that_ask_for_groups_and_transactions(checked: &mut Vec<ApiKey>
     check(checked, ApiKey::DescribeShareGroupOffsets, |_| {
         let asked = DescribeShareGroupOffsetsRequestGroup::default().with_group_id(group());
         DescribeShareGroupOffsetsRequest::default().with_groups(vec![asked])
+    });
+    check(checked, ApiKey::StreamsGroupDescribe, |_| {
+        StreamsGroupDescribeRequest::default().with_group_ids(vec![group()])
     });
     check(checked, ApiKey::WriteTxnMarkers, |_| {
         let topic = WritableTxnMarkerTopic::default()
@@ -315,6 +320,9 @@ fn check_the_apis_that_fail_in_the_response_itself(checked: &mut Vec<ApiKey>) {
         UpdateRaftVoter => UpdateRaftVoterRequest,
         AlterShareGroupOffsets => AlterShareGroupOffsetsRequest,
         DeleteShareGroupOffsets => DeleteShareGroupOffsetsRequest,
+        StreamsGroupHeartbeat => StreamsGroupHeartbeatRequest,
+        StreamsGroupTopologyDescriptionUpdate => StreamsGroupTopologyDescriptionUpdateRequest,
+        UnregisterController => UnregisterControllerRequest,
     );
 }
 

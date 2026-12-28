@@ -69,6 +69,11 @@ impl KnownTopic {
         self.0.name.as_ref().map_or("", |name| name.as_str())
     }
 
+    /// The ID that the cluster gave the topic, as text.
+    pub fn id(&self) -> String {
+        self.0.topic_id.to_string()
+    }
+
     /// The topic `name`, as `metadata` of the cluster describes it.
     ///
     /// # Errors
@@ -102,6 +107,22 @@ impl ApiVersions {
         ApiVersionsRequest::default()
             .with_client_software_name(text(software))
             .with_client_software_version(text(software_version))
+    }
+}
+
+impl ApiVersions {
+    /// The first version in which a client names the cluster and the node that it expects to talk to.
+    pub const EXPECTS_A_NODE: i16 = 5;
+    /// The node ID of a client that expects no node.
+    pub const NO_NODE: i32 = -1;
+
+    /// Asked by a client that expects the cluster with the ID `cluster` and its node `node`: from
+    /// [`EXPECTS_A_NODE`](Self::EXPECTS_A_NODE) on. No cluster, or [`NO_NODE`](Self::NO_NODE), for a client that
+    /// leaves one of the two out.
+    pub fn expecting(version: i16, cluster: Option<&str>, node: i32) -> ApiVersionsRequest {
+        Self::asked_by(version, "gaslightmq-test", "1.0.0")
+            .with_cluster_id(cluster.map(text))
+            .with_node_id(node)
     }
 }
 
@@ -623,6 +644,10 @@ impl ListOffsets {
     /// it.
     pub const EARLIEST_LOCAL: i64 = -4;
     pub const ASKS_FOR_THE_EARLIEST_LOCAL: i16 = 8;
+    /// The timestamp that asks for the first offset that waits for its upload to tiered storage, and the first
+    /// version that knows it.
+    pub const EARLIEST_PENDING_UPLOAD: i64 = -6;
+    pub const ASKS_FOR_THE_EARLIEST_PENDING_UPLOAD: i16 = 11;
     /// The timestamp that asks for the last offset in tiered storage, and the first version that knows it.
     pub const LATEST_TIERED: i64 = -5;
     pub const ASKS_FOR_THE_LATEST_TIERED: i16 = 9;
@@ -1007,6 +1032,8 @@ pub struct OffsetCommit;
 impl OffsetCommit {
     /// The first version in which a consumer says which leader epoch its offset was read at.
     const NAMES_THE_LEADER_EPOCH: i16 = 6;
+    /// The first version in which a consumer names a topic by its ID, and no longer by its name.
+    pub const NAMES_A_TOPIC_BY_ID: i16 = 10;
     /// More bytes of metadata than a broker keeps with an offset, by the default of its `offset.metadata.max.bytes`.
     pub const TOO_MUCH_METADATA: usize = 4097;
 
@@ -1014,30 +1041,54 @@ impl OffsetCommit {
     ///
     /// A consumer that commits without a group is a member with no ID and [no
     /// generation](ClassicMember::NO_GENERATION).
+    ///
+    /// The request holds the name of the topic and the ID that the cluster gave it: a client writes the name up to
+    /// version 9, and the ID from [`NAMES_A_TOPIC_BY_ID`](Self::NAMES_A_TOPIC_BY_ID) on.
     pub fn of(
         version: i16,
         member: &ClassicMember,
-        topic: &str,
+        topic: &KnownTopic,
         partition: i32,
         offset: i64,
         metadata: &str,
     ) -> OffsetCommitRequest {
+        Self::of_several(version, member, &[(topic, &[partition])], offset, metadata)
+    }
+
+    /// As [`of`](Self::of), for every partition of `topics`: the topics in that order, each with its partitions in
+    /// their order. A topic that comes twice is in the request twice.
+    pub fn of_several(
+        version: i16,
+        member: &ClassicMember,
+        topics: &[(&KnownTopic, &[i32])],
+        offset: i64,
+        metadata: &str,
+    ) -> OffsetCommitRequest {
         let leader_epoch = if version < Self::NAMES_THE_LEADER_EPOCH { -1 } else { 0 };
+        let topics = topics
+            .iter()
+            .map(|(topic, partitions)| {
+                let partitions = partitions
+                    .iter()
+                    .map(|partition| {
+                        OffsetCommitRequestPartition::default()
+                            .with_partition_index(*partition)
+                            .with_committed_offset(offset)
+                            .with_committed_leader_epoch(leader_epoch)
+                            .with_committed_metadata(Some(text(metadata)))
+                    })
+                    .collect();
+                OffsetCommitRequestTopic::default()
+                    .with_name(topic_name(topic.name()))
+                    .with_topic_id(topic.0.topic_id)
+                    .with_partitions(partitions)
+            })
+            .collect();
         OffsetCommitRequest::default()
             .with_group_id(group_id(&member.group))
             .with_member_id(text(&member.id))
             .with_generation_id_or_member_epoch(member.generation)
-            .with_topics(vec![
-                OffsetCommitRequestTopic::default()
-                    .with_name(topic_name(topic))
-                    .with_partitions(vec![
-                        OffsetCommitRequestPartition::default()
-                            .with_partition_index(partition)
-                            .with_committed_offset(offset)
-                            .with_committed_leader_epoch(leader_epoch)
-                            .with_committed_metadata(Some(text(metadata))),
-                    ]),
-            ])
+            .with_topics(topics)
     }
 }
 
@@ -1054,13 +1105,16 @@ impl OffsetFetch {
 
     /// The offsets that each of `groups` committed for `partitions` of `topic`. A client older than
     /// [`OF_SEVERAL_GROUPS`](Self::OF_SEVERAL_GROUPS) asks for the first group.
-    pub fn of(version: i16, groups: &[&str], topic: &str, partitions: &[i32]) -> OffsetFetchRequest {
+    ///
+    /// The request holds the name of the topic and the ID that the cluster gave it: a client writes the name up to
+    /// version 9, and the ID from [`OffsetCommit::NAMES_A_TOPIC_BY_ID`] on.
+    pub fn of(version: i16, groups: &[&str], topic: &KnownTopic, partitions: &[i32]) -> OffsetFetchRequest {
         if version < Self::OF_SEVERAL_GROUPS {
             return OffsetFetchRequest::default()
                 .with_group_id(group_id(groups.first().copied().unwrap_or_default()))
                 .with_topics(Some(vec![
                     OffsetFetchRequestTopic::default()
-                        .with_name(topic_name(topic))
+                        .with_name(topic_name(topic.name()))
                         .with_partition_indexes(partitions.to_vec()),
                 ]));
         }
@@ -1071,7 +1125,8 @@ impl OffsetFetch {
                     .with_group_id(group_id(group))
                     .with_topics(Some(vec![
                         OffsetFetchRequestTopics::default()
-                            .with_name(topic_name(topic))
+                            .with_name(topic_name(topic.name()))
+                            .with_topic_id(topic.0.topic_id)
                             .with_partition_indexes(partitions.to_vec()),
                     ]))
             })

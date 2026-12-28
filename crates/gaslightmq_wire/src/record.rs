@@ -260,6 +260,8 @@ fn to_kafka(
     KafkaRecord {
         transactional: false,
         control: false,
+        // Only the cleaner of a compacted log sets a delete horizon, and no producer does.
+        delete_horizon: false,
         partition_leader_epoch: leader_epoch,
         producer_id: producer.producer_id,
         producer_epoch: producer.producer_epoch,

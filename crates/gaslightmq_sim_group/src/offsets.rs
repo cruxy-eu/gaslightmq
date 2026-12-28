@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use gaslightmq_kernel::prelude::*;
-use gaslightmq_wire::messages::offset_commit_request::OffsetCommitRequestPartition;
+use gaslightmq_wire::messages::offset_commit_request::{OffsetCommitRequestPartition, OffsetCommitRequestTopic};
 use gaslightmq_wire::messages::offset_commit_response::{OffsetCommitResponsePartition, OffsetCommitResponseTopic};
+use gaslightmq_wire::messages::offset_fetch_request::OffsetFetchRequestGroup;
 use gaslightmq_wire::messages::offset_fetch_response::{
     OffsetFetchResponseGroup, OffsetFetchResponsePartition, OffsetFetchResponsePartitions, OffsetFetchResponseTopic,
     OffsetFetchResponseTopics,
@@ -13,7 +14,7 @@ use gaslightmq_wire::messages::{
     OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest, OffsetFetchResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
-use gaslightmq_world::{ClassicGroupState, CommittedOffset, ConsumerGroup, Group, GroupMembers, World};
+use gaslightmq_world::{ClassicGroupState, CommittedOffset, ConsumerGroup, Group, GroupMembers, Topic, World};
 
 use crate::arrived::Arrived;
 use crate::consumer_heartbeat::wire_epoch;
@@ -28,37 +29,92 @@ impl GroupCoordinator {
     /// commits with generation `-1` and no member ID while the group has no members.
     /// A commit of a group that never existed with a generation is `ILLEGAL_GENERATION`, and from version 9
     /// `GROUP_ID_NOT_FOUND`. A partition that the World does not have is `UNKNOWN_TOPIC_OR_PARTITION`.
+    /// From version 10 a request names its topics by their IDs, and an ID that no topic has is `UNKNOWN_TOPIC_ID`.
+    ///
+    /// A broker of Kafka refuses the partitions that it does not have itself, and asks its coordinator about the rest.
+    /// So the answer names a topic once, with its refused partitions first. With nothing refused the answer is the one
+    /// of the coordinator, which names a topic as often as the request does. With nothing left the coordinator is not
+    /// asked: no group comes of the commit, and the session of its member stays as it was.
     pub fn commit_offsets(
         &mut self,
         world: &mut World,
         arrived: &Arrived,
         request: &OffsetCommitRequest,
     ) -> OffsetCommitResponse {
+        let by_id = arrived.version >= TOPICS_BY_ID_FROM;
+        // A broker of Kafka answers what it refuses itself, and asks the coordinator about the partitions that are
+        // left, topic by topic of the request.
+        let mut refused = Vec::new();
+        let mut left = Vec::new();
+        for topic in &request.topics {
+            let named = if by_id {
+                topic_with_id(world, topic.topic_id.into_bytes())
+            } else {
+                TopicName::new(topic.name.as_str())
+                    .ok()
+                    .filter(|name| world.topic(name).is_some())
+            };
+            let Some(name) = named else {
+                let no_topic = if by_id {
+                    ErrorCode::UNKNOWN_TOPIC_ID
+                } else {
+                    ErrorCode::UNKNOWN_TOPIC_OR_PARTITION
+                };
+                // The topic is in the answer even when the request names no partition of it.
+                let answered = answered_topic(&mut refused, by_id, topic);
+                for partition in &topic.partitions {
+                    answered
+                        .partitions
+                        .push(answered_partition(partition.partition_index, Some(no_topic)));
+                }
+                continue;
+            };
+            let mut known = Vec::new();
+            for partition in &topic.partitions {
+                let in_the_world = PartitionNumber::try_from(partition.partition_index)
+                    .is_ok_and(|number| world.partition(&name.partition(number)).is_some());
+                if in_the_world {
+                    known.push(partition);
+                } else {
+                    answered_topic(&mut refused, by_id, topic)
+                        .partitions
+                        .push(answered_partition(
+                            partition.partition_index,
+                            Some(ErrorCode::UNKNOWN_TOPIC_OR_PARTITION),
+                        ));
+                }
+            }
+            if !known.is_empty() {
+                left.push((topic, name, known));
+            }
+        }
+        // With nothing left, a broker of Kafka never asks the coordinator: the group stays as it was, and so does the
+        // session of its member.
+        if left.is_empty() {
+            return OffsetCommitResponse::default().with_topics(refused);
+        }
+
         let allowed = self.may_commit(world, arrived, request);
-        let topics = request
-            .topics
-            .iter()
-            .map(|topic| {
-                let partitions = topic
-                    .partitions
-                    .iter()
-                    .map(|partition| {
-                        let index = partition.partition_index;
-                        let error = match &allowed {
-                            Ok(id) => commit(world, id, &topic.name, arrived.version, partition).err(),
-                            Err(error) => Some(*error),
-                        };
-                        OffsetCommitResponsePartition::default()
-                            .with_partition_index(index)
-                            .with_error_code(code(error))
-                    })
-                    .collect();
+        let mut committed = Vec::with_capacity(left.len());
+        for (topic, name, partitions) in left {
+            let partitions = partitions
+                .into_iter()
+                .map(|partition| {
+                    let error = match &allowed {
+                        Ok(id) => commit(world, id, name.as_str(), arrived.version, partition).err(),
+                        Err(error) => Some(*error),
+                    };
+                    answered_partition(partition.partition_index, error)
+                })
+                .collect();
+            committed.push(
                 OffsetCommitResponseTopic::default()
                     .with_name(topic.name.clone())
-                    .with_partitions(partitions)
-            })
-            .collect();
-        OffsetCommitResponse::default().with_topics(topics)
+                    .with_topic_id(topic.topic_id)
+                    .with_partitions(partitions),
+            );
+        }
+        OffsetCommitResponse::default().with_topics(merged(by_id, refused, committed))
     }
 
     /// The group, when the request may commit its offsets: Kafka's `validateOffsetCommit`.
@@ -100,23 +156,29 @@ impl GroupCoordinator {
         let Some(classic) = classic else {
             return Err(ErrorCode::UNKNOWN_MEMBER_ID);
         };
-        if asked >= 0 || member.is_some() || instance.is_some() {
+        let committing = if asked >= 0 || member.is_some() || instance.is_some() {
             let member = member.ok_or(ErrorCode::UNKNOWN_MEMBER_ID)?;
             known_member(classic, &member, instance.as_ref())?;
             if generation(classic.generation) != asked {
                 return Err(ErrorCode::ILLEGAL_GENERATION);
             }
-            if let Some(run) = self.groups.get_mut(&id)
-                && run.hosted_on.is_some()
-                && let Some(known) = classic.members.get(&member)
-            {
-                run.sessions.insert(member, arrived.at + known.session_timeout);
-            }
-        } else if !empty {
+            Some(member)
+        } else if empty {
+            None
+        } else {
             return Err(ErrorCode::UNKNOWN_MEMBER_ID);
-        }
+        };
         if classic.state == ClassicGroupState::CompletingRebalance {
             return Err(ErrorCode::REBALANCE_IN_PROGRESS);
+        }
+        // A commit that the coordinator takes keeps the session of its member, as a heartbeat does. One that it
+        // refuses does not.
+        if let Some(member) = committing
+            && let Some(run) = self.groups.get_mut(&id)
+            && run.hosted_on.is_some()
+            && let Some(known) = classic.members.get(&member)
+        {
+            run.sessions.insert(member, arrived.at + known.session_timeout);
         }
         Ok(id)
     }
@@ -126,6 +188,8 @@ impl GroupCoordinator {
     ///
     /// Up to version 7 the request asks about one group, and from version 8 about several,
     /// each answered on its own: a group that this node does not coordinate is `NOT_COORDINATOR`.
+    /// From version 10 a request names its topics by their IDs, and the answer does too: an ID that no topic has is
+    /// `UNKNOWN_TOPIC_ID`, behind the topics that the group was asked about by an ID that one has.
     pub fn fetch_offsets(
         &self,
         world: &mut World,
@@ -137,45 +201,7 @@ impl GroupCoordinator {
             let groups = request
                 .groups
                 .iter()
-                .map(|asked| {
-                    let topics = asked.topics.as_ref().map(|topics| {
-                        topics
-                            .iter()
-                            .map(|topic| (topic.name.clone(), topic.partition_indexes.clone()))
-                            .collect()
-                    });
-                    let member = asked.member_id.as_deref();
-                    let fetched = fetched(world, arrived.node, &asked.group_id, topics).and_then(|topics| {
-                        consumer_may_fetch(world, &asked.group_id, member, asked.member_epoch).map(|()| topics)
-                    });
-                    let (error, topics) = match fetched {
-                        Ok(topics) => (None, topics),
-                        Err(error) => (Some(error), Vec::new()),
-                    };
-                    let topics = topics
-                        .into_iter()
-                        .map(|TopicOffsets { name, partitions }| {
-                            let partitions = partitions
-                                .into_iter()
-                                .map(|(partition, committed)| {
-                                    let (offset, epoch, metadata) = fetched_fields(version, committed);
-                                    OffsetFetchResponsePartitions::default()
-                                        .with_partition_index(partition)
-                                        .with_committed_offset(offset)
-                                        .with_committed_leader_epoch(epoch)
-                                        .with_metadata(Some(metadata))
-                                })
-                                .collect();
-                            OffsetFetchResponseTopics::default()
-                                .with_name(name)
-                                .with_partitions(partitions)
-                        })
-                        .collect();
-                    OffsetFetchResponseGroup::default()
-                        .with_group_id(asked.group_id.clone())
-                        .with_topics(topics)
-                        .with_error_code(code(error))
-                })
+                .map(|asked| offsets_of_group(world, arrived, asked))
                 .collect();
             return OffsetFetchResponse::default().with_groups(groups);
         }
@@ -235,6 +261,167 @@ impl GroupCoordinator {
             .with_topics(topics)
             .with_error_code(code(error))
     }
+}
+
+/// The first version of `OffsetCommit` and of `OffsetFetch` that names a topic by its ID, and no longer by its name.
+const TOPICS_BY_ID_FROM: i16 = 10;
+
+/// The topic of the World with this ID, or `None` when the World has none.
+fn topic_with_id(world: &World, id: [u8; 16]) -> Option<TopicName> {
+    world
+        .topics()
+        .iter()
+        .find(|(_, topic)| *topic.id().as_bytes() == id)
+        .map(|(name, _)| name.clone())
+}
+
+/// The topic of an answer to `OffsetCommit` that answers `topic` of the request: the one among `answered`, or a new
+/// one behind them. From [`TOPICS_BY_ID_FROM`] a topic is the same by its ID, and before that by its name.
+fn answered_topic<'a>(
+    answered: &'a mut Vec<OffsetCommitResponseTopic>,
+    by_id: bool,
+    topic: &OffsetCommitRequestTopic,
+) -> &'a mut OffsetCommitResponseTopic {
+    let same = |known: &OffsetCommitResponseTopic| {
+        if by_id {
+            known.topic_id == topic.topic_id
+        } else {
+            known.name == topic.name
+        }
+    };
+    let at = answered.iter().position(same).unwrap_or_else(|| {
+        answered.push(
+            OffsetCommitResponseTopic::default()
+                .with_name(topic.name.clone())
+                .with_topic_id(topic.topic_id),
+        );
+        answered.len() - 1
+    });
+    &mut answered[at]
+}
+
+/// What an answer to `OffsetCommit` says of one partition.
+fn answered_partition(partition: i32, error: Option<ErrorCode>) -> OffsetCommitResponsePartition {
+    OffsetCommitResponsePartition::default()
+        .with_partition_index(partition)
+        .with_error_code(code(error))
+}
+
+/// The topics of an answer to `OffsetCommit`: what the broker `refused` itself, and what the coordinator `committed`
+/// or refused.
+///
+/// As a broker of Kafka does, an answer with nothing refused is the one of the coordinator, which names a topic as
+/// often as the request does. Any other answer names a topic once: the refused topics first, each with the partitions
+/// of the coordinator behind the refused ones, and then the topics of the coordinator alone.
+fn merged(
+    by_id: bool,
+    mut refused: Vec<OffsetCommitResponseTopic>,
+    committed: Vec<OffsetCommitResponseTopic>,
+) -> Vec<OffsetCommitResponseTopic> {
+    if refused.is_empty() {
+        return committed;
+    }
+    for topic in committed {
+        let same = |known: &OffsetCommitResponseTopic| {
+            if by_id {
+                known.topic_id == topic.topic_id
+            } else {
+                known.name == topic.name
+            }
+        };
+        match refused.iter().position(same) {
+            Some(at) => refused[at].partitions.extend(topic.partitions),
+            None => refused.push(topic),
+        }
+    }
+    refused
+}
+
+/// The answer of `OffsetFetch` for one of the groups of a request, from version 8.
+///
+/// From [`TOPICS_BY_ID_FROM`] the request names its topics by their IDs, and the answer does too.
+fn offsets_of_group(world: &mut World, arrived: &Arrived, asked: &OffsetFetchRequestGroup) -> OffsetFetchResponseGroup {
+    let version = arrived.version;
+    let by_id = version >= TOPICS_BY_ID_FROM;
+    // A topic that the request names by an ID that no topic has is answered behind the others.
+    let mut unknown = Vec::new();
+    let topics = asked.topics.as_ref().map(|topics| {
+        let mut named = Vec::new();
+        for topic in topics {
+            let name = if by_id {
+                topic_with_id(world, topic.topic_id.into_bytes()).map(|name| WireTopicName(text(name.as_str())))
+            } else {
+                Some(topic.name.clone())
+            };
+            match name {
+                Some(name) => named.push((name, topic.partition_indexes.clone())),
+                None => unknown.push(topic),
+            }
+        }
+        named
+    });
+    let member = asked.member_id.as_deref();
+    let fetched = fetched(world, arrived.node, &asked.group_id, topics)
+        .and_then(|topics| consumer_may_fetch(world, &asked.group_id, member, asked.member_epoch).map(|()| topics));
+    let (error, topics) = match fetched {
+        Ok(topics) => (None, topics),
+        Err(error) => (Some(error), Vec::new()),
+    };
+    let mut answered: Vec<OffsetFetchResponseTopics> = topics
+        .into_iter()
+        .filter_map(|TopicOffsets { name, partitions }| {
+            let partitions = partitions
+                .into_iter()
+                .map(|(partition, committed)| {
+                    let (offset, epoch, metadata) = fetched_fields(version, committed);
+                    OffsetFetchResponsePartitions::default()
+                        .with_partition_index(partition)
+                        .with_committed_offset(offset)
+                        .with_committed_leader_epoch(epoch)
+                        .with_metadata(Some(metadata))
+                })
+                .collect();
+            if !by_id {
+                return Some(
+                    OffsetFetchResponseTopics::default()
+                        .with_name(name)
+                        .with_partitions(partitions),
+                );
+            }
+            // An answer by ID has no name to fall back on: as a broker of Kafka does, it leaves out a topic whose ID
+            // it cannot tell, and never writes the ID of no topic.
+            let id = TopicName::new(name.as_str())
+                .ok()
+                .and_then(|name| world.topic(&name).map(Topic::id))?;
+            Some(
+                OffsetFetchResponseTopics::default()
+                    .with_name(name)
+                    .with_topic_id(id.as_bytes().to_vec().try_into().ok()?)
+                    .with_partitions(partitions),
+            )
+        })
+        .collect();
+    if error.is_none() {
+        answered.extend(unknown.into_iter().map(|topic| {
+            let partitions = topic
+                .partition_indexes
+                .iter()
+                .map(|partition| {
+                    OffsetFetchResponsePartitions::default()
+                        .with_partition_index(*partition)
+                        .with_committed_offset(-1)
+                        .with_error_code(code(Some(ErrorCode::UNKNOWN_TOPIC_ID)))
+                })
+                .collect();
+            OffsetFetchResponseTopics::default()
+                .with_topic_id(topic.topic_id)
+                .with_partitions(partitions)
+        }));
+    }
+    OffsetFetchResponseGroup::default()
+        .with_group_id(asked.group_id.clone())
+        .with_topics(answered)
+        .with_error_code(code(error))
 }
 
 /// The committed offsets of a group on the partitions of one topic, and `None` for a partition without one.

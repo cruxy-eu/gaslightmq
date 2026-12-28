@@ -129,7 +129,7 @@
 //!
 //! # Topic IDs
 //!
-//! Newer versions of Fetch and Produce name a topic by its ID alone.
+//! Newer versions of Produce, Fetch, `OffsetCommit`, `OffsetFetch` and `TxnOffsetCommit` name a topic by its ID alone.
 //! [`TopicNames`] maps IDs to names, and it learns them from the responses that carry both.
 //! [`EditableRequest::decode`] takes the names,
 //! so `orders.eu/3` is the same part whichever way a request names the topic.

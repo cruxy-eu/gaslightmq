@@ -14,6 +14,7 @@
 //! | [`nodes`] | What each node of several answers for a partition that it does not lead, and for a group that another node coordinates. |
 //! | [`classic_groups`] | The classic group protocol, and the offsets that a group commits. |
 //! | [`consumer_groups`] | The consumer group protocol. |
+//! | [`proxied`] | A proxy in front of a real cluster, for a client that names a topic by its ID alone. |
 //! | [`verdicts`] | The verdicts of a proxy: in front of a real cluster and in front of a broker, and over TCP. |
 //!
 //! The requests come from [`requests`]: one type for each API, which writes a request as a client of one version
@@ -29,5 +30,6 @@ mod cluster;
 mod consumer_groups;
 mod log;
 mod nodes;
+mod proxied;
 mod verdicts;
 mod versions;
