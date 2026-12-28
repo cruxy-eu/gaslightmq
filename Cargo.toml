@@ -210,6 +210,9 @@ rcgen = "0.14"
 # Only `gaslightmq_sim_group` names it: the topics that a member of the consumer protocol subscribes to with a regular
 # expression, which a broker of Kafka matches as RE2 does. This crate speaks the syntax of RE2.
 regex = "1"
+# Only `gaslightmq_sim_group` names it: how a regular expression of a subscription is broken, which the broker says in
+# the words of Kafka. It is the parser of `regex`, which names what it found as a value where `regex` has text alone.
+regex-syntax = "0.8"
 # Only `gaslightmq_recording` names it: a message of a recording is the archive of a stored type, read in place.
 # The features say the bytes that a recording holds: the lowest byte first, references of 32 bits, and every value at
 # the address that its type asks for. Another set of them is another version of the encoding.

@@ -197,12 +197,20 @@ impl<'a> Reading<'a> {
             .starting_at(world.start())
             .with_nodes(nodes.iter().copied())
             .with_configs(world.configs().clone());
+        // What a broker of Kafka requires of its properties when it starts, with every one of them set.
+        if let Err(error) = world.configs().topic_defaults.check_start() {
+            self.misfit("configs", error.to_string());
+        }
         let mut names = BTreeSet::new();
         for (index, topic) in world.topics().iter().enumerate() {
             let key = format!("topics[{index}]");
             if !names.insert(topic.name()) {
                 self.misfit(format!("{key}.name"), format!("topic {} is named twice", topic.name()));
                 continue;
+            }
+            // What Kafka refuses a new topic for when it has read every value of its properties.
+            if let Err(error) = topic.configs().check_in(world.configs()) {
+                self.misfit(format!("{key}.configs"), error.to_string());
             }
             let replication = topic
                 .replication()
@@ -530,6 +538,8 @@ impl<'a> Reading<'a> {
         match error {
             WorldStartError::NoNode | WorldStartError::DuplicateNode { .. } => "brokers".to_owned(),
             WorldStartError::DuplicateGroup { .. } => "groups".to_owned(),
+            WorldStartError::InvalidTopicDefaults { .. } => "configs".to_owned(),
+            WorldStartError::InvalidTopicConfigs { topic, .. } => format!("{}.configs", topic_key(topic)),
             WorldStartError::DuplicateTopic { topic }
             | WorldStartError::ReplicationAboveNodes { topic, .. }
             | WorldStartError::TooManyRecords { topic, .. } => topic_key(topic),

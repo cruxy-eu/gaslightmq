@@ -9,14 +9,14 @@ use gaslightmq_sim_group::{Arrived, GroupCoordinator};
 use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions;
 use gaslightmq_wire::messages::{
     ConsumerGroupDescribeRequest, ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse, DeleteGroupsRequest,
-    GroupId as WireGroupId, JoinGroupRequest, OffsetCommitRequest, TopicName as WireTopicName,
+    GroupId as WireGroupId, JoinGroupRequest, OffsetCommitRequest, OffsetCommitResponse, TopicName as WireTopicName,
     join_group_request::JoinGroupRequestProtocol,
     offset_commit_request::{OffsetCommitRequestPartition, OffsetCommitRequestTopic},
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_world::{
-    ClusterConfigs, ConsumerGroup, ConsumerGroupState, GroupEpoch, MemberEpoch, MigrationPolicy, TopicStart, World,
-    WorldStart,
+    ClusterConfigs, ConsumerGroup, ConsumerGroupState, Group, GroupEpoch, MemberEpoch, MigrationPolicy, TopicStart,
+    World, WorldStart,
 };
 
 const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
@@ -39,6 +39,21 @@ const ORDERS_ID: [u8; 16] = [1; 16];
 const ORDERS_PARTITIONS: u32 = 4;
 /// The `group.instance.id` of a static member.
 const STATIC_INSTANCE: &str = "payments-host-a";
+/// The epoch of a member that says it is in its group, and the one with which a member leaves.
+const IN_THE_GROUP: i32 = 1;
+const LEAVING: i32 = -1;
+/// The epochs of the group `payments`: a new group of Kafka is at epoch 1, its first member brings it to the next
+/// one, and its second member to the one after.
+const NEW_GROUP: i32 = 1;
+const WITH_ONE_MEMBER: i32 = 2;
+const WITH_TWO_MEMBERS: i32 = 3;
+/// The offsets that a member commits: one that the coordinator takes, and one that it refuses.
+const TAKEN_OFFSET: i64 = 42;
+const REFUSED_OFFSET: i64 = 43;
+/// The operations that Kafka allows on a group of a cluster without an authorizer, as the bits of `READ`, `DELETE`,
+/// `DESCRIBE`, `DESCRIBE_CONFIGS` and `ALTER_CONFIGS`, and what an answer writes where it tells none.
+const EVERY_GROUP_OPERATION: i32 = (1 << 3) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 11);
+const NO_OPERATIONS_TOLD: i32 = i32::MIN;
 
 fn text(value: &str) -> StrBytes {
     StrBytes::from_string(value.to_owned())
@@ -133,14 +148,15 @@ fn one_member_joins_and_gets_every_partition() -> anyhow::Result<()> {
     let response = joined.response;
     assert_eq!(response.error_code, ErrorCode::to_wire(None), "{response:?}");
     assert_eq!(response.member_id.as_deref(), Some(FIRST_MEMBER));
-    assert_eq!(response.member_epoch, 1);
+    // A new group of Kafka is at epoch 1, and its first member brings it to the next one.
+    assert_eq!(response.member_epoch, 2);
     assert_eq!(response.heartbeat_interval_ms, HEARTBEAT_INTERVAL_MS);
     assert_eq!(assigned(&response), Some(vec![0, 1, 2, 3]));
     assert!(joined.settled.groups_changed);
 
     let group = consumer_group(&world)?;
-    assert_eq!(group.epoch, GroupEpoch(1));
-    assert_eq!(group.assignment_epoch, GroupEpoch(1));
+    assert_eq!(group.epoch, GroupEpoch(2));
+    assert_eq!(group.assignment_epoch, GroupEpoch(2));
     assert_eq!(group.state(), ConsumerGroupState::Stable);
     assert_eq!(coordinator.waits_until(), Some(Instant::ZERO + SESSION_TIMEOUT));
     Ok(())
@@ -159,35 +175,35 @@ fn a_member_gives_up_partitions_before_another_takes_them() -> anyhow::Result<()
     };
     heartbeat(&mut world, 0, &join(FIRST_MEMBER))?;
 
-    // The second member joins: the group takes epoch 2, and the target splits the partitions.
+    // The second member joins: the group takes epoch 3, and the target splits the partitions.
     // The partitions of its target are the first member's still, so it takes the epoch and none of them.
     let second = heartbeat(&mut world, 1, &join(SECOND_MEMBER))?;
-    assert_eq!(second.member_epoch, 2);
+    assert_eq!(second.member_epoch, 3);
     assert_eq!(assigned(&second), Some(vec![]));
     assert_eq!(consumer_group(&world)?.state(), ConsumerGroupState::Reconciling);
 
-    // The first member has to give up two partitions, and stays in epoch 1 until it did.
-    let first = heartbeat(&mut world, 2, &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?)?;
-    assert_eq!(first.member_epoch, 1);
+    // The first member has to give up two partitions, and stays in epoch 2 until it did.
+    let first = heartbeat(&mut world, 2, &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?)?;
+    assert_eq!(first.member_epoch, 2);
     assert_eq!(assigned(&first), Some(vec![0, 1]));
 
     // The second member still waits for them.
-    let second = heartbeat(&mut world, 3, &beat(SECOND_MEMBER, 2, &[])?)?;
-    assert_eq!(second.member_epoch, 2);
+    let second = heartbeat(&mut world, 3, &beat(SECOND_MEMBER, 3, &[])?)?;
+    assert_eq!(second.member_epoch, 3);
     assert_eq!(assigned(&second), None);
 
-    // The first member gave them up: it takes epoch 2.
-    let first = heartbeat(&mut world, 4, &beat(FIRST_MEMBER, 1, &[0, 1])?)?;
-    assert_eq!(first.member_epoch, 2);
+    // The first member gave them up: it takes epoch 3.
+    let first = heartbeat(&mut world, 4, &beat(FIRST_MEMBER, 2, &[0, 1])?)?;
+    assert_eq!(first.member_epoch, 3);
     assert_eq!(assigned(&first), None);
 
     // Now the second member gets them.
-    let second = heartbeat(&mut world, 5, &beat(SECOND_MEMBER, 2, &[])?)?;
-    assert_eq!(second.member_epoch, 2);
+    let second = heartbeat(&mut world, 5, &beat(SECOND_MEMBER, 3, &[])?)?;
+    assert_eq!(second.member_epoch, 3);
     assert_eq!(assigned(&second), Some(vec![2, 3]));
     let group = consumer_group(&world)?;
     assert_eq!(group.state(), ConsumerGroupState::Stable);
-    assert_eq!(group.epoch, GroupEpoch(2));
+    assert_eq!(group.epoch, GroupEpoch(3));
     Ok(())
 }
 
@@ -206,7 +222,12 @@ fn a_member_whose_session_ends_leaves_the_group() -> anyhow::Result<()> {
     assert!(settled.groups_changed);
     let group = consumer_group(&world)?;
     assert!(group.members.is_empty());
-    assert_eq!(group.epoch, GroupEpoch(2));
+    assert_eq!(group.epoch, GroupEpoch(3));
+    assert_eq!(
+        group.assignment_epoch,
+        GroupEpoch(3),
+        "nothing is left to assign in a group without members"
+    );
     assert_eq!(group.state(), ConsumerGroupState::Empty);
     assert_eq!(coordinator.waits_until(), None);
 
@@ -214,7 +235,7 @@ fn a_member_whose_session_ends_leaves_the_group() -> anyhow::Result<()> {
     let late = coordinator.consumer_group_heartbeat(
         &mut world,
         &arrived_at(Instant::ZERO + SESSION_TIMEOUT)?,
-        &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
+        &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?,
     );
     assert_eq!(late.response.error_code, ErrorCode::UNKNOWN_MEMBER_ID.value());
     Ok(())
@@ -227,17 +248,17 @@ fn a_member_that_leaves_frees_its_partitions() -> anyhow::Result<()> {
     let start = arrived_at(Instant::ZERO)?;
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(SECOND_MEMBER));
-    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 1, &[0, 1])?);
+    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 2, &[0, 1])?);
 
     let left = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, -1, &[])?);
     assert_eq!(left.response.error_code, ErrorCode::to_wire(None));
     assert_eq!(left.response.member_epoch, -1);
     assert!(left.settled.groups_changed);
-    assert_eq!(consumer_group(&world)?.epoch, GroupEpoch(3));
+    assert_eq!(consumer_group(&world)?.epoch, GroupEpoch(4));
 
     // The member that stays takes the next epoch, and every partition.
-    let stays = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(SECOND_MEMBER, 2, &[])?);
-    assert_eq!(stays.response.member_epoch, 3);
+    let stays = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(SECOND_MEMBER, 3, &[])?);
+    assert_eq!(stays.response.member_epoch, 4);
     assert_eq!(assigned(&stays.response), Some(vec![0, 1, 2, 3]));
     Ok(())
 }
@@ -253,8 +274,57 @@ fn a_member_with_an_epoch_that_the_group_does_not_know_is_fenced() -> anyhow::Re
     assert_eq!(ahead.response.error_code, ErrorCode::FENCED_MEMBER_EPOCH.value());
     assert!(!ahead.settled.groups_changed);
 
-    let unknown = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(SECOND_MEMBER, 1, &[])?);
+    let unknown = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(SECOND_MEMBER, 2, &[])?);
     assert_eq!(unknown.response.error_code, ErrorCode::UNKNOWN_MEMBER_ID.value());
+    Ok(())
+}
+
+#[test]
+fn a_group_that_is_not_there_is_refused_in_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut world = orders_world()?;
+    let mut coordinator = GroupCoordinator::new();
+    let start = arrived_at(Instant::ZERO)?;
+
+    // Kafka has other words for a member that sends a heartbeat than for one that leaves.
+    for (epoch, words) in [
+        (IN_THE_GROUP, "Consumer group payments not found."),
+        (LEAVING, "Group payments not found."),
+    ] {
+        let refused = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, epoch, &[])?);
+        assert_eq!(
+            (refused.response.error_code, refused.response.error_message.as_deref()),
+            (ErrorCode::GROUP_ID_NOT_FOUND.value(), Some(words))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_regular_expression_that_is_broken_is_refused_in_the_words_of_kafka() -> anyhow::Result<()> {
+    let mut world = orders_world()?;
+    let mut coordinator = GroupCoordinator::new();
+    let start = arrived_at(Instant::ZERO)?;
+
+    // What the RE2/J of a broker of Kafka says of each.
+    for (regex, words) in [
+        ("orders(", "missing closing )"),
+        ("orders)", "regexp/syntax: internal error"),
+        ("orders[", "missing closing ]"),
+        ("orders\\", "trailing backslash at end of expression"),
+        ("*orders", "missing argument to repetition operator"),
+    ] {
+        let subscribes = join(FIRST_MEMBER)
+            .with_subscribed_topic_names(None)
+            .with_subscribed_topic_regex(Some(text(regex)));
+        let refused = coordinator.consumer_group_heartbeat(&mut world, &start, &subscribes);
+        assert_eq!(
+            (refused.response.error_code, refused.response.error_message.as_deref()),
+            (
+                ErrorCode::INVALID_REGULAR_EXPRESSION.value(),
+                Some(format!("SubscribedTopicRegex `{regex}` is not a valid regular expression: {words}.").as_str())
+            )
+        );
+    }
     Ok(())
 }
 
@@ -265,7 +335,7 @@ fn a_member_that_does_not_give_up_its_partitions_in_time_is_fenced() -> anyhow::
     let start = arrived_at(Instant::ZERO)?;
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(SECOND_MEMBER));
-    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?);
+    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?);
 
     // The first member keeps sending heartbeats, and never gives up the partitions.
     let mut at = Instant::ZERO;
@@ -273,8 +343,8 @@ fn a_member_that_does_not_give_up_its_partitions_in_time_is_fenced() -> anyhow::
         at += Duration::from_secs(10);
         coordinator.advance_to(&mut world, at);
         let arrived = arrived_at(at)?;
-        coordinator.consumer_group_heartbeat(&mut world, &arrived, &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?);
-        coordinator.consumer_group_heartbeat(&mut world, &arrived, &beat(SECOND_MEMBER, 2, &[])?);
+        coordinator.consumer_group_heartbeat(&mut world, &arrived, &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?);
+        coordinator.consumer_group_heartbeat(&mut world, &arrived, &beat(SECOND_MEMBER, 3, &[])?);
     }
     assert_eq!(consumer_group(&world)?.members.len(), 2);
 
@@ -312,7 +382,7 @@ fn a_static_member_leaves_for_now_and_comes_back_with_its_partitions() -> anyhow
     );
     assert_eq!(left.response.member_epoch, -2);
     let group = consumer_group(&world)?;
-    assert_eq!(group.epoch, GroupEpoch(1), "the group keeps its epoch");
+    assert_eq!(group.epoch, GroupEpoch(2), "the group keeps its epoch");
 
     // It comes back under a new member ID, and takes its place and its partitions in the same epoch.
     let back = coordinator.consumer_group_heartbeat(&mut world, &start, &join_static(SECOND_MEMBER));
@@ -322,14 +392,14 @@ fn a_static_member_leaves_for_now_and_comes_back_with_its_partitions() -> anyhow
         "{:?}",
         back.response
     );
-    assert_eq!(back.response.member_epoch, 1);
+    assert_eq!(back.response.member_epoch, 2);
     assert_eq!(assigned(&back.response), Some(vec![0, 1, 2, 3]));
     let group = consumer_group(&world)?;
     assert_eq!(
         group.members.keys().map(MemberId::as_str).collect::<Vec<_>>(),
         [SECOND_MEMBER]
     );
-    assert_eq!(group.epoch, GroupEpoch(1));
+    assert_eq!(group.epoch, GroupEpoch(2));
     Ok(())
 }
 
@@ -341,10 +411,12 @@ fn describe_tells_the_epochs_the_assignor_and_the_assignments() -> anyhow::Resul
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
     coordinator.consumer_group_heartbeat(&mut world, &start, &join(SECOND_MEMBER));
 
-    let request = ConsumerGroupDescribeRequest::default().with_group_ids(vec![
-        payments_group(),
-        WireGroupId(StrBytes::from_static_str("refunds")),
-    ]);
+    let request = ConsumerGroupDescribeRequest::default()
+        .with_group_ids(vec![
+            payments_group(),
+            WireGroupId(StrBytes::from_static_str("refunds")),
+        ])
+        .with_include_authorized_operations(true);
     let described = coordinator.describe_consumer_groups(
         &mut world,
         &Arrived {
@@ -359,26 +431,36 @@ fn describe_tells_the_epochs_the_assignor_and_the_assignments() -> anyhow::Resul
     };
     assert_eq!(payments.error_code, ErrorCode::to_wire(None));
     assert_eq!(payments.group_state.as_str(), "Reconciling");
-    assert_eq!(payments.group_epoch, 2);
-    assert_eq!(payments.assignment_epoch, 2);
+    assert_eq!(payments.group_epoch, 3);
+    assert_eq!(payments.assignment_epoch, 3);
     assert_eq!(payments.assignor_name.as_str(), "uniform");
+    assert_eq!(payments.authorized_operations, EVERY_GROUP_OPERATION);
     let [first, second] = payments.members.as_slice() else {
         anyhow::bail!("two members: {payments:?}");
     };
     assert_eq!(first.member_id.as_str(), FIRST_MEMBER);
-    assert_eq!(first.member_epoch, 1);
+    assert_eq!(first.member_epoch, 2);
     assert_eq!(first.client_id.as_str(), PAYMENTS_CONSUMER);
     assert_eq!(first.assignment.topic_partitions[0].partitions, [0, 1, 2, 3]);
     assert_eq!(first.assignment.topic_partitions[0].topic_name.as_str(), "orders");
     assert_eq!(first.target_assignment.topic_partitions[0].partitions, [0, 1]);
     assert_eq!(first.member_type, 1);
+    assert_eq!(
+        first.subscribed_topic_regex.as_deref(),
+        Some(""),
+        "a member without a regular expression has the empty one"
+    );
     assert_eq!(second.member_id.as_str(), SECOND_MEMBER);
-    assert_eq!(second.member_epoch, 2);
+    assert_eq!(second.member_epoch, 3);
     assert_eq!(second.assignment.topic_partitions, []);
     assert_eq!(second.target_assignment.topic_partitions[0].partitions, [2, 3]);
 
     assert_eq!(refunds.error_code, ErrorCode::GROUP_ID_NOT_FOUND.value());
     assert_eq!(refunds.error_message.as_deref(), Some("Group refunds not found."));
+    assert_eq!(
+        refunds.authorized_operations, NO_OPERATIONS_TOLD,
+        "an answer tells no operations beside an error"
+    );
     Ok(())
 }
 
@@ -416,7 +498,7 @@ fn a_heartbeat_after_the_coordinator_moved_is_not_coordinator() -> anyhow::Resul
             at: moved_at,
             ..on_third.clone()
         },
-        &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
+        &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?,
     );
     assert_eq!(old.response.error_code, ErrorCode::NOT_COORDINATOR.value());
 
@@ -429,10 +511,10 @@ fn a_heartbeat_after_the_coordinator_moved_is_not_coordinator() -> anyhow::Resul
             at: moved_at,
             ..on_third
         },
-        &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?,
+        &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?,
     );
     assert_eq!(new.response.error_code, ErrorCode::to_wire(None), "{:?}", new.response);
-    assert_eq!(new.response.member_epoch, 1);
+    assert_eq!(new.response.member_epoch, 2);
     Ok(())
 }
 
@@ -452,14 +534,14 @@ fn a_rebalance_gives_the_group_its_next_epoch_which_members_take_with_their_hear
     coordinator.incident_applied(&mut world, Instant::ZERO);
     assert_eq!(consumer_group(&world)?.state(), ConsumerGroupState::Assigning);
 
-    let next = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 1, &[0, 1, 2, 3])?);
-    assert_eq!(next.response.member_epoch, 2);
+    let next = coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, 2, &[0, 1, 2, 3])?);
+    assert_eq!(next.response.member_epoch, 3);
     assert_eq!(assigned(&next.response), None, "the member keeps its partitions");
     let group = consumer_group(&world)?;
     assert_eq!(group.state(), ConsumerGroupState::Stable);
     assert_eq!(
         group.members.values().map(|member| member.epoch).collect::<Vec<_>>(),
-        [MemberEpoch(2)]
+        [MemberEpoch(3)]
     );
     Ok(())
 }
@@ -577,7 +659,89 @@ fn a_member_commits_offsets_in_its_own_epoch() -> anyhow::Result<()> {
         stale.topics[0].partitions[0].error_code,
         ErrorCode::STALE_MEMBER_EPOCH.value()
     );
-    let committed = coordinator.commit_offsets(&mut world, &committing, &commit(1));
+    let committed = coordinator.commit_offsets(&mut world, &committing, &commit(2));
     assert_eq!(committed.topics[0].partitions[0].error_code, ErrorCode::to_wire(None));
+    Ok(())
+}
+
+#[test]
+fn a_member_commits_in_an_epoch_that_it_left_behind_on_the_partitions_that_it_had_by_then() -> anyhow::Result<()> {
+    let mut world = orders_world()?;
+    let mut coordinator = GroupCoordinator::new();
+    let start = arrived_at(Instant::ZERO)?;
+    let committing = Arrived {
+        version: COMMIT_VERSION,
+        ..start.clone()
+    };
+    let commit = |epoch: i32, partitions: &[i32], offset: i64| {
+        let partitions = partitions
+            .iter()
+            .map(|partition| {
+                OffsetCommitRequestPartition::default()
+                    .with_partition_index(*partition)
+                    .with_committed_offset(offset)
+            })
+            .collect();
+        OffsetCommitRequest::default()
+            .with_group_id(payments_group())
+            .with_member_id(text(FIRST_MEMBER))
+            .with_generation_id_or_member_epoch(epoch)
+            .with_topics(vec![
+                OffsetCommitRequestTopic::default()
+                    .with_name(WireTopicName(StrBytes::from_static_str("orders")))
+                    .with_partitions(partitions),
+            ])
+    };
+    let errors = |response: &OffsetCommitResponse| -> Vec<i16> {
+        response.topics[0]
+            .partitions
+            .iter()
+            .map(|partition| partition.error_code)
+            .collect()
+    };
+    let committed = ErrorCode::to_wire(None);
+    let stale = ErrorCode::STALE_MEMBER_EPOCH.value();
+
+    // The first member has every partition from the epoch that it joined in. A second member joins, and the first
+    // gives up half of its partitions to take the next epoch.
+    coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
+    coordinator.consumer_group_heartbeat(&mut world, &start, &join(SECOND_MEMBER));
+    coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1, 2, 3])?);
+    let moved_on =
+        coordinator.consumer_group_heartbeat(&mut world, &start, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1])?);
+    assert_eq!(moved_on.response.member_epoch, WITH_TWO_MEMBERS);
+
+    // A commit that was on its way in the older epoch is taken on the partitions that the member had by then, and
+    // kept.
+    let kept = coordinator.commit_offsets(&mut world, &committing, &commit(WITH_ONE_MEMBER, &[0, 1], TAKEN_OFFSET));
+    assert_eq!(errors(&kept), [committed, committed]);
+    // One partition that it gave up refuses the whole commit.
+    let gave_up = coordinator.commit_offsets(
+        &mut world,
+        &committing,
+        &commit(WITH_ONE_MEMBER, &[0, 2], REFUSED_OFFSET),
+    );
+    assert_eq!(errors(&gave_up), [stale, stale]);
+    // So does an epoch before the one in which it was given the partition, and one that it has not reached.
+    let too_old = coordinator.commit_offsets(&mut world, &committing, &commit(NEW_GROUP, &[0], REFUSED_OFFSET));
+    assert_eq!(errors(&too_old), [stale]);
+    let ahead = coordinator.commit_offsets(
+        &mut world,
+        &committing,
+        &commit(WITH_TWO_MEMBERS + 1, &[0], REFUSED_OFFSET),
+    );
+    assert_eq!(errors(&ahead), [stale]);
+
+    // A commit that is refused commits nothing.
+    let orders = TopicName::new("orders")?;
+    let offsets: Vec<(u32, i64)> = world
+        .group(&GroupId::new("payments")?)
+        .map(Group::committed)
+        .into_iter()
+        .flatten()
+        .filter(|(partition, _)| *partition.topic() == orders)
+        .map(|(partition, offset)| (partition.partition().value(), Offset::to_wire(Some(offset.offset))))
+        .collect();
+    assert_eq!(offsets, [(0, TAKEN_OFFSET), (1, TAKEN_OFFSET)]);
     Ok(())
 }

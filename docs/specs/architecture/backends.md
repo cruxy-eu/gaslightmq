@@ -375,9 +375,16 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A World can also give a principal to a `client.id`, which no cluster of Kafka does:
   [the principals of a World](../domains/acls.md#the-principals-of-a-world) tell the clients of one host apart, and authenticate nobody.
 - **A request is answered by the node whose endpoint it arrived on.**
-  A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
+  A Produce for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
   and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
-  No node serves a Fetch as a follower.
+- **A replica in sync serves the Fetch of a consumer.**
+  From version 11 of Fetch, a broker of Kafka answers a consumer from its own copy of the log, whether it leads the partition or follows it:
+  `KafkaApis.handleFetchRequest` gives such a Fetch the metadata of its client, and `FetchParams.fetchOnlyLeader` then lets a follower read.
+  The broker does the same on every node that holds a replica in sync with the leader.
+  It checks the leader epoch that the consumer knows first, as the leader does, and names no preferred replica:
+  Kafka names one only when `replica.selector.class` is set, which the broker does not have, and `client.rack` changes nothing without it.
+  Below version 11, and on a node without a replica, a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`.
+  A replica that fell out of sync refuses the same way: a World holds one log for a partition, so it cannot serve what a lagging replica of Kafka would, up to the high watermark that it last heard of.
 - **Records are record batches of the current format.**
   The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
   Before it appends, it checks what a broker of Kafka checks: the checksum, the size against `max.message.bytes`,
@@ -387,6 +394,21 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   `InitProducerId` without a transactional ID gives a producer its ID and its epoch.
   With a transactional ID it is answered with `UNSUPPORTED_VERSION`, and so is a `FindCoordinator` for a transaction:
   that error ends the attempt, where a coordinator that is "not available" would keep the client waiting until its own timeout.
+- **The empty group ID holds offsets, and no members.**
+  A broker of Kafka takes an `OffsetCommit` and an `OffsetFetch` under the empty group ID, as the clients from before groups used it, and lets no member join under it.
+  The broker does the same: the World keeps those offsets beside its groups, and the node that Kafka's hash of the empty ID picks coordinates them.
+  `DescribeGroups` and `DeleteGroups`, which Kafka answers under that ID too, still refuse it with `INVALID_GROUP_ID`.
+- **A group of the consumer protocol counts its epochs as Kafka does.**
+  A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
+  When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
+  A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
+  A static member of the classic protocol that joins without a member ID replaces the member that its instance had.
+  As in Kafka, it is a copy of that member under a new member ID, from epoch 0: with the same subscription, the group keeps its epoch and its target assignment.
+- **A member commits in an epoch that it left behind, on the partitions that it had by then.**
+  A commit can be on its way while its member takes the next epoch of its group.
+  As a broker of Kafka does, the broker keeps the epoch in which a member was given each partition that it has or still has to give up, and takes an `OffsetCommit` in an older epoch of the member when that epoch is not before the one of any partition that it names.
+  One partition that the member was given later, or does not have, refuses the whole commit with `STALE_MEMBER_EPOCH`, and with `ILLEGAL_GENERATION` for a member of the classic protocol, and so does an epoch that the member has not reached.
+  A static member that leaves for now has its partitions from epoch 0 when it comes back, so a commit under its old member ID is refused.
 - **A call waits on the clock of the broker.**
   A Fetch waits for its minimum of bytes for as long as it says.
   A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.
@@ -431,7 +453,10 @@ Its [World](../domains/world.md) says which broker nodes the cluster has, and th
 A broker has Kafka's own properties, as [a Kafka client has](crates.md#principles):
 the name, the meaning, the unit and the default of the property of a broker of Kafka.
 The [world definition](../domains/world.md#seeding) sets them, for the cluster and for a topic, so a World behaves the same wherever it runs.
-The broker has a property only for behaviour that it has, and `DescribeConfigs` answers with those and with no other.
+The broker acts on the properties of the first table below, and the world definition sets those.
+It sets one more kind: the thirty or so that the brokers set for their topics, such as `log.retention.ms`, which this section describes further down.
+The broker keeps those without acting on them, because the value of a property of a topic comes from them, and a client reads that value.
+A client reads the properties of a topic and of a broker to learn what they do, so `DescribeConfigs` answers with every one that Kafka 4.4 has: for a topic, and [for a broker](#every-property-of-a-broker).
 
 | Property of the cluster | Default | The broker |
 |---|---|---|
@@ -440,6 +465,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `default.replication.factor` | `1` | Gives a partition that many replicas when nobody says how many. |
 | `message.max.bytes` | `1048588` | Is the `max.message.bytes` of a topic that sets none. |
 | `min.insync.replicas` | `1` | Is the `min.insync.replicas` of a topic that sets none. |
+| `offset.metadata.max.bytes` | `4096` | Refuses the offset of an `OffsetCommit` whose metadata is longer with `OFFSET_METADATA_TOO_LARGE`, and commits the other offsets of the request. |
 | `group.initial.rebalance.delay.ms` | `3000` | Waits that long for more members before the first rebalance of an empty group. |
 | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
 | `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |
@@ -449,11 +475,77 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `authorizer.class.name` | Empty: no authorizer. | Has an [authorizer](../domains/acls.md#the-authorizer) when it names Kafka's standard one, `org.apache.kafka.metadata.authorizer.StandardAuthorizer`, and takes no other name. |
 | `allow.everyone.if.no.acl.found` | `false` | Lets every client do everything with a resource that [no binding covers](../domains/acls.md#the-decision). It does nothing without an authorizer. |
 
+A value of such a property reads from the world definition as a broker of Kafka reads it from its `server.properties`:
+`TRUE` is `true`, a number reads as Java reads one, and a list may have white space around its commas.
+A value that Kafka does not take is a reading error in Kafka's words, such as a `num.partitions` of 0.
+A World is stricter than Kafka in three places, and says so in its own words:
+a count of bytes or of milliseconds is at least 0 and `default.replication.factor` at least 1, where Kafka sets no bound,
+and `group.consumer.assignors` names no other assignor than `uniform` and `range`, where Kafka also takes the name of a class.
+
 | Property of a topic | Default | The broker |
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
-| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. |
-| `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. A partition with fewer replicas than that needs all of them in sync, and no more, as in Kafka. |
+| `message.timestamp.type` | `log.message.timestamp.type` of the brokers, or `CreateTime`. | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
+| Each of the 34 others that a topic of Kafka 4.4 has, such as `cleanup.policy` and `retention.ms`. | That of Kafka. | Keeps it and shows it, and does nothing else with it. |
+
+Kafka acts on those 34, and the broker does not.
+Most of them change what a broker does with its log, which no client sees.
+Two of them make Kafka refuse a Produce, and a test of a client that relies on the refusal does not get it from the broker:
+
+- `message.timestamp.after.max.ms`, an hour by default: Kafka refuses a record whose timestamp lies further ahead of its clock with `INVALID_TIMESTAMP`.
+  `message.timestamp.before.max.ms` does the same for a timestamp that lies too far back, and refuses nothing by default.
+  The broker takes a record whatever its timestamp says.
+- `cleanup.policy` with `compact`: Kafka refuses a record without a key with `INVALID_RECORD`.
+  The broker takes it.
+
+`DescribeConfigs` answers for a topic with all 37 properties, as Kafka does:
+each with its value, where the value comes from, its type, the properties that it falls back to, and Kafka's own documentation.
+The answer to `CreateTopics` lists the same 37, in the order of their names.
+The two answers tell a value in two ways, as they do in Kafka.
+`DescribeConfigs` writes a value as Kafka read it: `TRUE` is `true`, `007` is `7`, and a ratio of `1` is `1.0`.
+`CreateTopics` writes a value that the topic sets as the client wrote it.
+A number reads as Java reads one, because that is how Kafka reads it:
+a whole number in the digits of any script, and a ratio also as `1d`, as `0x1p-1` and as `NaN`, and never as `inf`.
+`internal.segment.bytes`, which Kafka keeps to itself, is in both answers only for a topic that sets it.
+
+A value comes from one of four places, and both answers say which:
+
+| Where a value comes from | Kafka writes | Holds for |
+|---|---|---|
+| The topic | `DYNAMIC_TOPIC_CONFIG` | A property that the topic sets, also when it sets the default. |
+| The cluster, while it runs | `DYNAMIC_DEFAULT_BROKER_CONFIG` | `min.insync.replicas`: a cluster of Kafka 4.4 sets it for every broker when it starts for the first time, to what its brokers have. |
+| The configuration of the brokers | `STATIC_BROKER_CONFIG` | A property that the world definition sets, also when it sets the default. |
+| Nobody | `DEFAULT_CONFIG` | Every other property. |
+
+The brokers of a cluster set properties for their topics too.
+A topic that does not set `retention.ms` takes `log.retention.ms` of its brokers, then `log.retention.minutes`, then `log.retention.hours`.
+`DescribeConfigs` names the properties that a property falls back to from the first of them on, as Kafka does.
+So a topic whose brokers set `log.retention.hours` alone takes its retention from there, and the answer names no property that it falls back to, and says that nobody set the value.
+The world definition sets such a property of a broker in its `configs`, under the name that Kafka gives it.
+A World starts with the values that a broker of Kafka starts with, and refuses the others in Kafka's words:
+a `log.roll.ms` below 1, a `log.roll.jitter.ms` below 0, a retention of no time at all,
+a `log.cleaner.min.compaction.lag.ms` above `log.cleaner.max.compaction.lag.ms`, and a flush interval below 0.
+Kafka reads every property and then requires that of the value that counts.
+So `log.retention.hours` may be 0 beside a `log.retention.ms` that is not, in whatever order a definition writes the two.
+The broker keeps each of them to show where the property of a topic comes from, and acts on `log.message.timestamp.type` alone.
+
+The broker refuses the properties of a new topic as Kafka does, with `INVALID_CONFIG`, in Kafka's words and in Kafka's order:
+a property without a value, a name that Kafka does not know, a value that Kafka does not take,
+and then `min.compaction.lag.ms` above `max.compaction.lag.ms`.
+It refuses `remote.storage.enable` set to `true` too, because a simulated cluster has no tiered storage.
+All of that comes after the name of the topic and before its partitions and its replicas.
+A `CreateTopics` with a string of more than 32767 bytes gets no answer: Kafka reads no such string, in the name of a topic, the name of a property or its value, and closes the connection, and so does the broker.
+A request before version 5 cannot hold one.
+
+`DescribeConfigs` also answers for the other resources that Kafka has.
+It refuses a name that Kafka refuses, for each of them, in Kafka's words.
+A subscription to the metrics of clients has Kafka's three defaults.
+The loggers of a broker are an empty list: the broker has no logger.
+A group has the 21 properties that Kafka shows for a group, also a group that nobody made.
+`consumer.session.timeout.ms` and `consumer.heartbeat.interval.ms` have what the cluster sets for `group.consumer.session.timeout.ms` and `group.consumer.heartbeat.interval.ms`, and fall back to them.
+Every other one has the default of Kafka, and falls back to the property of a broker that Kafka takes it from, as `share.session.timeout.ms` does to `group.share.session.timeout.ms`.
+The broker keeps no property that a group sets itself, and acts on none of the 21.
 
 `super.users` is no property of the broker yet.
 In a World without [principals](../domains/acls.md#the-principals-of-a-world), every client is the same principal, so it would name everyone or nobody.
@@ -468,6 +560,35 @@ Records leave a log through a "records expired" incident or a `DeleteRecords` ca
 What clients produce stays in memory, and nothing bounds it until `broker.storage` of its [environment](storage.md#environments) does.
 With it, a World keeps that many bytes of produced records, and a Produce that finds no room is answered with `KAFKA_STORAGE_ERROR`, as on a broker whose disk is full.
 That property is ours, and Kafka has none like it: it bounds the memory of the process, and not the behaviour of the cluster.
+
+#### Every property of a broker
+
+`DescribeConfigs` answers for a broker with every property that a broker of Kafka 4.4 has, some 350 of them, as Kafka does:
+each with its value, where the value comes from, its type, whether Kafka keeps the value to itself, whether someone can change it while the cluster runs, the properties that it falls back to, and Kafka's own documentation.
+
+| A property | Has | And comes from |
+|---|---|---|
+| That the world definition sets, of the cluster or for its topics. | The value of the World, as Kafka read it. | The configuration of the brokers. What the brokers set is listed as the definition wrote it, before the default. |
+| `min.insync.replicas` | The value of the World. | The cluster, while it runs, as in a cluster of Kafka 4.4. |
+| `node.id`, and `broker.id`, which Kafka fills in from it. | The ID of the node that answers. | The configuration of the brokers. |
+| `process.roles` | `broker`. | The configuration of the brokers. |
+| `controller.listener.names` | `CONTROLLER`, the name that the configurations of Kafka give the listener of the controllers. | The configuration of the brokers. |
+| `advertised.listeners` | Where clients reach the node, as `PLAINTEXT://host:port`. No value for a node that no client reaches. | The configuration of the brokers. |
+| Every other one. | The default of Kafka, or no value where Kafka gives it no default, as with `log.dirs`. | Nobody. |
+
+Kafka gives `node.id`, `process.roles` and `controller.listener.names` no default, and no broker starts without them, so a node of a World sets them too.
+`advertised.listeners` is optional: a broker of Kafka that leaves it out advertises its `listeners`, and a node of a World sets it where a client reaches the node.
+The broker does nothing with a property of the last row.
+That holds for every property of TLS and of SASL too: they are listed with the defaults of Kafka, the value of a password is never told, and a client that is configured for TLS or SASL still does not connect.
+
+Properties that count for one value together are described as Kafka describes them.
+`log.retention.ms` falls back to `log.retention.minutes` and to `log.retention.hours`, and the hours to nothing.
+So with `log.retention.ms` set alone, the minutes have no value and fall back to nothing, and the hours have their default.
+The same holds for `log.roll.ms` and `log.roll.jitter.ms` with their hours, and `log.flush.interval.ms` falls back to `log.flush.scheduler.interval.ms`.
+
+The properties, their types, their defaults and their documentation are a table in the code of the broker.
+`just broker-properties-refresh` writes it from what a broker of Kafka answers to `DescribeConfigs`, with the image of Kafka that the tests run.
+The table holds the default of each property and nothing that the cluster of that broker set, so no node ID, listener or directory of one cluster reaches a World.
 
 ### The clock of a broker
 

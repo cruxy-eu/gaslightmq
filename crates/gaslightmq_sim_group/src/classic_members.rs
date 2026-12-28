@@ -8,7 +8,7 @@
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{HeartbeatRequest, JoinGroupResponse, SyncGroupRequest, SyncGroupResponse};
-use gaslightmq_world::{Assignment, ClassicJoin, ConsumerGroup, ConsumerMember, Group, MemberState, World};
+use gaslightmq_world::{ClassicJoin, ConsumerGroup, ConsumerMember, Group, MemberEpoch, MemberState, World};
 
 use crate::answer::Settled;
 use crate::arrived::Arrived;
@@ -35,8 +35,9 @@ pub(crate) fn hosts_classic_members(world: &World, id: &GroupId) -> bool {
 enum Known {
     New,
     Member(Box<ConsumerMember>),
-    /// A static member that joins under a new member ID takes the partitions of the member that its instance had.
-    Replaces(MemberId, Assignment),
+    /// A static member that joins under a new member ID replaces the member that its instance had: it is a copy of
+    /// that member, with what it subscribes to, its partitions and its target, from the epoch 0.
+    Replaces(MemberId, Box<ConsumerMember>),
 }
 
 impl GroupCoordinator {
@@ -89,8 +90,8 @@ impl GroupCoordinator {
             Some(instance) => match (group.static_member(instance).cloned(), unknown) {
                 (None, true) => Known::New,
                 (Some(old), true) => {
-                    let assigned = group.members.get(&old).map_or_default(|old| old.assigned.clone());
-                    Known::Replaces(old, assigned)
+                    let replaced = group.members.get(&old).cloned().unwrap_or_default();
+                    Known::Replaces(old, Box::new(replaced))
                 }
                 (None, false) => return refuse(ErrorCode::UNKNOWN_MEMBER_ID),
                 (Some(old), false) if old != member_id => return refuse(ErrorCode::FENCED_INSTANCE_ID),
@@ -108,17 +109,20 @@ impl GroupCoordinator {
             return refuse(ErrorCode::UNKNOWN_SERVER_ERROR);
         };
         let before = group.clone();
-        let (existing, replaced) = match known {
-            Known::New => (None, false),
-            Known::Member(existing) => (Some(*existing), false),
-            Known::Replaces(old, assigned) => {
+        let existing = match known {
+            Known::New => None,
+            Known::Member(existing) => Some(*existing),
+            // Kafka copies the member under its new member ID, with the epoch 0. The copy subscribes to what the
+            // member subscribed to, so a join with the same subscription gives the group no new epoch.
+            Known::Replaces(old, replaced) => {
                 group.members.remove(&old);
                 run.forget_member(&old);
-                let fresh = ConsumerMember {
-                    assigned,
-                    ..ConsumerMember::default()
-                };
-                (Some(fresh), true)
+                Some(ConsumerMember {
+                    epoch: MemberEpoch(0),
+                    previous_epoch: MemberEpoch(0),
+                    left_temporarily: false,
+                    ..*replaced
+                })
             }
         };
 
@@ -136,6 +140,9 @@ impl GroupCoordinator {
             .iter()
             .filter_map(|topic| TopicName::new(topic.as_str()).ok())
             .collect();
+        // A member of the classic protocol subscribes with no regular expression: one that the member it replaces
+        // had is gone.
+        updated.subscribed_regex = None;
         updated.client.clone_from(&joining.client);
         updated.host = joining.host.map(gaslightmq_field::ClientHost::ip);
         updated.classic = Some(ClassicJoin {
@@ -157,7 +164,7 @@ impl GroupCoordinator {
         }
 
         // 3. The target assignment.
-        if group.epoch > group.assignment_epoch || replaced {
+        if group.epoch > group.assignment_epoch {
             retarget(group, &configs.group_consumer_assignors);
         }
 
@@ -353,7 +360,7 @@ impl GroupCoordinator {
                 group.members.remove(member);
                 run.forget_member(member);
             }
-            group.bump();
+            group.bump_after_members_left();
             group.subscribed = subscribed_of(group, &topics);
             settled.groups_changed = true;
         }

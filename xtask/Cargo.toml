@@ -15,3 +15,11 @@ serde_json.workspace = true
 serde-saphyr.workspace = true
 syn.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# What `examples/broker_properties.rs` asks a real broker with. A test-support crate is a dev-dependency alone.
+gaslightmq_kernel.workspace = true
+gaslightmq_test_kafka.workspace = true
+gaslightmq_wire.workspace = true
+anyhow.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }

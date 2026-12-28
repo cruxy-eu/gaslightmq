@@ -8,8 +8,8 @@ use gaslightmq_clock::UtcInstant;
 use gaslightmq_incident::prelude::*;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{
-    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicRecords,
-    TopicStart, World, WorldStart, WorldStartError,
+    ClusterConfigs, EndpointState, EpochStart, NodeState, RecordSource, StoredBatch, StoredLog, Stretch, TopicConfigs,
+    TopicConfigsConflict, TopicDefaultsStartError, TopicRecords, TopicStart, World, WorldStart, WorldStartError,
 };
 
 /// The ID of the cluster of the empty World, which follows from the seed 0 and the empty name.
@@ -348,5 +348,110 @@ fn a_start_that_does_not_fit_starts_no_world() -> anyhow::Result<()> {
         World::new(WorldStart::new(ClusterId::from_bytes([7; 16])).with_topic(orders_topic()?).with_topic(orders_topic()?)),
         Err(WorldStartError::DuplicateTopic { topic }) if topic == orders
     ));
+    Ok(())
+}
+
+#[test]
+fn brokers_that_kafka_would_not_start_start_no_world_in_whatever_order_their_properties_were_set() -> anyhow::Result<()>
+{
+    let started = |sets: [(&str, &str); 2]| -> anyhow::Result<Option<WorldStartError>> {
+        let mut configs = ClusterConfigs::default();
+        for (name, value) in sets {
+            configs.topic_defaults.set(name, value)?;
+        }
+        let start = WorldStart::new(ClusterId::from_bytes([7; 16])).with_configs(configs);
+        Ok(World::new(start).err())
+    };
+    let no_retention = Some(WorldStartError::InvalidTopicDefaults {
+        error: TopicDefaultsStartError::NoRetention,
+    });
+
+    // Kafka reads every property, and then requires its retention of the one that counts: the hours do not count
+    // behind the milliseconds, and the minutes count before the hours.
+    assert_eq!(
+        started([("log.retention.hours", "0"), ("log.retention.ms", "1000")])?,
+        None
+    );
+    assert_eq!(
+        started([("log.retention.ms", "1000"), ("log.retention.hours", "0")])?,
+        None
+    );
+    assert_eq!(
+        started([("log.retention.minutes", "0"), ("log.retention.hours", "24")])?,
+        no_retention
+    );
+    assert_eq!(
+        started([("log.retention.hours", "24"), ("log.retention.minutes", "0")])?,
+        no_retention
+    );
+    assert_eq!(
+        no_retention.map(|error| error.to_string()).as_deref(),
+        Some(
+            "the brokers cannot set that for their topics: requirement failed: log.retention.ms must be unlimited \
+             (-1) or, greater than or equal to 1"
+        )
+    );
+    // Each of the two lags is a value that Kafka takes, and a record cannot wait longer than it may: no broker
+    // starts with them, also in a cluster without a topic.
+    let lags = Some(WorldStartError::InvalidTopicDefaults {
+        error: TopicDefaultsStartError::CompactionLags { min: 9, max: 3 },
+    });
+    assert_eq!(
+        started([
+            ("log.cleaner.min.compaction.lag.ms", "9"),
+            ("log.cleaner.max.compaction.lag.ms", "3")
+        ])?,
+        lags
+    );
+    assert_eq!(
+        started([
+            ("log.cleaner.max.compaction.lag.ms", "3"),
+            ("log.cleaner.min.compaction.lag.ms", "9")
+        ])?,
+        lags
+    );
+    assert_eq!(
+        started([
+            ("log.cleaner.min.compaction.lag.ms", "3"),
+            ("log.cleaner.max.compaction.lag.ms", "3")
+        ])?,
+        None
+    );
+    assert_eq!(
+        lags.map(|error| error.to_string()).as_deref(),
+        Some(
+            "the brokers cannot set that for their topics: conflict topic config setting min.compaction.lag.ms (9) > \
+             max.compaction.lag.ms (3)"
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn a_topic_whose_properties_kafka_refuses_together_starts_no_world() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    // Each of the two is a value that Kafka takes, and a record cannot wait longer than it may.
+    let lags = TopicConfigs::default()
+        .with("min.compaction.lag.ms", "9")?
+        .with("max.compaction.lag.ms", "3")?;
+    let start = WorldStart::new(ClusterId::from_bytes([7; 16]))
+        .with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?).with_configs(lags));
+
+    let refused = World::new(start).err();
+
+    assert_eq!(
+        refused,
+        Some(WorldStartError::InvalidTopicConfigs {
+            topic: orders,
+            error: TopicConfigsConflict::CompactionLags { min: 9, max: 3 },
+        })
+    );
+    assert_eq!(
+        refused.map(|error| error.to_string()).as_deref(),
+        Some(
+            "topic orders cannot have its properties: conflict topic config setting min.compaction.lag.ms (9) > \
+             max.compaction.lag.ms (3)"
+        )
+    );
     Ok(())
 }

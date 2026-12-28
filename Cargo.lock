@@ -2094,12 +2094,17 @@ dependencies = [
 name = "gaslightmq_checks"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
+ "gaslightmq_kernel",
+ "gaslightmq_test_kafka",
+ "gaslightmq_wire",
  "proc-macro2",
  "serde",
  "serde-saphyr",
  "serde_json",
  "syn 3.0.10",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2824,6 +2829,7 @@ dependencies = [
  "gaslightmq_wire",
  "gaslightmq_world",
  "regex",
+ "regex-syntax",
 ]
 
 [[package]]

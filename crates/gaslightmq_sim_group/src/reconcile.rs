@@ -67,14 +67,20 @@ fn next_assignment(
     next.previous_epoch = member.epoch;
     if !pending_revocation.is_empty() && owns_any(owned, &pending_revocation) {
         // The member gives up partitions first, and stays in its epoch until it says that it did.
+        // It was given each of them, and each that it keeps, in the epoch that it was given it in.
         next.state = MemberState::UnrevokedPartitions;
         next.epoch = epoch;
         next.assigned = assigned;
         next.pending_revocation = pending_revocation;
         return next;
     }
+    // The member keeps a partition from the epoch that it was given it in, and is given a new one in the epoch of
+    // the target.
+    next.assignment_epochs
+        .retain(|(topic, partition), _| assigned.contains(*topic, *partition));
     for (topic, partition) in pending_assignment.iter() {
         assigned.insert(topic, partition);
+        next.assignment_epochs.insert((topic, partition), target_epoch);
     }
     next.state = if unreleased {
         MemberState::UnreleasedPartitions
