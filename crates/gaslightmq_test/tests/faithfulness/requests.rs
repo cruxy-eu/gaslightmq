@@ -478,6 +478,14 @@ impl DescribeConfigs {
         Self::of(Self::GROUP, group, None)
     }
 
+    /// Of every property of the group `group`, each with the properties that it falls back to, and with its
+    /// documentation from [`ASKS_FOR_DOCUMENTATION`](Self::ASKS_FOR_DOCUMENTATION) on.
+    pub fn of_group_in_detail(version: i16, group: &str) -> DescribeConfigsRequest {
+        Self::of_group(group)
+            .with_include_synonyms(true)
+            .with_include_documentation(version >= Self::ASKS_FOR_DOCUMENTATION)
+    }
+
     /// Of every property of a resource of a type that Kafka does not have.
     pub fn of_no_such_resource(name: &str) -> DescribeConfigsRequest {
         Self::of(Self::NO_SUCH_RESOURCE, name, None)

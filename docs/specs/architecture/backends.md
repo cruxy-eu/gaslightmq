@@ -514,7 +514,11 @@ All of that comes after the name of the topic and before its partitions and its 
 `DescribeConfigs` also answers for the other resources that Kafka has.
 It refuses a name that Kafka refuses, for each of them, in Kafka's words.
 A subscription to the metrics of clients has Kafka's three defaults.
-The loggers of a broker and the properties of a group are empty lists: the broker has no logger, and keeps no property of a group.
+The loggers of a broker are an empty list: the broker has no logger.
+A group has the 21 properties that Kafka shows for a group, also a group that nobody made.
+`consumer.session.timeout.ms` and `consumer.heartbeat.interval.ms` have what the cluster sets for `group.consumer.session.timeout.ms` and `group.consumer.heartbeat.interval.ms`, and fall back to them.
+Every other one has the default of Kafka, and falls back to the property of a broker that Kafka takes it from, as `share.session.timeout.ms` does to `group.share.session.timeout.ms`.
+The broker keeps no property that a group sets itself, and acts on none of the 21.
 
 `super.users` is no property of the broker yet.
 In a World without [principals](../domains/acls.md#the-principals-of-a-world), every client is the same principal, so it would name everyone or nobody.

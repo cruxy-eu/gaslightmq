@@ -15,6 +15,7 @@ use crate::answer::Unanswered;
 use crate::broker::Broker;
 use crate::cluster::{INVALID_REQUEST, text};
 use crate::documentation;
+use crate::group_documentation;
 use crate::topics::{Refusal, not_a_topic_name};
 
 /// The resource types of `DescribeConfigs`, as Kafka numbers them: a topic, a broker, the loggers of a broker, a
@@ -46,6 +47,25 @@ const MIN_INSYNC_REPLICAS: &str = "min.insync.replicas";
 /// What Kafka has for every subscription to the metrics of clients, also for one that nobody made: how often a
 /// client pushes its metrics, in milliseconds, and no metrics and no clients.
 const CLIENT_METRICS_INTERVAL_MS: u32 = 300_000;
+
+/// The defaults of Kafka 4.4 for the properties of a group, as Kafka writes them: those of the properties of a
+/// broker that a group takes a property from, and those of the properties that a group alone has.
+const GROUP_SESSION_TIMEOUT_MS: &str = "45000";
+const GROUP_HEARTBEAT_INTERVAL_MS: &str = "5000";
+const GROUP_ASSIGNMENT_INTERVAL_MS: &str = "1000";
+const SHARE_RECORD_LOCK_DURATION_MS: &str = "30000";
+const SHARE_DELIVERY_COUNT_LIMIT: &str = "5";
+const SHARE_PARTITION_MAX_RECORD_LOCKS: &str = "2000";
+const SHARE_AUTO_OFFSET_RESET: &str = "latest";
+const SHARE_ISOLATION_LEVEL: &str = "read_uncommitted";
+const STREAMS_NUM_STANDBY_REPLICAS: &str = "0";
+const STREAMS_INITIAL_REBALANCE_DELAY_MS: &str = "3000";
+const STREAMS_ASSIGNOR: &str = "sticky";
+
+/// A boolean as Kafka writes it, and a list or a name that holds nothing.
+const ENABLED: &str = "true";
+const DISABLED: &str = "false";
+const NOTHING: &str = "";
 
 /// One property with its value, where the value comes from, and the values it would take from elsewhere.
 struct Entry {
@@ -275,6 +295,215 @@ fn client_metrics_entries() -> Vec<Entry> {
     ]
 }
 
+/// A property of a group that takes its value from a property of the brokers, which the brokers leave at its
+/// default: Kafka names that property as the one that the property of the group falls back to.
+fn of_a_broker_default(
+    name: &'static str,
+    of_brokers: &'static str,
+    config_type: i8,
+    default: &'static str,
+    documentation: &'static str,
+) -> Entry {
+    Entry {
+        name,
+        value: default.to_owned(),
+        source: DEFAULT_CONFIG,
+        read_only: false,
+        config_type,
+        documentation,
+        synonyms: vec![(of_brokers, default.to_owned(), DEFAULT_CONFIG)],
+    }
+}
+
+/// A property of a group that no property of the brokers stands behind: it falls back to its own default.
+fn of_its_own_default(
+    name: &'static str,
+    config_type: i8,
+    default: &'static str,
+    documentation: &'static str,
+) -> Entry {
+    of_a_broker_default(name, name, config_type, default, documentation)
+}
+
+/// A property of a group that takes its value from a property of the cluster: it has the value, the origin and
+/// the fallbacks of that one, under its own name, and a client can change it while the cluster runs.
+fn of_the_cluster_for_groups(name: &'static str, of_cluster: Entry) -> Entry {
+    Entry {
+        name,
+        read_only: false,
+        ..of_cluster
+    }
+}
+
+/// What Kafka 4.4 has for every group, also for one that nobody made, in the order of the names: the 21 properties
+/// of a group that Kafka shows, each with what the brokers give it.
+///
+/// The cluster has `group.consumer.session.timeout.ms` and `group.consumer.heartbeat.interval.ms`, so the two
+/// properties of a group that come from them follow what the world sets. The brokers of a simulated cluster leave
+/// every other one at the default of Kafka, and the broker acts on none of those.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the table of the properties of a group: an entry for each, with the words of Kafka"
+)]
+fn group_entries(configs: &ClusterConfigs) -> Vec<Entry> {
+    let default = ClusterConfigs::default();
+    let mut entries = vec![
+        of_the_cluster_for_groups(
+            "consumer.session.timeout.ms",
+            of_cluster(
+                configs,
+                "group.consumer.session.timeout.ms",
+                INT,
+                documentation::GROUP_CONSUMER_SESSION_TIMEOUT_MS,
+                &millis(configs.group_consumer_session_timeout),
+                &millis(default.group_consumer_session_timeout),
+            ),
+        ),
+        of_the_cluster_for_groups(
+            "consumer.heartbeat.interval.ms",
+            of_cluster(
+                configs,
+                "group.consumer.heartbeat.interval.ms",
+                INT,
+                documentation::GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS,
+                &millis(configs.group_consumer_heartbeat_interval),
+                &millis(default.group_consumer_heartbeat_interval),
+            ),
+        ),
+        of_a_broker_default(
+            "consumer.assignment.interval.ms",
+            "group.consumer.assignment.interval.ms",
+            INT,
+            GROUP_ASSIGNMENT_INTERVAL_MS,
+            group_documentation::CONSUMER_ASSIGNMENT_INTERVAL_MS,
+        ),
+        of_a_broker_default(
+            "share.session.timeout.ms",
+            "group.share.session.timeout.ms",
+            INT,
+            GROUP_SESSION_TIMEOUT_MS,
+            group_documentation::SHARE_SESSION_TIMEOUT_MS,
+        ),
+        of_a_broker_default(
+            "share.heartbeat.interval.ms",
+            "group.share.heartbeat.interval.ms",
+            INT,
+            GROUP_HEARTBEAT_INTERVAL_MS,
+            group_documentation::SHARE_HEARTBEAT_INTERVAL_MS,
+        ),
+        of_a_broker_default(
+            "share.record.lock.duration.ms",
+            "group.share.record.lock.duration.ms",
+            INT,
+            SHARE_RECORD_LOCK_DURATION_MS,
+            group_documentation::SHARE_RECORD_LOCK_DURATION_MS,
+        ),
+        of_a_broker_default(
+            "share.delivery.count.limit",
+            "group.share.delivery.count.limit",
+            INT,
+            SHARE_DELIVERY_COUNT_LIMIT,
+            group_documentation::SHARE_DELIVERY_COUNT_LIMIT,
+        ),
+        of_a_broker_default(
+            "share.partition.max.record.locks",
+            "group.share.partition.max.record.locks",
+            INT,
+            SHARE_PARTITION_MAX_RECORD_LOCKS,
+            group_documentation::SHARE_PARTITION_MAX_RECORD_LOCKS,
+        ),
+        of_its_own_default(
+            "share.auto.offset.reset",
+            STRING,
+            SHARE_AUTO_OFFSET_RESET,
+            group_documentation::SHARE_AUTO_OFFSET_RESET,
+        ),
+        of_its_own_default(
+            "share.isolation.level",
+            STRING,
+            SHARE_ISOLATION_LEVEL,
+            group_documentation::SHARE_ISOLATION_LEVEL,
+        ),
+        of_its_own_default(
+            "share.renew.acknowledge.enable",
+            BOOLEAN,
+            ENABLED,
+            group_documentation::SHARE_RENEW_ACKNOWLEDGE_ENABLE,
+        ),
+        of_a_broker_default(
+            "share.assignment.interval.ms",
+            "group.share.assignment.interval.ms",
+            INT,
+            GROUP_ASSIGNMENT_INTERVAL_MS,
+            group_documentation::SHARE_ASSIGNMENT_INTERVAL_MS,
+        ),
+        of_a_broker_default(
+            "streams.session.timeout.ms",
+            "group.streams.session.timeout.ms",
+            INT,
+            GROUP_SESSION_TIMEOUT_MS,
+            group_documentation::STREAMS_SESSION_TIMEOUT_MS,
+        ),
+        of_a_broker_default(
+            "streams.heartbeat.interval.ms",
+            "group.streams.heartbeat.interval.ms",
+            INT,
+            GROUP_HEARTBEAT_INTERVAL_MS,
+            group_documentation::STREAMS_HEARTBEAT_INTERVAL_MS,
+        ),
+        of_a_broker_default(
+            "streams.num.standby.replicas",
+            "group.streams.num.standby.replicas",
+            INT,
+            STREAMS_NUM_STANDBY_REPLICAS,
+            group_documentation::STREAMS_NUM_STANDBY_REPLICAS,
+        ),
+        of_a_broker_default(
+            "streams.initial.rebalance.delay.ms",
+            "group.streams.initial.rebalance.delay.ms",
+            INT,
+            STREAMS_INITIAL_REBALANCE_DELAY_MS,
+            group_documentation::STREAMS_INITIAL_REBALANCE_DELAY_MS,
+        ),
+        of_a_broker_default(
+            "streams.assignment.interval.ms",
+            "group.streams.assignment.interval.ms",
+            INT,
+            GROUP_ASSIGNMENT_INTERVAL_MS,
+            group_documentation::STREAMS_ASSIGNMENT_INTERVAL_MS,
+        ),
+        of_a_broker_default(
+            "streams.rack.aware.assignment.tags",
+            "group.streams.rack.aware.assignment.tags",
+            LIST,
+            NOTHING,
+            group_documentation::STREAMS_RACK_AWARE_ASSIGNMENT_TAGS,
+        ),
+        // A group names one assignor, and the brokers list theirs: the group has the first of the list.
+        of_a_broker_default(
+            "streams.assignor.name",
+            "group.streams.assignors",
+            STRING,
+            STREAMS_ASSIGNOR,
+            group_documentation::STREAMS_ASSIGNOR_NAME,
+        ),
+        of_its_own_default(
+            "errors.deadletterqueue.topic.name",
+            STRING,
+            NOTHING,
+            group_documentation::ERRORS_DEADLETTERQUEUE_TOPIC_NAME,
+        ),
+        of_its_own_default(
+            "errors.deadletterqueue.copy.record.enable",
+            BOOLEAN,
+            DISABLED,
+            group_documentation::ERRORS_DEADLETTERQUEUE_COPY_RECORD_ENABLE,
+        ),
+    ];
+    entries.sort_by_key(|entry| entry.name);
+    entries
+}
+
 /// A property of a topic, as `DescribeConfigs` writes it.
 fn of_topic(property: TopicProperty) -> Entry {
     Entry {
@@ -411,8 +640,8 @@ impl Broker {
             }
             CLIENT_METRICS => Ok(client_metrics_entries()),
             GROUP if name.is_empty() => Err(invalid_request("Group name must not be empty")),
-            // Kafka lists the properties of a group here, each with what the brokers give it. The broker keeps none.
-            _ => Ok(Vec::new()),
+            // Kafka has the properties of every group, also of one that nobody made. No group sets one of them.
+            _ => Ok(group_entries(configs)),
         }
     }
 }

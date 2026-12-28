@@ -766,6 +766,9 @@ async fn describe_configs_is_what_kafka_answers_at_every_version() -> anyhow::Re
         asked.push(DescribeConfigs::of_client_metrics(NO_NAME));
         asked.push(DescribeConfigs::of_client_metrics(NO_SUCH_SUBSCRIPTION));
         asked.push(DescribeConfigs::of_group(NO_NAME));
+        // Kafka has the properties of a group that nobody made, each with what the brokers give it.
+        asked.push(DescribeConfigs::of_group(ANALYTICS));
+        asked.push(DescribeConfigs::of_group_in_detail(version, ANALYTICS));
         asked.push(DescribeConfigs::of_no_such_resource(ORDERS));
         // One resource of a type that Kafka does not have fails every resource of the request.
         asked.push(DescribeConfigs::of_topic_and_no_such_resource(ORDERS));

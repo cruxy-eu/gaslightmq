@@ -1,6 +1,8 @@
 //! The topics that clients create and delete: `CreateTopics`, `DeleteTopics`, `CreatePartitions`, a Metadata request
 //! that creates a topic, and how `DescribeConfigs` and `DescribeTopicPartitions` show them.
 
+use std::time::Duration;
+
 use gaslightmq_backend::prelude::*;
 use gaslightmq_broker::prelude::*;
 use gaslightmq_call::CallId;
@@ -38,6 +40,7 @@ const STATIC_BROKER_CONFIG: i8 = 4;
 const DEFAULT_CONFIG: i8 = 5;
 
 /// The types of the values of properties, as Kafka writes them.
+const BOOLEAN: i8 = 1;
 const STRING: i8 = 2;
 const INT: i8 = 3;
 const LONG: i8 = 5;
@@ -45,6 +48,34 @@ const LIST: i8 = 7;
 
 /// How many properties Kafka 4.4 shows for a topic that sets none of those that it keeps to itself.
 const TOPIC_PROPERTIES: usize = 37;
+
+/// A name that no property of a group has.
+const NO_SUCH_GROUP_PROPERTY: &str = "no.such.property";
+
+/// The properties that Kafka 4.4 shows for a group, in the order of their names.
+const GROUP_PROPERTIES: [&str; 21] = [
+    "consumer.assignment.interval.ms",
+    "consumer.heartbeat.interval.ms",
+    "consumer.session.timeout.ms",
+    "errors.deadletterqueue.copy.record.enable",
+    "errors.deadletterqueue.topic.name",
+    "share.assignment.interval.ms",
+    "share.auto.offset.reset",
+    "share.delivery.count.limit",
+    "share.heartbeat.interval.ms",
+    "share.isolation.level",
+    "share.partition.max.record.locks",
+    "share.record.lock.duration.ms",
+    "share.renew.acknowledge.enable",
+    "share.session.timeout.ms",
+    "streams.assignment.interval.ms",
+    "streams.assignor.name",
+    "streams.heartbeat.interval.ms",
+    "streams.initial.rebalance.delay.ms",
+    "streams.num.standby.replicas",
+    "streams.rack.aware.assignment.tags",
+    "streams.session.timeout.ms",
+];
 
 /// The versions of the requests that the tests send: the latest of each.
 const CREATE_TOPICS_V7: i16 = 7;
@@ -1209,6 +1240,172 @@ fn describe_configs_refuses_what_kafka_refuses_in_the_words_of_kafka() -> anyhow
             (invalid_request, INVALID_REQUEST.to_owned(), 0),
             (invalid_request, INVALID_REQUEST.to_owned(), 0)
         ]
+    );
+    Ok(())
+}
+
+/// The properties of an answer to `DescribeConfigs` for one resource: the name, the value, where the value comes
+/// from and its type, and the properties that each falls back to with their values and where those come from.
+type Described<'a> = Vec<(&'a str, &'a str, i8, i8, Vec<(&'a str, &'a str, i8)>)>;
+
+#[test]
+fn a_group_has_the_properties_of_kafka_with_what_the_brokers_give_them() -> anyhow::Result<()> {
+    // The brokers set the session timeout of the consumer protocol, and leave everything else at its default.
+    let configs = ClusterConfigs {
+        group_consumer_session_timeout: Duration::from_secs(30),
+        ..ClusterConfigs::default()
+    };
+    let mut broker = three_nodes(configs)?;
+    // Kafka has the properties of a group that nobody made.
+    let describe = DescribeConfigsRequest::default()
+        .with_resources(vec![resource(GROUP, "analytics", None)])
+        .with_include_synonyms(true);
+
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST, DESCRIBE_CONFIGS_V4, &describe)?;
+
+    let group = &described.results[0];
+    assert_eq!(group.error_code, 0, "{:?}", group.error_message);
+    let names: Vec<&str> = group.configs.iter().map(|config| config.name.as_str()).collect();
+    assert_eq!(names, GROUP_PROPERTIES);
+    // A client can change every one of them while the cluster runs, and none is a secret.
+    assert!(
+        group
+            .configs
+            .iter()
+            .all(|config| !config.read_only && !config.is_sensitive)
+    );
+    let of_the_cluster: Described = group
+        .configs
+        .iter()
+        .filter(|config| {
+            ["consumer.heartbeat.interval.ms", "consumer.session.timeout.ms"].contains(&config.name.as_str())
+        })
+        .map(|config| {
+            (
+                config.name.as_str(),
+                config.value.as_deref().unwrap_or_default(),
+                config.config_source,
+                config.config_type,
+                config
+                    .synonyms
+                    .iter()
+                    .map(|synonym| {
+                        (
+                            synonym.name.as_str(),
+                            synonym.value.as_deref().unwrap_or_default(),
+                            synonym.source,
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    // What the brokers set, under the name that a broker gives the property, and then the default of the broker.
+    assert_eq!(
+        of_the_cluster,
+        [
+            (
+                "consumer.heartbeat.interval.ms",
+                "5000",
+                DEFAULT_CONFIG,
+                INT,
+                vec![("group.consumer.heartbeat.interval.ms", "5000", DEFAULT_CONFIG)]
+            ),
+            (
+                "consumer.session.timeout.ms",
+                "30000",
+                STATIC_BROKER_CONFIG,
+                INT,
+                vec![
+                    ("group.consumer.session.timeout.ms", "30000", STATIC_BROKER_CONFIG),
+                    ("group.consumer.session.timeout.ms", "45000", DEFAULT_CONFIG),
+                ]
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_group_tells_the_properties_that_a_request_names_with_the_defaults_of_kafka() -> anyhow::Result<()> {
+    let mut broker = three_nodes(ClusterConfigs::default())?;
+    let describe = DescribeConfigsRequest::default()
+        .with_resources(vec![resource(
+            GROUP,
+            "analytics",
+            Some(&[
+                "streams.assignor.name",
+                "share.renew.acknowledge.enable",
+                NO_SUCH_GROUP_PROPERTY,
+                "streams.rack.aware.assignment.tags",
+            ]),
+        )])
+        .with_include_synonyms(true)
+        .with_include_documentation(true);
+
+    let (described, _): (DescribeConfigsResponse, bool) =
+        ask(&mut broker, CallId::FIRST, DESCRIBE_CONFIGS_V4, &describe)?;
+
+    let told: Described = described.results[0]
+        .configs
+        .iter()
+        .map(|config| {
+            (
+                config.name.as_str(),
+                config.value.as_deref().unwrap_or_default(),
+                config.config_source,
+                config.config_type,
+                config
+                    .synonyms
+                    .iter()
+                    .map(|synonym| {
+                        (
+                            synonym.name.as_str(),
+                            synonym.value.as_deref().unwrap_or_default(),
+                            synonym.source,
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            // A property that no property of a broker stands behind falls back to its own default.
+            (
+                "share.renew.acknowledge.enable",
+                "true",
+                DEFAULT_CONFIG,
+                BOOLEAN,
+                vec![("share.renew.acknowledge.enable", "true", DEFAULT_CONFIG)]
+            ),
+            // A group names one assignor, and has the first of those that the brokers list.
+            (
+                "streams.assignor.name",
+                "sticky",
+                DEFAULT_CONFIG,
+                STRING,
+                vec![("group.streams.assignors", "sticky", DEFAULT_CONFIG)]
+            ),
+            (
+                "streams.rack.aware.assignment.tags",
+                "",
+                DEFAULT_CONFIG,
+                LIST,
+                vec![("group.streams.rack.aware.assignment.tags", "", DEFAULT_CONFIG)]
+            ),
+        ]
+    );
+    let documented: Vec<Option<&str>> = described.results[0]
+        .configs
+        .iter()
+        .map(|config| config.documentation.as_deref())
+        .collect();
+    assert_eq!(
+        documented[0],
+        Some("Whether the renew acknowledge type is enabled for the share group.")
     );
     Ok(())
 }
