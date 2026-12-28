@@ -77,16 +77,20 @@ impl ProducedBatch {
         self.attributes() & COMPRESSION == ZSTD
     }
 
-    /// Whether a client wrote the batch as Kafka lets a client write one: at base offset 0, with as many records
-    /// as its offsets span, no control records, and a sequence number when it has a producer.
+    /// Whether the batch is at base offset 0, where Kafka has a client write one.
+    pub(crate) fn starts_at_zero(&self) -> bool {
+        read_i64(&self.bytes, BASE_OFFSET) == 0
+    }
+
+    /// Whether a client wrote the records of the batch as Kafka lets a client write them: as many records as its
+    /// offsets span, no control records, and a sequence number when it has a producer.
     pub(crate) fn is_valid(&self) -> bool {
         let spans = i64::from(read_i32(&self.bytes, LAST_OFFSET_DELTA)) + 1;
         let records = i64::from(read_i32(&self.bytes, RECORDS));
-        read_i64(&self.bytes, BASE_OFFSET) == 0
-            && records > 0
+        records > 0
             && spans == records
             && self.attributes() & CONTROL == 0
-            && (self.producer().is_none() || self.first_sequence() >= 0)
+            && (self.producer_id().is_none() || self.first_sequence() >= 0)
     }
 
     /// Whether the batch belongs to a transaction.
@@ -99,11 +103,29 @@ impl ProducedBatch {
         u32::try_from(read_i32(&self.bytes, LAST_OFFSET_DELTA)).map_or(0, |delta| delta.saturating_add(1))
     }
 
-    /// The idempotent producer that wrote the batch, with its epoch, or `None` for a batch without one.
+    /// The ID of the idempotent producer that wrote the batch, or `None` for a batch without one.
+    ///
+    /// A batch with a producer ID is the batch of an idempotent producer, whatever its epoch says: Kafka checks the
+    /// epoch of such a batch, and does not ask whether it is one.
+    pub(crate) fn producer_id(&self) -> Option<ProducerId> {
+        ProducerId::from_wire(read_i64(&self.bytes, PRODUCER_ID)).ok()?
+    }
+
+    /// The epoch of the producer as the batch writes it, also when it is no epoch that a producer has.
+    pub(crate) fn producer_epoch(&self) -> i16 {
+        read_i16(&self.bytes, PRODUCER_EPOCH)
+    }
+
+    /// The idempotent producer that wrote the batch, with its epoch, or `None` for a batch without one, or with an
+    /// epoch that no producer has.
     pub(crate) fn producer(&self) -> Option<(ProducerId, ProducerEpoch)> {
-        let id = ProducerId::from_wire(read_i64(&self.bytes, PRODUCER_ID)).ok()??;
-        let epoch = ProducerEpoch::from_wire(read_i16(&self.bytes, PRODUCER_EPOCH)).ok()??;
-        Some((id, epoch))
+        let epoch = ProducerEpoch::from_wire(self.producer_epoch()).ok()??;
+        Some((self.producer_id()?, epoch))
+    }
+
+    /// The highest timestamp of the records, as the header of the batch says it, in milliseconds since 1970.
+    pub(crate) fn max_timestamp(&self) -> i64 {
+        read_i64(&self.bytes, MAX_TIMESTAMP)
     }
 
     /// The sequence number of the first record.

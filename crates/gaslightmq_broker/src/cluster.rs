@@ -20,6 +20,7 @@ use gaslightmq_world::{Partition, Placement, TopicConfigs};
 
 use crate::answer::Unanswered;
 use crate::broker::Broker;
+use crate::topics::not_a_topic_name;
 
 /// The operations on a topic that a client may do, as Kafka writes them in a field of bits, for a cluster without an
 /// authorizer: read, write, create, delete, alter, describe, describe the configs and alter the configs.
@@ -270,10 +271,16 @@ impl Broker {
 
     pub(crate) fn describe_topic_partitions(&self, request: &Request) -> Result<Response, Unanswered> {
         let asked: DescribeTopicPartitionsRequest = request.body().map_err(Unanswered::closed)?;
-        let limit = u32::try_from(asked.response_partition_limit)
+        let limit = usize::try_from(asked.response_partition_limit)
             .unwrap_or(0)
-            .clamp(1, self.configuration().max_request_partition_size_limit.get());
-        let mut names: Vec<String> = if asked.topics.is_empty() {
+            .clamp(1, self.partition_limit());
+        let (first, first_partition) = match &asked.cursor {
+            Some(cursor) => (cursor.topic_name.0.as_str(), cursor.partition_index),
+            None => ("", 0),
+        };
+        // A request that names no topic asks for every topic of the cluster.
+        let every_topic = asked.topics.is_empty();
+        let mut names: Vec<String> = if every_topic {
             self.world()
                 .topics()
                 .keys()
@@ -286,79 +293,76 @@ impl Broker {
                 .map(|topic| topic.name.0.as_str().to_owned())
                 .collect()
         };
+        names.retain(|name| name.as_str() >= first);
         names.sort();
         names.dedup();
-        let (first, first_partition) = match &asked.cursor {
-            Some(cursor) => (
-                cursor.topic_name.0.as_str().to_owned(),
-                u32::try_from(cursor.partition_index).unwrap_or(0),
-            ),
-            None => (String::new(), 0),
-        };
+        // A cursor points at a topic of the request, and at a partition that a topic can have. Kafka refuses any
+        // other with `INVALID_REQUEST`, once for each topic that the request names.
+        let cursor_fits =
+            asked.cursor.is_none() || ((every_topic || names.iter().any(|name| name == first)) && first_partition >= 0);
+        if !cursor_fits {
+            let topics = asked
+                .topics
+                .iter()
+                .map(|topic| {
+                    DescribeTopicPartitionsResponseTopic::default()
+                        .with_name(Some(topic.name.clone()))
+                        .with_error_code(ResponseError::InvalidRequest.code())
+                })
+                .collect();
+            let body = DescribeTopicPartitionsResponse::default().with_topics(topics);
+            return request.response(&body).map_err(Unanswered::not_built);
+        }
 
         let mut room = limit;
         let mut topics = Vec::new();
         let mut next_cursor = None;
-        for name in names.into_iter().filter(|name| *name >= first) {
-            let wire = Some(messages::TopicName(text(name.as_str())));
+        for name in names {
+            let wire = messages::TopicName(text(name.as_str()));
+            if room == 0 {
+                // The page is full: the next one starts with this topic, whether the cluster has it or not.
+                next_cursor = Some(Cursor::default().with_topic_name(wire));
+                break;
+            }
             let topic = TopicName::new(name.as_str())
                 .ok()
-                .and_then(|topic| Some((self.world().topic(&topic)?, topic)));
-            let Some((topic, topic_name)) = topic else {
+                .and_then(|topic| self.world().topic(&topic));
+            let Some(topic) = topic else {
+                let error = if not_a_topic_name(&name).is_some() {
+                    ResponseError::InvalidTopicException
+                } else {
+                    ResponseError::UnknownTopicOrPartition
+                };
+                // Kafka tells what a client may do with a topic also when it does not have the topic.
                 topics.push(
                     DescribeTopicPartitionsResponseTopic::default()
-                        .with_name(wire)
-                        .with_error_code(ResponseError::UnknownTopicOrPartition.code()),
+                        .with_name(Some(wire))
+                        .with_error_code(error.code())
+                        .with_topic_authorized_operations(TOPIC_OPERATIONS),
                 );
                 continue;
             };
-            if room == 0 {
-                next_cursor = Some(Cursor::default().with_topic_name(wire_name(&topic_name)));
-                break;
-            }
-            let start = if name == first { first_partition } else { 0 };
-            let mut partitions = Vec::new();
-            for (partition, index) in topic
-                .partitions()
-                .iter()
-                .zip(0u32..)
-                .skip_while(|(_, index)| *index < start)
-            {
-                if room == 0 {
-                    next_cursor = Some(
-                        Cursor::default()
-                            .with_topic_name(wire_name(&topic_name))
-                            .with_partition_index(wire_number(index)),
-                    );
-                    break;
-                }
-                room -= 1;
-                let leader = self.named_leader(partition);
-                partitions.push(
-                    DescribeTopicPartitionsResponsePartition::default()
-                        .with_error_code(if leader.is_some() {
-                            0
-                        } else {
-                            ResponseError::LeaderNotAvailable.code()
-                        })
-                        .with_partition_index(wire_number(index))
-                        .with_leader_id(wire_broker(leader))
-                        .with_leader_epoch(i32::from(partition.leader_epoch()))
-                        .with_replica_nodes(wire_brokers(partition.replicas()))
-                        .with_isr_nodes(wire_brokers(partition.in_sync_replicas()))
-                        .with_eligible_leader_replicas(Some(Vec::new()))
-                        .with_last_known_elr(Some(Vec::new()))
-                        .with_offline_replicas(wire_brokers(&self.offline_replicas(partition))),
-                );
-            }
+            let start = if name == first {
+                usize::try_from(first_partition).unwrap_or(0)
+            } else {
+                0
+            };
+            let end = topic.partitions().len().min(start.saturating_add(room));
+            let partitions = self.described_partitions(topic, start, end);
+            room -= partitions.len();
             topics.push(
                 DescribeTopicPartitionsResponseTopic::default()
-                    .with_name(wire)
+                    .with_name(Some(wire.clone()))
                     .with_topic_id(wire_topic_id(Some(topic.id())).to_vec().try_into().unwrap_or_default())
                     .with_partitions(partitions)
                     .with_topic_authorized_operations(TOPIC_OPERATIONS),
             );
-            if next_cursor.is_some() {
+            if end < topic.partitions().len() {
+                next_cursor = Some(
+                    Cursor::default()
+                        .with_topic_name(wire)
+                        .with_partition_index(wire_number(end)),
+                );
                 break;
             }
         }
@@ -366,6 +370,39 @@ impl Broker {
             .with_topics(topics)
             .with_next_cursor(next_cursor);
         request.response(&body).map_err(Unanswered::not_built)
+    }
+
+    /// The partitions of `topic` from `start` up to `end`, as `DescribeTopicPartitions` describes them.
+    /// Kafka writes no error for a partition there, also for one without a leader.
+    fn described_partitions(
+        &self,
+        topic: &gaslightmq_world::Topic,
+        start: usize,
+        end: usize,
+    ) -> Vec<DescribeTopicPartitionsResponsePartition> {
+        topic
+            .partitions()
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(start)
+            .map(|(index, partition)| {
+                DescribeTopicPartitionsResponsePartition::default()
+                    .with_partition_index(wire_number(index))
+                    .with_leader_id(wire_broker(self.named_leader(partition)))
+                    .with_leader_epoch(i32::from(partition.leader_epoch()))
+                    .with_replica_nodes(wire_brokers(partition.replicas()))
+                    .with_isr_nodes(wire_brokers(partition.in_sync_replicas()))
+                    .with_eligible_leader_replicas(Some(Vec::new()))
+                    .with_last_known_elr(Some(Vec::new()))
+                    .with_offline_replicas(wire_brokers(&self.offline_replicas(partition)))
+            })
+            .collect()
+    }
+
+    /// The most partitions that one `DescribeTopicPartitions` answer holds: `max.request.partition.size.limit`.
+    fn partition_limit(&self) -> usize {
+        usize::try_from(self.configuration().max_request_partition_size_limit.get()).unwrap_or(usize::MAX)
     }
 
     pub(crate) fn find_coordinator(&mut self, request: &Request) -> Result<Response, Unanswered> {
@@ -398,7 +435,8 @@ impl Broker {
 
     /// The coordinator of a key, as the World holds it.
     ///
-    /// The first request that names a group gives it a coordinator, by the rule with which Kafka picks one.
+    /// The first request that names a group gives it a coordinator, by the rule with which Kafka picks one, and so
+    /// does the first that names the empty group ID.
     /// A coordinator that is down, or that clients cannot reach yet, is not available.
     fn coordinator_of(&mut self, key: &str, key_type: i8) -> Coordinator {
         let answer = Coordinator::default()
@@ -420,12 +458,20 @@ impl Broker {
                 return refused(ResponseError::InvalidRequest, INVALID_REQUEST);
             }
         }
-        let Ok(group) = GroupId::new(key) else {
-            return refused(ResponseError::InvalidRequest, "a group ID has at least one byte");
-        };
-        let coordinator = match self.world().group(&group) {
-            Some(known) => known.coordinator(),
-            None => self.world_mut().group_or_insert(&group).coordinator(),
+        let coordinator = if key.is_empty() {
+            // The empty group ID, under which clients keep offsets, has a coordinator as every group has.
+            self.world_mut().unnamed_group_or_insert().coordinator()
+        } else {
+            let Ok(group) = GroupId::new(key) else {
+                return refused(
+                    ResponseError::InvalidRequest,
+                    "a group ID is no longer than Kafka writes one",
+                );
+            };
+            match self.world().group(&group) {
+                Some(known) => known.coordinator(),
+                None => self.world_mut().group_or_insert(&group).coordinator(),
+            }
         };
         match self.node_address(coordinator) {
             Some(address) => answer

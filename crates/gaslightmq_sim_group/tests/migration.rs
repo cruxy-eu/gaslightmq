@@ -35,6 +35,9 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `group.initial.rebalance.delay.ms` of a World that sets none.
 const INITIAL_DELAY: Duration = Duration::from_secs(3);
+/// `group.consumer.assignment.interval.ms` of a World that sets none: how long after it computed a target assignment
+/// a consumer group computes the next one.
+const ASSIGNMENT_INTERVAL: Duration = Duration::from_secs(1);
 const CLASSIC_CONSUMER: &str = "consumer-payments-1";
 /// The member ID that a consumer of the consumer protocol makes up.
 const CONSUMER_MEMBER: &str = "Zm9vYmFyYmF6cXV4MTIzNA";
@@ -403,12 +406,15 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
         &consumer_join(),
     );
 
-    // A classic member joins the consumer group, whatever the policy, and is answered at once.
+    // A classic member joins the consumer group, whatever the policy, and is answered at once. It joins when
+    // `group.consumer.assignment.interval.ms` has passed since the target assignment of the first member, so the
+    // group computes the one of both, and the member takes its epoch.
     let classic = "consumer-payments-1-classic";
+    let joined_at = Instant::ZERO + ASSIGNMENT_INTERVAL;
     let Reply::Now(joined) = coordinator
         .join(
             &mut world,
-            &arrived(JOIN_VERSION, Instant::ZERO)?,
+            &arrived(JOIN_VERSION, joined_at)?,
             &join_request(classic, &[])?,
         )
         .reply
@@ -416,21 +422,21 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
         anyhow::bail!("a classic member of a consumer group never waits");
     };
     assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
-    assert_eq!(joined.generation_id, 2);
+    assert_eq!(joined.generation_id, 3);
 
     // It sends heartbeats, and never a SyncGroup.
-    let mut at = Instant::ZERO;
-    while at + Duration::from_secs(5) < Instant::ZERO + REBALANCE_TIMEOUT {
+    let mut at = joined_at;
+    while at + Duration::from_secs(5) < joined_at + REBALANCE_TIMEOUT {
         at += Duration::from_secs(5);
         coordinator.advance_to(&mut world, at);
         let beat = coordinator.heartbeat(
             &mut world,
             &arrived(HEARTBEAT_VERSION, at)?,
-            &heartbeat_request(classic, 2),
+            &heartbeat_request(classic, 3),
         );
         assert_eq!(beat.error_code, ErrorCode::to_wire(None), "at {at:?}");
     }
-    let settled = coordinator.advance_to(&mut world, Instant::ZERO + REBALANCE_TIMEOUT);
+    let settled = coordinator.advance_to(&mut world, joined_at + REBALANCE_TIMEOUT);
     assert!(settled.groups_changed);
     let group = world
         .group(&payments)

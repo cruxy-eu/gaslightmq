@@ -375,18 +375,49 @@ No table here repeats those versions: a test asks the real broker for its `ApiVe
   A World can also give a principal to a `client.id`, which no cluster of Kafka does:
   [the principals of a World](../domains/acls.md#the-principals-of-a-world) tell the clients of one host apart, and authenticate nobody.
 - **A request is answered by the node whose endpoint it arrived on.**
-  A Produce or a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
+  A Produce for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`,
   and a request about a group on a node that is not its coordinator with `NOT_COORDINATOR`.
-  No node serves a Fetch as a follower.
+- **A replica in sync serves the Fetch of a consumer.**
+  From version 11 of Fetch, a broker of Kafka answers a consumer from its own copy of the log, whether it leads the partition or follows it:
+  `KafkaApis.handleFetchRequest` gives such a Fetch the metadata of its client, and `FetchParams.fetchOnlyLeader` then lets a follower read.
+  The broker does the same on every node that holds a replica in sync with the leader.
+  It checks the leader epoch that the consumer knows first, as the leader does, and names no preferred replica:
+  Kafka names one only when `replica.selector.class` is set, which the broker does not have, and `client.rack` changes nothing without it.
+  Below version 11, and on a node without a replica, a Fetch for a partition that the node does not lead is answered with `NOT_LEADER_OR_FOLLOWER`.
+  A replica that fell out of sync refuses the same way: a World holds one log for a partition, so it cannot serve what a lagging replica of Kafka would, up to the high watermark that it last heard of.
+- **One request creates no more than 10,000 partitions.**
+  The controller of Kafka refuses a `CreateTopics` whose topics ask for more partitions between them, and a `CreatePartitions` that adds more, with `POLICY_VIOLATION` for every topic of the request.
+  The broker does the same. No property of Kafka changes that number, so the broker has none for it.
 - **Records are record batches of the current format.**
   The broker keeps a batch as the client sent it, compressed or not, with the offset that it got.
-  Before it appends, it checks what a broker of Kafka checks: the checksum, the size against `max.message.bytes`,
+  Before it appends, it checks what a broker of Kafka checks, in the order of Kafka:
   the in-sync replicas against `min.insync.replicas` for a Produce that asks for all of them,
+  that the batch starts at offset 0, its size against `max.message.bytes`, its checksum,
   and the sequence numbers of an idempotent producer.
 - **Producers are idempotent, and not transactional.**
   `InitProducerId` without a transactional ID gives a producer its ID and its epoch.
   With a transactional ID it is answered with `UNSUPPORTED_VERSION`, and so is a `FindCoordinator` for a transaction:
   that error ends the attempt, where a coordinator that is "not available" would keep the client waiting until its own timeout.
+- **The empty group ID holds offsets, and no members.**
+  A broker of Kafka takes an `OffsetCommit` and an `OffsetFetch` under the empty group ID, as the clients from before groups used it, and lets no member join under it.
+  The broker does the same: the World keeps those offsets beside its groups, and the node that Kafka's hash of the empty ID picks coordinates them.
+  Wherever Kafka takes that ID, the offsets are a group as any other: `FindCoordinator` names their coordinator, and once a client committed one, `ListGroups` lists an empty group without a protocol, `DescribeGroups` describes it and `DeleteGroups` deletes it with its offsets.
+  What a member does under that ID is refused with `INVALID_GROUP_ID`, and so is a `ConsumerGroupDescribe`.
+  No incident names the empty group ID: its coordinator moves when its node goes down with failover, to the node that the coordinator of a group moves to, and by no "coordinator moves" incident.
+- **A group of the consumer protocol counts its epochs as Kafka does.**
+  A new group of Kafka is at epoch 1, with the target assignment of that epoch, so its first member takes epoch 2.
+  When its last member leaves, the group takes its next epoch, and its target assignment follows at once: nothing is left to assign.
+- **A group of the consumer protocol computes a target assignment at most once in `group.consumer.assignment.interval.ms`.**
+  A group that has none yet, because it is new or its last member left, computes one with the heartbeat that gives it its next epoch.
+  Any other group waits: the first heartbeat that arrives the interval after its last target assignment, on the clock of the World, computes the next one.
+  Until then the group is `Assigning`, with an epoch that is higher than the one of its target assignment.
+  By the default, a second member that joins within a second of the first one takes the epoch of the first member and no partition, and takes the epoch of the group with its first heartbeat after the interval.
+  A regular expression that is broken is refused in the words of RE2/J, with which a broker of Kafka reads it, where RE2/J has words for what is broken.
+- **A member commits in an epoch that it left behind, on the partitions that it had by then.**
+  A commit can be on its way while its member takes the next epoch of its group.
+  As a broker of Kafka does, the broker keeps the epoch in which a member was given each partition that it has or still has to give up, and takes an `OffsetCommit` in an older epoch of the member when that epoch is not before the one of any partition that it names.
+  One partition that the member was given later, or does not have, refuses the whole commit with `STALE_MEMBER_EPOCH`, and with `ILLEGAL_GENERATION` for a member of the classic protocol, and so does an epoch that the member has not reached.
+  A static member that leaves for now has its partitions from epoch 0 when it comes back, so a commit under its old member ID is refused.
 - **A call waits on the clock of the broker.**
   A Fetch waits for its minimum of bytes for as long as it says.
   A `JoinGroup` waits for the other members of its group, for the rebalance timeout of the group at most.
@@ -440,10 +471,12 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | `default.replication.factor` | `1` | Gives a partition that many replicas when nobody says how many. |
 | `message.max.bytes` | `1048588` | Is the `max.message.bytes` of a topic that sets none. |
 | `min.insync.replicas` | `1` | Is the `min.insync.replicas` of a topic that sets none. |
+| `offset.metadata.max.bytes` | `4096` | Refuses the offset of an `OffsetCommit` whose metadata is longer with `OFFSET_METADATA_TOO_LARGE`, and commits the other offsets of the request. |
 | `group.initial.rebalance.delay.ms` | `3000` | Waits that long for more members before the first rebalance of an empty group. |
 | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` | `6000`, `1800000` | Refuses a member of the classic protocol whose session timeout lies outside them. |
 | `group.consumer.session.timeout.ms` | `45000` | Lets a member of the consumer protocol go that long after its last heartbeat. |
 | `group.consumer.heartbeat.interval.ms` | `5000` | Tells a member of the consumer protocol to send a heartbeat that often. |
+| `group.consumer.assignment.interval.ms` | `1000` | Computes the target assignment of a group of the consumer protocol no sooner than that long after the one before. `0` computes each at once. |
 | `group.consumer.migration.policy` | `bidirectional` | Lets a group with members of one protocol take a member of the other: `upgrade` turns a classic group into a consumer group when a member of the consumer protocol joins, `downgrade` turns it back when its last member of the consumer protocol leaves, `bidirectional` does both and `disabled` neither. |
 | `group.consumer.assignors` | `uniform,range` | Lets a member of the consumer protocol ask for these assignors, and assigns the partitions of a group whose members ask for none with the first. |
 | `authorizer.class.name` | Empty: no authorizer. | Has an [authorizer](../domains/acls.md#the-authorizer) when it names Kafka's standard one, `org.apache.kafka.metadata.authorizer.StandardAuthorizer`, and takes no other name. |
@@ -452,7 +485,7 @@ The broker has a property only for behaviour that it has, and `DescribeConfigs` 
 | Property of a topic | Default | The broker |
 |---|---|---|
 | `max.message.bytes` | That of the cluster. | Refuses a larger batch with `MESSAGE_TOO_LARGE`. |
-| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. |
+| `min.insync.replicas` | That of the cluster. | Refuses a Produce that asks for all in-sync replicas, while the partition has fewer of them, with `NOT_ENOUGH_REPLICAS`. A partition with fewer replicas than that needs all of them in sync, and no more, as in Kafka. |
 | `message.timestamp.type` | `CreateTime` | Keeps the timestamps of the producer, or writes the time of the append with `LogAppendTime`. |
 
 `super.users` is no property of the broker yet.

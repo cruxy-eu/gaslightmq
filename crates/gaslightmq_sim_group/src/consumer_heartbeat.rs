@@ -7,12 +7,12 @@ use gaslightmq_wire::messages::consumer_group_heartbeat_request::TopicPartitions
 use gaslightmq_wire::messages::consumer_group_heartbeat_response::{Assignment as WireAssignment, TopicPartitions};
 use gaslightmq_wire::messages::{ConsumerGroupHeartbeatRequest, ConsumerGroupHeartbeatResponse};
 use gaslightmq_world::{
-    Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, GroupMembers, World,
+    Assignment, ClusterConfigs, ConsumerAssignor, ConsumerGroup, ConsumerMember, Group, MemberEpoch, World,
 };
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
-use crate::classic_members::retarget;
+use crate::classic_members::retarget_when_due;
 use crate::consumer::{ConsumerCoordination, subscribed_of, subscription_regex, topics_of};
 use crate::coordinator::{GroupCoordinator, coordinated, millis};
 use crate::reconcile::reconcile;
@@ -57,7 +57,10 @@ impl GroupCoordinator {
     ///   from each heartbeat.
     /// - The group takes its next epoch when a member joins or leaves, a member subscribes to other topics, or a
     ///   topic that a member subscribes to gets other partitions. The assignor that most members ask for, or the
-    ///   first of `group.consumer.assignors`, then gives every member its target.
+    ///   first of `group.consumer.assignors`, then gives every member its target: at once in a group that has no
+    ///   target assignment yet, and otherwise with the first heartbeat that arrives
+    ///   `group.consumer.assignment.interval.ms` after the target assignment before. Until then the group is
+    ///   `Assigning`, and a member that joined takes the epoch of the older target assignment, without partitions.
     /// - A member gives up the partitions that its target no longer has before it takes the next epoch, and takes a
     ///   partition only once no other member has it. A member that does not give up its partitions within its
     ///   rebalance timeout is fenced.
@@ -133,7 +136,7 @@ impl GroupCoordinator {
         if joining {
             self.upgrade(world, id, arrived.node, arrived.at, settled)?;
         }
-        let missing = not_found(world, id);
+        let missing = not_found(world, id, false);
         let found = world.group_mut(id).and_then(|group| {
             if joining {
                 group.consumer_or_insert()
@@ -211,10 +214,8 @@ impl GroupCoordinator {
             group.subscribed = subscribed;
         }
 
-        // 3. The target assignment of the epoch.
-        if group.epoch > group.assignment_epoch {
-            retarget(group, &configs.group_consumer_assignors);
-        }
+        // 3. The target assignment of the epoch, once the group computes one.
+        retarget_when_due(group, configs, arrived.at);
 
         // 4. The member moves toward its target.
         let Some(current) = group.members.get(&member_id).cloned() else {
@@ -260,7 +261,7 @@ impl GroupCoordinator {
         instance: Option<GroupInstanceId>,
         settled: &mut Settled,
     ) -> Result<(), Refusal> {
-        let missing = not_found(world, id);
+        let missing = not_found(world, id, true);
         let Some(group) = world.group_mut(id).and_then(Group::consumer_mut) else {
             return Err(missing);
         };
@@ -285,6 +286,15 @@ impl GroupCoordinator {
                     if let Some(member) = group.members.get_mut(&known) {
                         member.left_temporarily = true;
                         member.pending_revocation = Assignment::new();
+                        // As in Kafka, the member that comes back has its partitions from epoch 0, under its new
+                        // member ID: a commit under the old one is refused.
+                        let assigned = &member.assigned;
+                        member
+                            .assignment_epochs
+                            .retain(|(topic, partition), _| assigned.contains(*topic, *partition));
+                        for epoch in member.assignment_epochs.values_mut() {
+                            *epoch = MemberEpoch(0);
+                        }
                     }
                     run.revocations.remove(&known);
                     settled.groups_changed = true;
@@ -349,8 +359,8 @@ fn existing_member(
             ));
         }
         let mut member = member.clone();
-        member.epoch = gaslightmq_world::MemberEpoch(0);
-        member.previous_epoch = gaslightmq_world::MemberEpoch(0);
+        member.epoch = MemberEpoch(0);
+        member.previous_epoch = MemberEpoch(0);
         member.left_temporarily = false;
         if known == *member_id {
             return Ok(Existing::Known(member));
@@ -513,10 +523,16 @@ fn wire_assignment(assignment: &Assignment) -> WireAssignment {
 }
 
 /// The refusal of a heartbeat that names a group of the consumer protocol that is not there.
-fn not_found(world: &World, id: &GroupId) -> Refusal {
-    let message = match world.group(id).and_then(Group::members) {
-        Some(GroupMembers::Classic(_)) => format!("Group {id} is not a consumer group."),
-        _ => format!("Consumer group {id} not found."),
+///
+/// Kafka words a group that is not there at all in two ways: `Consumer group X not found.` to a member that sends a
+/// heartbeat, and `Group X not found.` to one that leaves.
+fn not_found(world: &World, id: &GroupId, leaving: bool) -> Refusal {
+    let message = if world.group(id).is_some_and(Group::exists) {
+        format!("Group {id} is not a consumer group.")
+    } else if leaving {
+        format!("Group {id} not found.")
+    } else {
+        format!("Consumer group {id} not found.")
     };
     Refusal::with(ErrorCode::GROUP_ID_NOT_FOUND, message)
 }

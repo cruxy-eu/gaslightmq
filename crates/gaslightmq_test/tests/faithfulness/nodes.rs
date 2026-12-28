@@ -51,7 +51,6 @@ const FIRST_LEADER_EPOCH: i32 = 0;
 const READ_UP_TO: i64 = 1;
 
 #[tokio::test]
-#[ignore = "PR B: from v11 a follower of Kafka serves the Fetch of a consumer; configs PR: the properties in the answer to CreateTopics"]
 async fn every_node_answers_for_the_partitions_that_it_leads_and_refuses_the_others_as_in_kafka() -> anyhow::Result<()>
 {
     let kafka = KafkaCluster::plaintext()
@@ -66,14 +65,14 @@ async fn every_node_answers_for_the_partitions_that_it_leads_and_refuses_the_oth
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
     // Both clusters put the replicas where the test says, so the same node leads the same partition in both.
     let create = *both.versions_of::<CreateTopicsRequest>()?.end();
-    both.ask(
+    both.hear(
         create,
         &CreateTopics::of(vec![
             CreateTopics::topic_on(ORDERS, &REPLICAS_OF_THE_ORDERS),
             CreateTopics::topic_on(PAYMENTS, &REPLICAS_OF_THE_PAYMENTS),
         ]),
     )
-    .await;
+    .await?;
     both.wait_for_topic(ORDERS, REPLICAS_OF_THE_ORDERS.len()).await?;
     both.wait_for_topic(PAYMENTS, REPLICAS_OF_THE_PAYMENTS.len()).await?;
     let orders = both.topic(ORDERS).await?;

@@ -7,7 +7,8 @@ use gaslightmq_world::World;
 
 use crate::answer::{Answered, Settled};
 use crate::arrived::Arrived;
-use crate::coordinator::{GroupCoordinator, coordinated};
+use crate::coordinator::GroupCoordinator;
+use crate::offsets::Owner;
 use crate::response::code;
 
 impl GroupCoordinator {
@@ -16,6 +17,7 @@ impl GroupCoordinator {
     ///
     /// As a broker of Kafka does, a group with members is `NON_EMPTY_GROUP`, a group that is not there
     /// `GROUP_ID_NOT_FOUND`, and a group that the node does not coordinate `NOT_COORDINATOR`.
+    /// The empty group ID names the group of the offsets that clients keep under it, which goes as any other.
     pub fn delete_groups(
         &mut self,
         world: &mut World,
@@ -46,18 +48,21 @@ impl GroupCoordinator {
         asked: &str,
         settled: &mut Settled,
     ) -> Result<(), ErrorCode> {
-        let id = coordinated(world, arrived.node, asked)?;
-        self.reconcile(world, &id, arrived.at, settled);
-        let group = world
-            .group_mut(&id)
+        let owner = Owner::named(world, arrived.node, asked)?;
+        if let Owner::Group(id) = &owner {
+            self.reconcile(world, id, arrived.at, settled);
+        }
+        let group = Some(owner.group(world))
             .filter(|group| group.exists())
             .ok_or(ErrorCode::GROUP_ID_NOT_FOUND)?;
         if group.has_members() {
             return Err(ErrorCode::NON_EMPTY_GROUP);
         }
         group.delete();
-        self.groups.remove(&id);
-        self.consumers.remove(&id);
+        if let Owner::Group(id) = &owner {
+            self.groups.remove(id);
+            self.consumers.remove(id);
+        }
         settled.groups_changed = true;
         Ok(())
     }

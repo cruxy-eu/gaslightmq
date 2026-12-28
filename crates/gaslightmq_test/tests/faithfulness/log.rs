@@ -186,7 +186,6 @@ impl SameTopics {
 }
 
 #[tokio::test]
-#[ignore = "PR B: Kafka takes acks=all with min.insync.replicas above the replicas, and tells the append time of a LogAppendTime topic"]
 async fn produce_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameTopics::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
@@ -253,7 +252,7 @@ async fn produce_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> 
             Produce::to(payments, &[FIRST_PARTITION], &too_large, Produce::ALL_IN_SYNC_REPLICAS)
         })
         .await;
-        // The ledger has one replica and wants two in sync: the leader alone takes the batch, and "all" do not.
+        // The ledger has one replica and wants two in sync: a partition needs no more replicas in sync than it has.
         for acks in [Produce::ALL_IN_SYNC_REPLICAS, Produce::THE_LEADER_ALONE] {
             both.ask_with(version, &ledger, |ledger| {
                 Produce::to(ledger, &[FIRST_PARTITION], &two_orders, acks)
@@ -279,7 +278,6 @@ async fn produce_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> 
 }
 
 #[tokio::test]
-#[ignore = "PR B: Kafka refuses an older producer epoch with INVALID_PRODUCER_EPOCH, and tells the log start of a duplicate"]
 async fn an_idempotent_producer_gets_its_id_and_writes_in_sequence_as_in_kafka() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameTopics::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;

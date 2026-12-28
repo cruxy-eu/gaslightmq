@@ -301,11 +301,13 @@ const NUM_PARTITIONS: &str = "num.partitions";
 const DEFAULT_REPLICATION_FACTOR: &str = "default.replication.factor";
 const MESSAGE_MAX_BYTES: &str = "message.max.bytes";
 const MIN_INSYNC_REPLICAS: &str = "min.insync.replicas";
+const OFFSET_METADATA_MAX_BYTES: &str = "offset.metadata.max.bytes";
 const GROUP_INITIAL_REBALANCE_DELAY_MS: &str = "group.initial.rebalance.delay.ms";
 const GROUP_MIN_SESSION_TIMEOUT_MS: &str = "group.min.session.timeout.ms";
 const GROUP_MAX_SESSION_TIMEOUT_MS: &str = "group.max.session.timeout.ms";
 const GROUP_CONSUMER_SESSION_TIMEOUT_MS: &str = "group.consumer.session.timeout.ms";
 const GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: &str = "group.consumer.heartbeat.interval.ms";
+const GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS: &str = "group.consumer.assignment.interval.ms";
 const GROUP_CONSUMER_ASSIGNORS: &str = "group.consumer.assignors";
 const GROUP_CONSUMER_MIGRATION_POLICY: &str = "group.consumer.migration.policy";
 const MAX_MESSAGE_BYTES: &str = "max.message.bytes";
@@ -377,6 +379,11 @@ impl Serialize for ClusterConfigs {
             Written::Number(u64::from(self.min_insync_replicas.get())),
         );
         differs(
+            OFFSET_METADATA_MAX_BYTES,
+            self.offset_metadata_max_bytes != default.offset_metadata_max_bytes,
+            Written::Number(u64::from(self.offset_metadata_max_bytes)),
+        );
+        differs(
             GROUP_INITIAL_REBALANCE_DELAY_MS,
             self.group_initial_rebalance_delay != default.group_initial_rebalance_delay,
             written_millis(self.group_initial_rebalance_delay),
@@ -400,6 +407,11 @@ impl Serialize for ClusterConfigs {
             GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS,
             self.group_consumer_heartbeat_interval != default.group_consumer_heartbeat_interval,
             written_millis(self.group_consumer_heartbeat_interval),
+        );
+        differs(
+            GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS,
+            self.group_consumer_assignment_interval != default.group_consumer_assignment_interval,
+            written_millis(self.group_consumer_assignment_interval),
         );
         differs(
             GROUP_CONSUMER_MIGRATION_POLICY,
@@ -456,11 +468,13 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
         DEFAULT_REPLICATION_FACTOR => configs.default_replication_factor = value.at_least_one(name)?,
         MESSAGE_MAX_BYTES => configs.message_max_bytes = value.int(name)?,
         MIN_INSYNC_REPLICAS => configs.min_insync_replicas = value.at_least_one(name)?,
+        OFFSET_METADATA_MAX_BYTES => configs.offset_metadata_max_bytes = value.int(name)?,
         GROUP_INITIAL_REBALANCE_DELAY_MS => configs.group_initial_rebalance_delay = value.millis(name)?,
         GROUP_MIN_SESSION_TIMEOUT_MS => configs.group_min_session_timeout = value.millis(name)?,
         GROUP_MAX_SESSION_TIMEOUT_MS => configs.group_max_session_timeout = value.millis(name)?,
         GROUP_CONSUMER_SESSION_TIMEOUT_MS => configs.group_consumer_session_timeout = value.millis(name)?,
         GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS => configs.group_consumer_heartbeat_interval = value.millis(name)?,
+        GROUP_CONSUMER_ASSIGNMENT_INTERVAL_MS => configs.group_consumer_assignment_interval = value.millis(name)?,
         GROUP_CONSUMER_ASSIGNORS => {
             let text = value.word(name)?;
             let assignors = text

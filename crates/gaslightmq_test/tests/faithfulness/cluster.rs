@@ -35,6 +35,10 @@ const ONLY_BROKER: i32 = 1;
 /// More replicas than a cluster of one broker can hold.
 const TOO_MANY_REPLICAS: i16 = 3;
 
+/// More partitions than the controller of Kafka creates or adds for one request: it takes 10,000 at most, beside
+/// the few that a topic of these tests has.
+const TOO_MANY_PARTITIONS_AT_ONCE: i32 = 20_000;
+
 /// The groups of the tests.
 const ANALYTICS: &str = "analytics-etl";
 const BILLING: &str = "billing";
@@ -52,7 +56,7 @@ const TOPIC_PROPERTIES: [&str; 5] = [
 const NO_SUCH_PROPERTY: &str = "no.such.property";
 
 /// The properties of a broker that the broker of GaslightMQ has.
-const BROKER_PROPERTIES: [&str; 12] = [
+const BROKER_PROPERTIES: [&str; 13] = [
     "auto.create.topics.enable",
     "num.partitions",
     "default.replication.factor",
@@ -63,6 +67,7 @@ const BROKER_PROPERTIES: [&str; 12] = [
     "group.max.session.timeout.ms",
     "group.consumer.session.timeout.ms",
     "group.consumer.heartbeat.interval.ms",
+    "group.consumer.assignment.interval.ms",
     "group.consumer.migration.policy",
     "group.consumer.assignors",
 ];
@@ -158,7 +163,6 @@ async fn describe_cluster_is_what_kafka_answers_at_every_version() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "PR B: an unknown topic gets no authorized operations, a name that is no topic name is UNKNOWN_TOPIC_OR_PARTITION where Kafka says INVALID_TOPIC_EXCEPTION, and a cursor past the topics is not refused"]
 async fn describe_topic_partitions_is_what_kafka_answers_page_by_page() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -237,7 +241,7 @@ async fn find_coordinator_is_what_kafka_answers_at_every_version() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "configs PR: from v5 Kafka lists every property of the created topic; PR B: the text for a topic that exists"]
+#[ignore = "configs PR: from v5 Kafka lists every property of the created topic"]
 async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
     let gaslight = GaslightMq::broker().start().await?;
@@ -305,7 +309,7 @@ async fn create_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
 }
 
 #[tokio::test]
-#[ignore = "PR B: the error messages of CreateTopics are not Kafka's texts"]
+#[ignore = "configs PR: from v5 Kafka lists every property of the created topic"]
 async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext().start().await?;
     let gaslight = GaslightMq::broker().start().await?;
@@ -320,6 +324,7 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
             CreateTopics::topic(&refused, 0, 1),
             CreateTopics::topic(&refused, 1, 0),
             CreateTopics::topic(&refused, 1, TOO_MANY_REPLICAS),
+            CreateTopics::topic(&refused, TOO_MANY_PARTITIONS_AT_ONCE, 1),
             CreateTopics::topic_with_config(&refused, NO_SUCH_PROPERTY, "1"),
             CreateTopics::topic_with_config(&refused, "max.message.bytes", "many"),
             CreateTopics::topic_with_config(&refused, "min.insync.replicas", "0"),
@@ -362,7 +367,6 @@ async fn create_topics_refuses_what_kafka_refuses_at_every_version() -> anyhow::
 }
 
 #[tokio::test]
-#[ignore = "PR B: the error messages of DeleteTopics are not Kafka's texts"]
 async fn delete_topics_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -417,7 +421,6 @@ async fn delete_topics_is_what_kafka_answers_at_every_version() -> anyhow::Resul
 }
 
 #[tokio::test]
-#[ignore = "PR B: the error messages of CreatePartitions are not Kafka's texts, and an unknown topic has a message where Kafka has none"]
 async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::Result<()> {
     let kafka = KafkaCluster::plaintext()
         .with_broker_property(AUTO_CREATE_TOPICS, "false")
@@ -449,6 +452,9 @@ async fn create_partitions_is_what_kafka_answers_at_every_version() -> anyhow::R
         both.ask(version, &CreatePartitions::to(&grown, 2)).await;
         both.ask(version, &CreatePartitions::to(&grown, 0)).await;
         both.ask(version, &CreatePartitions::to(NO_SUCH_TOPIC, 3)).await;
+        // More partitions than one request adds.
+        both.ask(version, &CreatePartitions::to(&grown, TOO_MANY_PARTITIONS_AT_ONCE))
+            .await;
         // The new partitions go where the request puts them: one list of brokers for each new partition.
         both.ask(version, &CreatePartitions::to_on(&grown, 4, &[&[ONLY_BROKER]]))
             .await;

@@ -10,7 +10,8 @@ use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_world::{ClassicGroup, ClassicGroupState, Group, GroupMembers, World};
 
 use crate::arrived::Arrived;
-use crate::coordinator::{GroupCoordinator, coordinated};
+use crate::coordinator::GroupCoordinator;
+use crate::offsets::Owner;
 use crate::response::{code, text};
 
 /// The operations that a client may do on a group of a cluster without an authorizer: `READ`, `DELETE`, `DESCRIBE`,
@@ -46,6 +47,9 @@ impl GroupCoordinator {
     ///
     /// As a broker of Kafka does, a group tells the metadata and the assignment of its members only while it is
     /// stable. A group that does not exist is `Dead`, and from version 6 `GROUP_ID_NOT_FOUND`.
+    /// A request that asks for them is told the operations of each group that is answered without an error.
+    /// The empty group ID names the group of the offsets that clients keep under it: an empty group without a
+    /// protocol, once a client committed one.
     pub fn describe_groups(
         &self,
         world: &mut World,
@@ -62,14 +66,13 @@ impl GroupCoordinator {
             .groups
             .iter()
             .map(|asked| {
-                let described = DescribedGroup::default()
-                    .with_group_id(asked.clone())
-                    .with_authorized_operations(operations);
-                let id = match coordinated(world, arrived.node, asked) {
-                    Ok(id) => id,
+                let described = DescribedGroup::default().with_group_id(asked.clone());
+                let owner = match Owner::named(world, arrived.node, asked) {
+                    Ok(owner) => owner,
                     Err(error) => return described.with_error_code(code(Some(error))),
                 };
-                match world.group(&id).filter(|group| group.exists()) {
+                let id = owner.id();
+                let described = match owner.known(world).filter(|group| group.exists()) {
                     None => not_found(version, described, &format!("Group {id} not found.")),
                     Some(group) => match group.members() {
                         Some(GroupMembers::Classic(classic)) => describe(version, described, classic),
@@ -79,6 +82,13 @@ impl GroupCoordinator {
                         // A group that only committed offsets is an empty group without a protocol.
                         None => described.with_group_state(text("Empty")),
                     },
+                };
+                // A broker of Kafka tells the operations of a group that it answered without an error, and of no
+                // other.
+                if described.error_code == code(None) {
+                    described.with_authorized_operations(operations)
+                } else {
+                    described
                 }
             })
             .collect();
@@ -86,14 +96,19 @@ impl GroupCoordinator {
     }
 
     /// `ListGroups`: the groups that the node coordinates, of the states and the types that the request filters on.
+    ///
+    /// As a broker of Kafka does, it lists the group of the offsets that clients keep under the empty group ID with
+    /// the others, once a client committed one.
     pub fn list_groups(&self, world: &World, arrived: &Arrived, request: &ListGroupsRequest) -> ListGroupsResponse {
         let version = arrived.version;
         let wanted = |filter: &[StrBytes], value: &str| {
             filter.is_empty() || filter.iter().any(|asked| asked.eq_ignore_ascii_case(value))
         };
-        let groups = world
-            .groups()
-            .iter()
+        let unnamed = world.unnamed_group().map(|group| ("", group));
+        let named = world.groups().iter().map(|(id, group)| (id.as_str(), group));
+        let groups = unnamed
+            .into_iter()
+            .chain(named)
             .filter(|(_, group)| group.coordinator() == arrived.node && group.exists())
             .filter_map(|(id, group)| {
                 let (protocol_type, kind) = match group.members() {
@@ -108,7 +123,7 @@ impl GroupCoordinator {
                     return None;
                 }
                 let listed = ListedGroup::default()
-                    .with_group_id(WireGroupId(text(id.as_str())))
+                    .with_group_id(WireGroupId(text(id)))
                     .with_protocol_type(text(protocol_type));
                 let listed = if version >= 4 {
                     listed.with_group_state(text(state))

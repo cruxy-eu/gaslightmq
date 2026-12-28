@@ -54,6 +54,10 @@ enum Change {
         group: GroupId,
         to: BrokerId,
     },
+    /// The coordinator of the offsets that clients keep under the empty group ID.
+    UnnamedCoordinator {
+        to: BrokerId,
+    },
     Rebalance {
         group: GroupId,
     },
@@ -102,7 +106,7 @@ impl World {
     /// | Incident | The World afterwards |
     /// |---|---|
     /// | Leader moves | The named broker leads the partition, or the first in-sync replica that is live and does not lead it. The leader epoch is one higher. |
-    /// | Broker goes down | The node is down, and in sync for no partition. Every partition it led has no leader and the next epoch, and every group it coordinates has no coordinator that answers. With failover, each of those moves instead. |
+    /// | Broker goes down | The node is down, and in sync for no partition. Every partition it led has no leader and the next epoch, and every group it coordinates has no coordinator that answers. With failover, each of those moves instead, and so do the offsets that clients keep under the empty group ID. |
     /// | Broker goes unresponsive | The node takes requests and never answers. It keeps its partitions and groups. |
     /// | Broker comes back | The node is live, and in sync for its partitions again. Leaders and coordinators stay. |
     /// | Rebalance | A classic group prepares a rebalance, and a group of the consumer protocol gets its next epoch. |
@@ -143,6 +147,14 @@ impl World {
         for consequence in expanded.consequences() {
             changes.extend(planner.consequence(consequence, now)?);
         }
+        // The offsets under the empty group ID fail over with the groups of the node. No incident names them, so
+        // they stay where they are when no other node is live.
+        if let Incident::BrokerGoesDown { broker, failover: true } = incident
+            && self.unnamed_group().is_some_and(|group| group.coordinator() == *broker)
+            && let Some(to) = planner.next_live_after(*broker)
+        {
+            changes.push(Change::UnnamedCoordinator { to });
+        }
         Ok(changes)
     }
 
@@ -160,6 +172,11 @@ impl World {
             }
             Change::Coordinator { group, to } => {
                 if let Some(group) = self.group_mut(&group) {
+                    group.move_to(to);
+                }
+            }
+            Change::UnnamedCoordinator { to } => {
+                if let Some(group) = self.unnamed_group_mut() {
                     group.move_to(to);
                 }
             }
@@ -424,22 +441,27 @@ impl Planner<'_> {
             }
             broker
         } else {
-            // The next live node after the coordinator, in the order of the IDs, going round.
-            let nodes = self.world.nodes();
-            let after = nodes.iter().position(|node| node.id() > current).unwrap_or(0);
-            nodes
-                .iter()
-                .cycle()
-                .skip(after)
-                .take(nodes.len())
-                .map(crate::Node::id)
-                .find(|node| *node != current && self.is_live(*node))
+            self.next_live_after(current)
                 .ok_or_else(|| self.impossible(format!("no node other than broker {current} is live")))?
         };
         Ok(Change::Coordinator {
             group: group.clone(),
             to,
         })
+    }
+
+    /// The next live node after `current`, in the order of the IDs, going round: where a coordinator moves to when
+    /// nobody says where.
+    fn next_live_after(&self, current: BrokerId) -> Option<BrokerId> {
+        let nodes = self.world.nodes();
+        let after = nodes.iter().position(|node| node.id() > current).unwrap_or(0);
+        nodes
+            .iter()
+            .cycle()
+            .skip(after)
+            .take(nodes.len())
+            .map(crate::Node::id)
+            .find(|node| *node != current && self.is_live(*node))
     }
 
     fn records_appended(

@@ -84,6 +84,10 @@ fn assignors(assignors: &[ConsumerAssignor]) -> String {
 }
 
 /// The properties of the cluster, in the order of their names.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the table of the properties of the cluster: an entry for each, with the words of Kafka"
+)]
 fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
     let default = ClusterConfigs::default();
     let mut entries = vec![
@@ -125,6 +129,13 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             &default.min_insync_replicas,
         ),
         of_cluster(
+            "offset.metadata.max.bytes",
+            INT,
+            "The maximum size for a metadata entry associated with an offset commit.",
+            &configs.offset_metadata_max_bytes,
+            &default.offset_metadata_max_bytes,
+        ),
+        of_cluster(
             "group.initial.rebalance.delay.ms",
             INT,
             "The amount of time the group coordinator will wait for more consumers to join a new group before \
@@ -159,6 +170,13 @@ fn cluster_entries(configs: &ClusterConfigs) -> Vec<Entry> {
             "The heartbeat interval given to the members of a consumer group.",
             &millis(configs.group_consumer_heartbeat_interval),
             &millis(default.group_consumer_heartbeat_interval),
+        ),
+        of_cluster(
+            "group.consumer.assignment.interval.ms",
+            INT,
+            "The interval between assignment updates for a consumer group.",
+            &millis(configs.group_consumer_assignment_interval),
+            &millis(default.group_consumer_assignment_interval),
         ),
         of_cluster(
             "group.consumer.assignors",
@@ -332,7 +350,7 @@ impl Broker {
                     }
                     Err(refusal) => result
                         .with_error_code(refusal.code())
-                        .with_error_message(Some(text(refusal.message()))),
+                        .with_error_message(refusal.wire_message()),
                 }
             })
             .collect();

@@ -19,9 +19,9 @@ use gaslightmq_wire::messages::offset_commit_request::{OffsetCommitRequestPartit
 use gaslightmq_wire::messages::offset_fetch_request::{OffsetFetchRequestGroup, OffsetFetchRequestTopics};
 use gaslightmq_wire::messages::sync_group_request::SyncGroupRequestAssignment;
 use gaslightmq_wire::messages::{
-    DescribeGroupsRequest, GroupId as WireGroupId, HeartbeatRequest, JoinGroupRequest, JoinGroupResponse,
-    LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest,
-    SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
+    DeleteGroupsRequest, DescribeGroupsRequest, DescribeGroupsResponse, GroupId as WireGroupId, HeartbeatRequest,
+    JoinGroupRequest, JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest,
+    OffsetCommitResponse, OffsetFetchRequest, SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Api, Response};
@@ -38,6 +38,7 @@ const COMMIT_VERSION: i16 = 9;
 const FETCH_VERSION: i16 = 9;
 const DESCRIBE_VERSION: i16 = 6;
 const LIST_VERSION: i16 = 5;
+const DELETE_VERSION: i16 = 2;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `group.initial.rebalance.delay.ms` of a World that sets none.
@@ -50,6 +51,8 @@ const PAYMENTS_HOST: &str = "10.0.4.27";
 /// What a consumer commits with its offsets.
 const COMMITTED_LEADER_EPOCH: i32 = 4;
 const COMMITTED_METADATA: &str = "after order 41";
+/// The group ID of a client that names no group.
+const NO_GROUP: &str = "";
 const SUBSCRIPTION: &[u8] = b"subscribes to orders";
 const ASSIGNMENT_ONE: &[u8] = b"orders/0";
 const ASSIGNMENT_TWO: &[u8] = b"orders/1";
@@ -1017,6 +1020,223 @@ fn a_commit_that_the_coordinator_refuses_leaves_the_session_of_its_member() -> a
     Ok(())
 }
 
+/// A commit of `offset` on partition 0 of the orders, by a client outside every group, under the group ID `group`,
+/// with `metadata` beside the offset.
+fn commit_outside_a_group(group: &str, offset: i64, metadata: &str) -> OffsetCommitRequest {
+    OffsetCommitRequest::default()
+        .with_group_id(WireGroupId(text(group)))
+        .with_generation_id_or_member_epoch(NO_GENERATION)
+        .with_topics(vec![
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(StrBytes::from_static_str("orders")))
+                .with_partitions(vec![
+                    OffsetCommitRequestPartition::default()
+                        .with_partition_index(0)
+                        .with_committed_offset(offset)
+                        .with_committed_metadata(Some(text(metadata))),
+                ]),
+        ])
+}
+
+#[test]
+fn metadata_over_the_limit_of_the_cluster_is_refused_and_the_offset_stays() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER).with_topic(TopicStart::new(orders.clone(), TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    let payments = GroupId::new("payments")?;
+    let commit_at = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let limit = usize::try_from(world.configs().offset_metadata_max_bytes)?;
+    let error =
+        |response: &gaslightmq_wire::messages::OffsetCommitResponse| response.topics[0].partitions[0].error_code;
+
+    let at_the_limit = "x".repeat(limit);
+    let fits = commit_outside_a_group("payments", 42, &at_the_limit);
+    assert_eq!(error(&coordinator.commit_offsets(&mut world, &commit_at, &fits)), 0);
+    let too_long = commit_outside_a_group("payments", 43, &"x".repeat(limit + 1));
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &commit_at, &too_long)),
+        ErrorCode::OFFSET_METADATA_TOO_LARGE.value()
+    );
+
+    let committed = world
+        .group(&payments)
+        .map(Group::committed)
+        .cloned()
+        .unwrap_or_default();
+    let forty_two = CommittedOffset {
+        offset: Offset::from(42),
+        leader_epoch: None,
+        metadata: at_the_limit,
+    };
+    assert_eq!(
+        committed,
+        [(orders.partition(PartitionNumber::from(0)), forty_two)].into()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_client_that_names_no_group_commits_and_fetches_its_offsets() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER)
+        .with_nodes([BrokerId::from(1), BrokerId::from(2)])
+        .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    // Kafka's hash of the empty group ID is 0: the first node coordinates it.
+    let commit_at = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let elsewhere = Arrived {
+        node: BrokerId::from(2),
+        ..commit_at.clone()
+    };
+    let error =
+        |response: &gaslightmq_wire::messages::OffsetCommitResponse| response.topics[0].partitions[0].error_code;
+    let commit = commit_outside_a_group(NO_GROUP, 42, COMMITTED_METADATA);
+
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &elsewhere, &commit)),
+        ErrorCode::NOT_COORDINATOR.value()
+    );
+    assert_eq!(error(&coordinator.commit_offsets(&mut world, &commit_at, &commit)), 0);
+    // Nobody joins under the empty group ID, so nobody is a member of it.
+    let as_a_member = commit
+        .clone()
+        .with_generation_id_or_member_epoch(1)
+        .with_member_id(StrBytes::from_static_str(PAYMENTS_CONSUMER));
+    assert_eq!(
+        error(&coordinator.commit_offsets(&mut world, &commit_at, &as_a_member)),
+        ErrorCode::UNKNOWN_MEMBER_ID.value()
+    );
+
+    let fetch_at = Arrived {
+        version: FETCH_VERSION,
+        ..commit_at
+    };
+    let fetch = OffsetFetchRequest::default().with_groups(vec![
+        OffsetFetchRequestGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_topics(None),
+    ]);
+    let response = coordinator.fetch_offsets(&mut world, &fetch_at, &fetch);
+    assert_eq!(response.groups[0].error_code, 0);
+    let partition = &response.groups[0].topics[0].partitions[0];
+    assert_eq!(
+        (
+            partition.partition_index,
+            partition.committed_offset,
+            partition.metadata.as_deref()
+        ),
+        (0, 42, Some(COMMITTED_METADATA))
+    );
+    assert!(
+        world.groups().is_empty(),
+        "the offsets are those of no group with an ID"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_group_of_the_empty_group_id_is_described_listed_and_deleted_as_any_other() -> anyhow::Result<()> {
+    let orders = TopicName::new("orders")?;
+    let start = WorldStart::new(CLUSTER)
+        .with_nodes([BrokerId::from(1), BrokerId::from(2)])
+        .with_topic(TopicStart::new(orders, TopicId::new([1; 16])?));
+    let mut world = World::new(start)?;
+    let mut coordinator = GroupCoordinator::new();
+    // Kafka's hash of the empty group ID is 0: the first node coordinates it.
+    let describe_at = Arrived {
+        node: BrokerId::from(1),
+        version: DESCRIBE_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let elsewhere = Arrived {
+        node: BrokerId::from(2),
+        ..describe_at.clone()
+    };
+    let describe = DescribeGroupsRequest::default().with_groups(vec![WireGroupId(text(NO_GROUP))]);
+    let delete = DeleteGroupsRequest::default().with_groups_names(vec![WireGroupId(text(NO_GROUP))]);
+    let delete_at = Arrived {
+        version: DELETE_VERSION,
+        ..describe_at.clone()
+    };
+    let list_at = Arrived {
+        version: LIST_VERSION,
+        ..describe_at.clone()
+    };
+
+    // Until a client commits an offset under it, the group is not there, in the words of Kafka for any group.
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(
+        response.groups,
+        [DescribedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_error_code(ErrorCode::GROUP_ID_NOT_FOUND.value())
+            .with_error_message(Some(StrBytes::from_static_str("Group  not found.")))
+            .with_group_state(StrBytes::from_static_str("Dead"))]
+    );
+    let response = coordinator.delete_groups(&mut world, &delete_at, &delete).response;
+    assert_eq!(response.results[0].error_code, ErrorCode::GROUP_ID_NOT_FOUND.value());
+    assert_eq!(
+        coordinator
+            .list_groups(&world, &list_at, &ListGroupsRequest::default())
+            .groups,
+        []
+    );
+
+    let commit_at = Arrived {
+        version: COMMIT_VERSION,
+        ..describe_at.clone()
+    };
+    let commit = commit_outside_a_group(NO_GROUP, 42, COMMITTED_METADATA);
+    assert_eq!(
+        coordinator.commit_offsets(&mut world, &commit_at, &commit).topics[0].partitions[0].error_code,
+        0
+    );
+
+    // Now it is an empty group without a protocol, on the node that coordinates it.
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(
+        response.groups,
+        [DescribedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_group_state(StrBytes::from_static_str("Empty"))]
+    );
+    let response = coordinator.describe_groups(&mut world, &elsewhere, &describe);
+    assert_eq!(response.groups[0].error_code, ErrorCode::NOT_COORDINATOR.value());
+    assert_eq!(
+        coordinator
+            .list_groups(&world, &list_at, &ListGroupsRequest::default())
+            .groups,
+        [ListedGroup::default()
+            .with_group_id(WireGroupId(text(NO_GROUP)))
+            .with_group_state(StrBytes::from_static_str("Empty"))
+            .with_group_type(StrBytes::from_static_str("classic"))]
+    );
+
+    // It goes with its offsets, as a group without members does.
+    let deleted = coordinator.delete_groups(&mut world, &delete_at, &delete);
+    assert_eq!(deleted.response.results[0].error_code, 0);
+    assert!(deleted.settled.groups_changed);
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(response.groups[0].error_code, ErrorCode::GROUP_ID_NOT_FOUND.value());
+    Ok(())
+}
+
 #[test]
 fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let mut world = World::empty(CLUSTER);
@@ -1107,6 +1327,56 @@ fn groups_are_described_and_listed() -> anyhow::Result<()> {
     let empty_only = ListGroupsRequest::default().with_states_filter(vec![StrBytes::from_static_str("empty")]);
     let response = coordinator.list_groups(&world, &list_at, &empty_only);
     assert_eq!(response.groups, []);
+    Ok(())
+}
+
+/// The last version of `DescribeGroups` that answers a group that is not there without an error.
+const DESCRIBE_VERSION_WITHOUT_NOT_FOUND: i16 = 5;
+/// The operations that Kafka allows on a group of a cluster without an authorizer, as the bits of `READ`, `DELETE`,
+/// `DESCRIBE`, `DESCRIBE_CONFIGS` and `ALTER_CONFIGS`, and what an answer writes where it tells none.
+const EVERY_GROUP_OPERATION: i32 = (1 << 3) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 11);
+const NO_OPERATIONS_TOLD: i32 = i32::MIN;
+
+#[test]
+fn a_describe_tells_the_operations_of_the_groups_that_it_answers_without_an_error() -> anyhow::Result<()> {
+    let mut world = World::empty(CLUSTER);
+    let mut coordinator = GroupCoordinator::new();
+    let join_at = Arrived {
+        node: BrokerId::from(1),
+        version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
+        client: Some(ClientId::new(PAYMENTS_CONSUMER)?),
+        host: Some(PAYMENTS_HOST.parse()?),
+        at: Instant::ZERO,
+    };
+    coordinator.join(&mut world, &join_at, &join_request(""));
+    coordinator.advance_to(&mut world, Instant::ZERO + INITIAL_DELAY);
+    let describe = DescribeGroupsRequest::default()
+        .with_groups(vec![payments_group(), WireGroupId(text("nobody"))])
+        .with_include_authorized_operations(true);
+    let operations = |response: DescribeGroupsResponse| -> Vec<i32> {
+        response
+            .groups
+            .iter()
+            .map(|group| group.authorized_operations)
+            .collect()
+    };
+
+    // A group that is not there is an error from version 6, and an answer tells no operations beside an error.
+    let describe_at = Arrived {
+        version: DESCRIBE_VERSION,
+        at: Instant::ZERO + INITIAL_DELAY,
+        ..join_at
+    };
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(operations(response), [EVERY_GROUP_OPERATION, NO_OPERATIONS_TOLD]);
+
+    // Before that it is a dead group without an error, with the operations of any group.
+    let describe_at = Arrived {
+        version: DESCRIBE_VERSION_WITHOUT_NOT_FOUND,
+        ..describe_at
+    };
+    let response = coordinator.describe_groups(&mut world, &describe_at, &describe);
+    assert_eq!(operations(response), [EVERY_GROUP_OPERATION, EVERY_GROUP_OPERATION]);
     Ok(())
 }
 

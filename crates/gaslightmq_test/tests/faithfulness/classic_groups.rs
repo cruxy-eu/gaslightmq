@@ -4,15 +4,15 @@ use gaslightmq_test::{GaslightMq, world};
 use gaslightmq_test_kafka::{KafkaCluster, NewTopic};
 use gaslightmq_wire::ResponseError;
 use gaslightmq_wire::messages::{
-    CreateTopicsRequest, DeleteGroupsRequest, DeleteTopicsRequest, DescribeGroupsRequest, HeartbeatRequest,
-    JoinGroupRequest, JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest,
-    SyncGroupRequest,
+    CreateTopicsRequest, DeleteGroupsRequest, DeleteTopicsRequest, DescribeGroupsRequest, FindCoordinatorRequest,
+    HeartbeatRequest, JoinGroupRequest, JoinGroupResponse, LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest,
+    OffsetFetchRequest, SyncGroupRequest,
 };
 
 use crate::both::{Both, Each};
 use crate::requests::{
-    ClassicMember, CreateTopics, DeleteGroups, DeleteTopics, DescribeGroups, Heartbeat, JoinGroup, LeaveGroup,
-    ListGroups, OffsetCommit, OffsetFetch, SyncGroup,
+    ClassicMember, CreateTopics, DeleteGroups, DeleteTopics, DescribeGroups, FindCoordinator, Heartbeat, JoinGroup,
+    LeaveGroup, ListGroups, OffsetCommit, OffsetFetch, SyncGroup,
 };
 
 /// The topic of the orders, its partitions, and one that it does not have.
@@ -39,6 +39,9 @@ const OF_THE_OTHER: [i32; 1] = [2];
 
 /// The group of a consumer that commits its offsets without joining a group.
 const STANDALONE: &str = "standalone";
+
+/// The empty group ID, under which a client from before groups keeps its offsets.
+const NO_GROUP: &str = "";
 
 /// The offset that a consumer commits, what it notes beside it, and the next offset that it commits.
 const READ_UP_TO: i64 = 3;
@@ -119,7 +122,6 @@ impl Consumer {
 }
 
 #[tokio::test]
-#[ignore = "PR B: from v6 DescribeGroups says in words that a group was not found"]
 async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameOrders::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
@@ -427,7 +429,6 @@ async fn groups_are_listed_as_kafka_lists_them_at_every_version() -> anyhow::Res
 }
 
 #[tokio::test]
-#[ignore = "PR B: Kafka refuses metadata over offset.metadata.max.bytes, and takes a commit of the group without a name"]
 async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameOrders::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
@@ -477,7 +478,7 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
             OffsetCommit::of(version, &consumer, orders, FIRST_PARTITION, READ_UP_TO, &too_much)
         })
         .await;
-        let of_no_group = ClassicMember::new_to("");
+        let of_no_group = ClassicMember::new_to(NO_GROUP);
         both.ask_with(version, &orders, |orders| {
             OffsetCommit::of(version, &of_no_group, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
         })
@@ -525,6 +526,58 @@ async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_e
             .await;
         }
     }
+
+    both.agree()
+}
+
+#[tokio::test]
+async fn the_group_of_the_empty_group_id_is_found_described_listed_and_deleted_as_in_kafka() -> anyhow::Result<()> {
+    let (kafka, gaslight) = SameOrders::start().await?;
+    let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
+    both.wait_for_coordinator(NO_SUCH_GROUP).await?;
+    let orders = both.topic(ORDERS).await?;
+    let find = *both.versions_of::<FindCoordinatorRequest>()?.end();
+    let describe = *both.versions_of::<DescribeGroupsRequest>()?.end();
+    let list = *both.versions_of::<ListGroupsRequest>()?.end();
+    let delete = *both.versions_of::<DeleteGroupsRequest>()?.end();
+    let commit = *both.versions_of::<OffsetCommitRequest>()?.end();
+    let fetch = *both.versions_of::<OffsetFetchRequest>()?.end();
+    let nothing = Each::same(());
+
+    // It has a coordinator as every group has, and is not there until a client commits an offset under it.
+    both.ask(find, &FindCoordinator::of_groups(find, &[NO_GROUP])).await;
+    both.ask(describe, &DescribeGroups::of(&[NO_GROUP])).await;
+    both.ask(delete, &DeleteGroups::of(&[NO_GROUP])).await;
+    both.ask_in_order(
+        list,
+        &nothing,
+        |()| ListGroups::of_every_group(),
+        |(), told| told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str())),
+    )
+    .await;
+
+    // With an offset it is an empty group without a protocol, among the groups that a coordinator lists.
+    let of_no_group = ClassicMember::new_to(NO_GROUP);
+    both.ask_with(commit, &orders, |orders| {
+        OffsetCommit::of(commit, &of_no_group, orders, FIRST_PARTITION, READ_UP_TO, NOTE)
+    })
+    .await;
+    both.ask(describe, &DescribeGroups::of(&[NO_GROUP])).await;
+    both.ask_in_order(
+        list,
+        &nothing,
+        |()| ListGroups::of_every_group(),
+        |(), told| told.groups.sort_by(|a, b| a.group_id.as_str().cmp(b.group_id.as_str())),
+    )
+    .await;
+
+    // It goes with its offset, as a group without members does.
+    both.ask(delete, &DeleteGroups::of(&[NO_GROUP])).await;
+    both.ask(describe, &DescribeGroups::of(&[NO_GROUP])).await;
+    both.ask_with(fetch, &orders, |orders| {
+        OffsetFetch::of(fetch, &[NO_GROUP], orders, &EVERY_PARTITION)
+    })
+    .await;
 
     both.agree()
 }

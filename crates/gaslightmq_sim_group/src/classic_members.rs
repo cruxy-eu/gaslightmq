@@ -8,7 +8,7 @@
 use gaslightmq_clock::Instant;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_wire::messages::{HeartbeatRequest, JoinGroupResponse, SyncGroupRequest, SyncGroupResponse};
-use gaslightmq_world::{Assignment, ClassicJoin, ConsumerGroup, ConsumerMember, Group, MemberState, World};
+use gaslightmq_world::{ClassicJoin, ClusterConfigs, ConsumerGroup, ConsumerMember, Group, MemberState, World};
 
 use crate::answer::Settled;
 use crate::arrived::Arrived;
@@ -35,8 +35,9 @@ pub(crate) fn hosts_classic_members(world: &World, id: &GroupId) -> bool {
 enum Known {
     New,
     Member(Box<ConsumerMember>),
-    /// A static member that joins under a new member ID takes the partitions of the member that its instance had.
-    Replaces(MemberId, Assignment),
+    /// A static member that joins under a new member ID takes the partitions and the target of the member that its
+    /// instance had, each partition from the epoch in which that member was given it.
+    Replaces(MemberId, Box<ConsumerMember>),
 }
 
 impl GroupCoordinator {
@@ -89,8 +90,8 @@ impl GroupCoordinator {
             Some(instance) => match (group.static_member(instance).cloned(), unknown) {
                 (None, true) => Known::New,
                 (Some(old), true) => {
-                    let assigned = group.members.get(&old).map_or_default(|old| old.assigned.clone());
-                    Known::Replaces(old, assigned)
+                    let replaced = group.members.get(&old).cloned().unwrap_or_default();
+                    Known::Replaces(old, Box::new(replaced))
                 }
                 (None, false) => return refuse(ErrorCode::UNKNOWN_MEMBER_ID),
                 (Some(old), false) if old != member_id => return refuse(ErrorCode::FENCED_INSTANCE_ID),
@@ -108,17 +109,19 @@ impl GroupCoordinator {
             return refuse(ErrorCode::UNKNOWN_SERVER_ERROR);
         };
         let before = group.clone();
-        let (existing, replaced) = match known {
-            Known::New => (None, false),
-            Known::Member(existing) => (Some(*existing), false),
-            Known::Replaces(old, assigned) => {
+        let existing = match known {
+            Known::New => None,
+            Known::Member(existing) => Some(*existing),
+            Known::Replaces(old, replaced) => {
                 group.members.remove(&old);
                 run.forget_member(&old);
                 let fresh = ConsumerMember {
-                    assigned,
+                    assigned: replaced.assigned,
+                    assignment_epochs: replaced.assignment_epochs,
+                    target: replaced.target,
                     ..ConsumerMember::default()
                 };
-                (Some(fresh), true)
+                Some(fresh)
             }
         };
 
@@ -156,10 +159,8 @@ impl GroupCoordinator {
             group.subscribed = subscribed;
         }
 
-        // 3. The target assignment.
-        if group.epoch > group.assignment_epoch || replaced {
-            retarget(group, &configs.group_consumer_assignors);
-        }
+        // 3. The target assignment of the epoch, once the group computes one.
+        retarget_when_due(group, &configs, arrived.at);
 
         // 4. The member moves toward its target, with the partitions that it says it owns.
         let Some(current) = group.members.get(&member_id).cloned() else {
@@ -353,7 +354,7 @@ impl GroupCoordinator {
                 group.members.remove(member);
                 run.forget_member(member);
             }
-            group.bump();
+            group.bump_after_members_left();
             group.subscribed = subscribed_of(group, &topics);
             settled.groups_changed = true;
         }
@@ -395,12 +396,21 @@ fn waits_on_unreleased(group: &ConsumerGroup, member: &ConsumerMember) -> bool {
         .any(|(topic, partition)| !member.assigned.contains(topic, partition) && group.owned(topic, partition))
 }
 
-/// The target assignment of every member, for the epoch of the group.
-pub(crate) fn retarget(group: &mut ConsumerGroup, assignors: &[gaslightmq_world::ConsumerAssignor]) {
-    let assignor = preferred_assignor(group, assignors);
+/// Kafka's `maybeUpdateTargetAssignment`: the target assignment of every member for the epoch of the group, when the
+/// group has an epoch that its target assignment has not taken yet.
+///
+/// A group computes a target assignment at most once in `group.consumer.assignment.interval.ms`. Until that long
+/// after the one before, the group keeps the target assignment of its older epoch: every member keeps its target,
+/// and a member that joined since has none.
+pub(crate) fn retarget_when_due(group: &mut ConsumerGroup, configs: &ClusterConfigs, now: Instant) {
+    if !group.assignment_is_due(configs.group_consumer_assignment_interval, now) {
+        return;
+    }
+    let assignor = preferred_assignor(group, &configs.group_consumer_assignors);
     let mut targets = assign(assignor, &group.members, &group.subscribed);
     for (member, known) in &mut group.members {
         known.target = targets.remove(member).unwrap_or_default();
     }
     group.assignment_epoch = group.epoch;
+    group.assigned_at = Some(now);
 }

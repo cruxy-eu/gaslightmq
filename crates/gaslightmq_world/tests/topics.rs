@@ -170,3 +170,39 @@ fn partitions_are_added_round_the_nodes_or_where_a_client_placed_them() -> anyho
     }
     Ok(())
 }
+
+#[test]
+fn a_topic_that_is_only_checked_gets_an_id_that_no_topic_gets() -> anyhow::Result<()> {
+    let orders: TopicName = "orders".parse()?;
+    let seven = Seed::new(7);
+    let mut world = World::new(WorldStart::new(CLUSTER).with_seed(seven))?;
+
+    let first = world.make_up_topic_id(&orders);
+    let second = world.make_up_topic_id(&orders);
+    let created = world
+        .create_topic(orders.clone(), TopicConfigs::default(), &round_robin(1, 1)?)?
+        .id();
+
+    assert_eq!(first, seven.topic_id(&orders, 0), "the ID follows from the seed");
+    assert_eq!(second, seven.topic_id(&orders, 1), "and each check gets another");
+    assert_eq!(Some(created), seven.topic_id(&orders, 2));
+    assert_eq!(world.topics().len(), 1, "a check creates nothing");
+    Ok(())
+}
+
+#[test]
+fn a_name_collides_with_the_one_that_has_an_underscore_for_its_dot() -> anyhow::Result<()> {
+    let dotted: TopicName = "orders.eu".parse()?;
+    let underscored: TopicName = "orders_eu".parse()?;
+    let mut world = World::new(WorldStart::new(CLUSTER))?;
+    world.create_topic(dotted.clone(), TopicConfigs::default(), &round_robin(1, 1)?)?;
+
+    assert_eq!(world.colliding_topic(&underscored), Some(&dotted));
+    assert_eq!(
+        world.colliding_topic(&dotted),
+        None,
+        "a topic does not collide with itself"
+    );
+    assert_eq!(world.colliding_topic(&"payments".parse()?), None);
+    Ok(())
+}

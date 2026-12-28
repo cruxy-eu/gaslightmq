@@ -23,6 +23,8 @@ pub struct ClusterConfigs {
     pub message_max_bytes: u32,
     /// `min.insync.replicas`: the in-sync replicas that a Produce for all of them needs, in a topic that sets none.
     pub min_insync_replicas: NonZeroU32,
+    /// `offset.metadata.max.bytes`: the most metadata that a group commits beside an offset.
+    pub offset_metadata_max_bytes: u32,
     /// `group.initial.rebalance.delay.ms`: how long an empty group waits for more members before its first rebalance.
     pub group_initial_rebalance_delay: Duration,
     /// `group.min.session.timeout.ms`: the shortest session timeout of a member of the classic protocol.
@@ -33,6 +35,9 @@ pub struct ClusterConfigs {
     pub group_consumer_session_timeout: Duration,
     /// `group.consumer.heartbeat.interval.ms`: how often a member of the consumer protocol sends a heartbeat.
     pub group_consumer_heartbeat_interval: Duration,
+    /// `group.consumer.assignment.interval.ms`: how long a group of the consumer protocol waits after it computed a
+    /// target assignment before it computes the next one.
+    pub group_consumer_assignment_interval: Duration,
     /// `group.consumer.assignors`: the assignors that a member of the consumer protocol may ask for.
     /// The first one assigns the partitions of a group whose members ask for none.
     pub group_consumer_assignors: Vec<ConsumerAssignor>,
@@ -49,11 +54,13 @@ impl Default for ClusterConfigs {
             default_replication_factor: NonZeroU32::MIN,
             message_max_bytes: 1_048_588,
             min_insync_replicas: NonZeroU32::MIN,
+            offset_metadata_max_bytes: 4096,
             group_initial_rebalance_delay: Duration::from_secs(3),
             group_min_session_timeout: Duration::from_secs(6),
             group_max_session_timeout: Duration::from_mins(30),
             group_consumer_session_timeout: Duration::from_secs(45),
             group_consumer_heartbeat_interval: Duration::from_secs(5),
+            group_consumer_assignment_interval: Duration::from_secs(1),
             group_consumer_assignors: vec![ConsumerAssignor::Uniform, ConsumerAssignor::Range],
             group_consumer_migration_policy: MigrationPolicy::Bidirectional,
         }

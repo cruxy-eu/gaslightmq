@@ -1317,6 +1317,7 @@ dependencies = [
  "gaslightmq_wire",
  "gaslightmq_world",
  "regex",
+ "regex-syntax",
 ]
 
 [[package]]

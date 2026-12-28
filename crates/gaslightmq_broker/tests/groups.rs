@@ -29,6 +29,8 @@ const CLUSTER: ClusterId = ClusterId::from_bytes([7; 16]);
 const FIRST_CONSUMER: ConnectionNumber = ConnectionNumber::new(1);
 const SECOND_CONSUMER: ConnectionNumber = ConnectionNumber::new(2);
 const GROUP: &str = "order-ingest";
+/// The empty group ID, under which a client from before groups keeps its offsets.
+const NO_GROUP: &str = "";
 /// The `session.timeout.ms` and the `max.poll.interval.ms` of the consumers.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const REBALANCE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -301,6 +303,32 @@ fn two_consumers_join_rebalance_and_commit() -> anyhow::Result<()> {
     )));
     let fetched: OffsetFetchResponse = response_of(&outputs, read)?.body()?;
     assert_eq!(fetched.topics[0].partitions[0].committed_offset, 42);
+    Ok(())
+}
+
+#[test]
+fn find_coordinator_names_the_coordinator_of_the_empty_group_id() -> anyhow::Result<()> {
+    let (mut broker, _) = three_nodes_and_the_coordinator()?;
+    let find = CallId::FIRST.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        find,
+        FIRST_CONSUMER,
+        Endpoint::Broker(BrokerId::from(2)),
+        Request::new(
+            FIND_COORDINATOR_V4,
+            FIND,
+            Some("consumer-1"),
+            &FindCoordinatorRequest::default()
+                .with_key_type(0)
+                .with_coordinator_keys(vec![StrBytes::from_static_str(NO_GROUP)]),
+        )?,
+    )));
+    let found: FindCoordinatorResponse = response_of(&outputs, find)?.body()?;
+
+    // Kafka's hash of the empty group ID is 0: the first node coordinates it, as it would a group.
+    let coordinator = &found.coordinators[0];
+    assert_eq!(coordinator.error_code, ErrorCode::to_wire(None), "{found:?}");
+    assert_eq!(BrokerId::from_wire(coordinator.node_id.0)?, Some(BrokerId::from(1)));
     Ok(())
 }
 

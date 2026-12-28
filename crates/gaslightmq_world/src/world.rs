@@ -34,9 +34,12 @@ pub struct World {
     configs: ClusterConfigs,
     nodes: Vec<Node>,
     topics: BTreeMap<TopicName, Topic>,
-    /// How many topics of each name the World had, also the ones that are gone.
+    /// How many topic IDs the World made up for each name: one for every topic that it had, also the ones that are
+    /// gone, and one for every topic that a client only had checked.
     named: BTreeMap<TopicName, u64>,
     groups: BTreeMap<GroupId, Group>,
+    /// The offsets that clients committed under the empty group ID, once one did.
+    unnamed_group: Option<Group>,
     producers: Producers,
 }
 
@@ -84,6 +87,7 @@ impl World {
             topics: BTreeMap::new(),
             named: BTreeMap::new(),
             groups: BTreeMap::new(),
+            unnamed_group: None,
             producers: Producers::new(),
         };
 
@@ -118,6 +122,7 @@ impl World {
             topics: BTreeMap::new(),
             named: BTreeMap::new(),
             groups: BTreeMap::new(),
+            unnamed_group: None,
             producers: Producers::new(),
         }
     }
@@ -232,12 +237,33 @@ impl World {
         &mut self.topics
     }
 
-    /// How many topics of this name the World had before, also the ones that are gone since.
+    /// How many topics of this name the World had before, also the ones that are gone since, and the ones that a
+    /// client only had [checked](Self::make_up_topic_id).
     ///
     /// The ID of a topic that someone creates follows from it and from the seed, so the same topic gets the same ID
     /// in every run: see [`Seed::topic_id`].
     pub fn earlier_topics(&self, topic: &TopicName) -> u64 {
         self.named.get(topic).copied().unwrap_or(0)
+    }
+
+    /// The topic of the World whose name differs from `topic` only in a `.` where the other has a `_`, or the other
+    /// way round. Kafka keeps such names apart, because the names of its metrics cannot tell them apart.
+    pub fn colliding_topic(&self, topic: &TopicName) -> Option<&TopicName> {
+        let folded = fold_collision(topic);
+        self.topics
+            .keys()
+            .find(|existing| *existing != topic && fold_collision(existing) == folded)
+    }
+
+    /// Make up the ID of a topic that a client has checked and the World does not create.
+    ///
+    /// Kafka answers such a check with an ID that no topic ever gets. The ID is the one that the next topic of that
+    /// name would get, and it counts as a topic that the World had: the next check and the next topic get another.
+    /// `None` in the one case out of 2¹²² in which the ID would be all zeros.
+    pub fn make_up_topic_id(&mut self, topic: &TopicName) -> Option<TopicId> {
+        let id = self.seed.topic_id(topic, self.earlier_topics(topic));
+        *self.named.entry(topic.clone()).or_default() += 1;
+        id
     }
 
     /// Whether [`create_topic`](Self::create_topic) would create the topic, without creating it.
@@ -285,7 +311,7 @@ impl World {
     /// it. It returns the topic that is gone, or `None` when the World has no such topic.
     pub fn delete_topic(&mut self, topic: &TopicName) -> Option<Topic> {
         let deleted = self.topics.remove(topic)?;
-        for group in self.groups.values_mut() {
+        for group in self.groups.values_mut().chain(&mut self.unnamed_group) {
             group.forget_topic(topic);
         }
         self.producers.forget_topic(topic);
@@ -352,8 +378,7 @@ impl World {
         if self.topics.contains_key(topic) {
             return Err(TopicCreationError::Exists { topic: topic.clone() });
         }
-        let folded = fold_collision(topic);
-        if let Some(existing) = self.topics.keys().find(|existing| fold_collision(existing) == folded) {
+        if let Some(existing) = self.colliding_topic(topic) {
             return Err(TopicCreationError::Collides {
                 topic: topic.clone(),
                 existing: existing.clone(),
@@ -526,10 +551,37 @@ impl World {
     pub fn group_or_insert(&mut self, group: &GroupId) -> &mut Group {
         let nodes: Vec<BrokerId> = self.nodes.iter().map(Node::id).collect();
         // A World has a node, so the hash always picks one.
-        let coordinator = coordinator_by_hash(group, &nodes).unwrap_or(BrokerId::from(0));
+        let coordinator = coordinator_by_hash(group.as_str(), &nodes).unwrap_or(BrokerId::from(0));
         self.groups
             .entry(group.clone())
             .or_insert_with(|| Group::empty(coordinator))
+    }
+
+    /// The group without a name: the offsets that clients committed under the empty group ID.
+    ///
+    /// Kafka takes the empty group ID for offsets, as the clients from before groups used it, and lets no member
+    /// join under it. `None` while no client named it.
+    ///
+    /// No incident names it. Its coordinator moves when its node goes down with failover, to the node that the
+    /// coordinator of any group moves to.
+    pub fn unnamed_group(&self) -> Option<&Group> {
+        self.unnamed_group.as_ref()
+    }
+
+    /// The group without a name, to move its coordinator.
+    pub(crate) fn unnamed_group_mut(&mut self) -> Option<&mut Group> {
+        self.unnamed_group.as_mut()
+    }
+
+    /// The group without a name, which the World adds when no client named it before.
+    ///
+    /// Its coordinator is the node that Kafka's hash of the empty group ID picks, as for
+    /// [every group](Self::group_or_insert): the first one, in the order of the IDs.
+    pub fn unnamed_group_or_insert(&mut self) -> &mut Group {
+        let nodes: Vec<BrokerId> = self.nodes.iter().map(Node::id).collect();
+        // A World has a node, so the hash always picks one.
+        let coordinator = coordinator_by_hash("", &nodes).unwrap_or(BrokerId::from(0));
+        self.unnamed_group.get_or_insert_with(|| Group::empty(coordinator))
     }
 
     /// The idempotent producers.

@@ -205,6 +205,11 @@ fn consumer_of(classic: &ClassicGroup, topics: &BTreeMap<TopicName, SubscribedTo
                     .filter_map(|topic| TopicName::new(topic.as_str()).ok())
                     .collect(),
                 target: assigned.clone(),
+                // As in Kafka, the member was given its partitions in the generation of the group.
+                assignment_epochs: assigned
+                    .iter()
+                    .map(|partition| (partition, MemberEpoch(epoch)))
+                    .collect(),
                 assigned,
                 classic: Some(ClassicJoin {
                     session_timeout: member.session_timeout,

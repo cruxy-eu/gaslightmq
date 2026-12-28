@@ -6,6 +6,9 @@ use bytes::Bytes;
 use gaslightmq_kernel::prelude::*;
 use gaslightmq_world::{PRODUCER_BATCHES_RETAINED, ProducerBatch, TopicStart, World, WorldStart};
 
+/// When the records of the batches of a test were written, in milliseconds since 1970.
+const PLACED_AT: i64 = 1_700_000_000_000;
+
 #[test]
 fn a_producer_keeps_its_last_batches_on_a_partition_and_a_new_epoch_starts_them_again() -> anyhow::Result<()> {
     let orders_0: TopicPartition = "orders/0".parse()?;
@@ -25,7 +28,7 @@ fn a_producer_keeps_its_last_batches_on_a_partition_and_a_new_epoch_starts_them_
         last_sequence: sequence,
         base_offset: Offset::from(u32::try_from(sequence).unwrap_or_default()),
         last_offset: Offset::from(u32::try_from(sequence).unwrap_or_default()),
-        log_append_time: None,
+        max_timestamp: PLACED_AT,
     });
     for batch in batches {
         producer.appended(orders_0.clone(), batch);
@@ -46,7 +49,7 @@ fn a_producer_keeps_its_last_batches_on_a_partition_and_a_new_epoch_starts_them_
         last_sequence: 0,
         base_offset: Offset::from(7),
         last_offset: Offset::from(7),
-        log_append_time: None,
+        max_timestamp: PLACED_AT,
     };
     producer.appended(orders_0.clone(), next_epoch);
     assert_eq!(producer.batches(&orders_0), [next_epoch]);
