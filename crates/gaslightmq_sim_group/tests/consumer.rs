@@ -27,6 +27,8 @@ const COMMIT_VERSION: i16 = 9;
 /// The member IDs that the consumers make up, as Kafka's `Uuid.toString` writes them.
 const FIRST_MEMBER: &str = "Zm9vYmFyYmF6cXV4MTIzNA";
 const SECOND_MEMBER: &str = "cXV4YmF6YmFyZm9vNDMyMQ";
+const THIRD_MEMBER: &str = "YmF6cXV4Zm9vYmFyNTY3OA";
+const FOURTH_MEMBER: &str = "YmFyZm9vcXV4YmF6ODc2NQ";
 /// The `client.id` of the consumers of the group `payments`.
 const PAYMENTS_CONSUMER: &str = "consumer-payments-1";
 /// `max.poll.interval.ms` of the consumers: how long a member may take to give up partitions.
@@ -46,10 +48,11 @@ const STATIC_INSTANCE: &str = "payments-host-a";
 const IN_THE_GROUP: i32 = 1;
 const LEAVING: i32 = -1;
 /// The epochs of the group `payments`: a new group of Kafka is at epoch 1, its first member brings it to the next
-/// one, and its second member to the one after.
+/// one, and each member that joins after it to the one after.
 const NEW_GROUP: i32 = 1;
 const WITH_ONE_MEMBER: i32 = 2;
 const WITH_TWO_MEMBERS: i32 = 3;
+const WITH_FOUR_MEMBERS: i32 = 5;
 /// The offsets that a member commits: one that the coordinator takes, and one that it refuses.
 const TAKEN_OFFSET: i64 = 42;
 const REFUSED_OFFSET: i64 = 43;
@@ -208,6 +211,49 @@ fn a_member_gives_up_partitions_before_another_takes_them() -> anyhow::Result<()
     let group = consumer_group(&world)?;
     assert_eq!(group.state(), ConsumerGroupState::Stable);
     assert_eq!(group.epoch, GroupEpoch(3));
+    Ok(())
+}
+
+#[test]
+fn a_member_that_gave_up_partitions_and_has_more_to_give_up_stays_in_its_epoch() -> anyhow::Result<()> {
+    let mut world = orders_world()?;
+    let mut coordinator = GroupCoordinator::new();
+    let start = arrived_at(Instant::ZERO)?;
+    coordinator.consumer_group_heartbeat(&mut world, &start, &join(FIRST_MEMBER));
+    // The second member joins when the group computes its next target assignment, and the first one has half of its
+    // partitions to give up.
+    let shared_at = Instant::ZERO + ASSIGNMENT_INTERVAL;
+    let shared = arrived_at(shared_at)?;
+    coordinator.consumer_group_heartbeat(&mut world, &shared, &join(SECOND_MEMBER));
+    let first = coordinator
+        .consumer_group_heartbeat(
+            &mut world,
+            &shared,
+            &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1, 2, 3])?,
+        )
+        .response;
+    assert_eq!(
+        (first.member_epoch, assigned(&first)),
+        (WITH_ONE_MEMBER, Some(vec![0, 1]))
+    );
+
+    // Two more members join before it gave them up, and the next target assignment leaves it one partition.
+    coordinator.consumer_group_heartbeat(&mut world, &shared, &join(THIRD_MEMBER));
+    coordinator.consumer_group_heartbeat(&mut world, &shared, &join(FOURTH_MEMBER));
+    let crowded = arrived_at(shared_at + ASSIGNMENT_INTERVAL)?;
+
+    // It gave up what it had to, and has one more partition to give up: as in Kafka, it stays in its epoch.
+    let first = coordinator
+        .consumer_group_heartbeat(&mut world, &crowded, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0, 1])?)
+        .response;
+    assert_eq!(first.error_code, ErrorCode::to_wire(None), "{first:?}");
+    assert_eq!((first.member_epoch, assigned(&first)), (WITH_ONE_MEMBER, Some(vec![0])));
+
+    // Once it gave that one up too, it takes the epoch of the target assignment.
+    let first = coordinator
+        .consumer_group_heartbeat(&mut world, &crowded, &beat(FIRST_MEMBER, WITH_ONE_MEMBER, &[0])?)
+        .response;
+    assert_eq!((first.member_epoch, assigned(&first)), (WITH_FOUR_MEMBERS, None));
     Ok(())
 }
 

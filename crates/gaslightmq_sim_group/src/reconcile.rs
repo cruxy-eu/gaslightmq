@@ -20,23 +20,21 @@ pub(crate) fn reconcile(
     let target_epoch = MemberEpoch(target_epoch.0);
     match member.state {
         MemberState::Stable if member.epoch == target_epoch => member.clone(),
-        MemberState::Stable | MemberState::UnreleasedPartitions => {
-            next_assignment(member, member.epoch, target_epoch, owned, taken)
-        }
+        MemberState::Stable | MemberState::UnreleasedPartitions => next_assignment(member, target_epoch, owned, taken),
         MemberState::UnrevokedPartitions => {
             if owns_any(owned, &member.pending_revocation) {
                 return member.clone();
             }
-            let next = MemberEpoch(member.epoch.0.saturating_add(1)).min(target_epoch);
-            next_assignment(member, next, target_epoch, owned, taken)
+            // The member gave up what it had to. It moves on from the epoch that it is in, and stays in that one
+            // while its target has more for it to give up.
+            next_assignment(member, target_epoch, owned, taken)
         }
     }
 }
 
-/// Kafka's `computeNextAssignment`.
+/// Kafka's `computeNextAssignment`, from the epoch that the member is in.
 fn next_assignment(
     member: &ConsumerMember,
-    epoch: MemberEpoch,
     target_epoch: MemberEpoch,
     owned: Option<&Assignment>,
     taken: impl Fn(TopicId, PartitionNumber) -> bool,
@@ -69,7 +67,6 @@ fn next_assignment(
         // The member gives up partitions first, and stays in its epoch until it says that it did.
         // It was given each of them, and each that it keeps, in the epoch that it was given it in.
         next.state = MemberState::UnrevokedPartitions;
-        next.epoch = epoch;
         next.assigned = assigned;
         next.pending_revocation = pending_revocation;
         return next;
