@@ -439,14 +439,6 @@ pub(crate) static KAFKA_PROPERTIES: &[KafkaProperty] = &[
         documentation: "When enabled, an empty follower skips offsets up to the last tiered offset and begins replication from the next offset.",
     },
     KafkaProperty {
-        name: "follower.replication.throttled.rate",
-        config_type: 5,
-        default: Some("9223372036854775807"),
-        sensitive: false,
-        read_only: false,
-        documentation: "A long representing the upper bound (bytes/sec) on replication traffic for followers enumerated in the property follower.replication.throttled.replicas (for each topic). This property can be only set dynamically. It is suggested that the limit be kept above 1MB/s for accurate behaviour.",
-    },
-    KafkaProperty {
         name: "group.consumer.assignment.interval.ms",
         config_type: 3,
         default: Some("1000"),
@@ -949,14 +941,6 @@ pub(crate) static KAFKA_PROPERTIES: &[KafkaProperty] = &[
         sensitive: false,
         read_only: true,
         documentation: "The frequency with which the partition rebalance check is triggered by the controller",
-    },
-    KafkaProperty {
-        name: "leader.replication.throttled.rate",
-        config_type: 5,
-        default: Some("9223372036854775807"),
-        sensitive: false,
-        read_only: false,
-        documentation: "A long representing the upper bound (bytes/sec) on replication traffic for leaders enumerated in the property leader.replication.throttled.replicas (for each topic). This property can be only set dynamically. It is suggested that the limit be kept above 1MB/s for accurate behaviour.",
     },
     KafkaProperty {
         name: "listener.security.protocol.map",
@@ -1861,14 +1845,6 @@ pub(crate) static KAFKA_PROPERTIES: &[KafkaProperty] = &[
         sensitive: false,
         read_only: true,
         documentation: "Whether to enable tiered storage functionality in a broker or not. When it is true broker starts all the services required for the tiered storage functionality.",
-    },
-    KafkaProperty {
-        name: "replica.alter.log.dirs.io.max.bytes.per.second",
-        config_type: 5,
-        default: Some("9223372036854775807"),
-        sensitive: false,
-        read_only: false,
-        documentation: "A long representing the upper bound (bytes/sec) on disk IO used for moving replica between log directories on the same broker. This property can be only set dynamically. It is suggested that the limit be kept above 1MB/s for accurate behaviour.",
     },
     KafkaProperty {
         name: "replica.fetch.backoff.ms",
