@@ -13,13 +13,15 @@ use gaslightmq_wire::messages::{FetchRequest, FetchResponse};
 use gaslightmq_world::World;
 
 use crate::Asked;
-use crate::partition::{NONE, code, current_leader, end_of_epoch, led_by, partition_of, topic_named, topic_with_id};
+use crate::partition::{NONE, code, current_leader, end_of_epoch, partition_of, read_by, topic_named, topic_with_id};
 use crate::records::VirtualTopics;
 
 /// The first version of Fetch that names a topic by its ID.
 const TOPIC_IDS: i16 = 13;
 /// The first version of Fetch that names the current leader of a partition that the node does not lead.
 const CURRENT_LEADER: i16 = 16;
+/// The first version of Fetch that a replica which follows the leader serves to a consumer.
+const FOLLOWERS_SERVE: i16 = 11;
 /// The isolation level of a consumer that reads committed records only.
 const READ_COMMITTED: i8 = 1;
 /// The epochs of a fetch session that ask for no session, or for a new one: a full Fetch.
@@ -205,7 +207,14 @@ fn read_partition(
     room: usize,
     first: bool,
 ) -> PartitionData {
-    let led = match led_by(world, asked.node, partition, asked_for.current_leader_epoch) {
+    let followers_serve = asked.version >= FOLLOWERS_SERVE;
+    let led = match read_by(
+        world,
+        asked.node,
+        partition,
+        asked_for.current_leader_epoch,
+        followers_serve,
+    ) {
         Ok(led) => led,
         Err(error) => {
             let data = failed(asked_for.partition, error);

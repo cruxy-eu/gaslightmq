@@ -17,9 +17,12 @@ use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ClusterConfigs, ConsumerAssignor, MigrationPolicy, TimestampType, TopicConfigs};
+use crate::config::{
+    ClusterConfigs, ClusterProperty, ConsumerAssignor, MigrationPolicy, TopicConfigs, TopicDefaultsError,
+};
 use crate::definition::{Brokers, TopicDefinition, WorldDefinition};
 use crate::name::{WorldName, WorldTitle};
+use crate::number::double_text;
 use crate::start::{default_start, instant_of};
 
 /// The keys of a world, in the order in which GaslightMQ writes them.
@@ -203,10 +206,11 @@ impl<'de> Deserialize<'de> for Brokers {
     }
 }
 
-/// A value of a property, as a file writes it: a boolean, a number or text.
+/// A value of a property, as a file writes it: a boolean, a whole number, a number with a fraction or text.
 enum PropertyValue {
     Boolean(bool),
     Number(i128),
+    Fraction(f64),
     Text(String),
 }
 
@@ -216,6 +220,8 @@ impl PropertyValue {
         match self {
             Self::Boolean(boolean) => boolean.to_string(),
             Self::Number(number) => number.to_string(),
+            // As Kafka writes such a number, which is text that Kafka reads: `0.5`, and `Infinity` for `.inf`.
+            Self::Fraction(number) => double_text(*number),
             Self::Text(text) => text.clone(),
         }
     }
@@ -233,7 +239,7 @@ impl PropertyValue {
         let number = match self {
             Self::Number(number) => Some(*number),
             Self::Text(text) => text.trim().parse().ok(),
-            Self::Boolean(_) => None,
+            Self::Boolean(_) | Self::Fraction(_) => None,
         };
         number
             .and_then(|number| u64::try_from(number).ok())
@@ -287,6 +293,10 @@ impl<'de> Deserialize<'de> for PropertyValue {
                 Ok(PropertyValue::Number(i128::from(number)))
             }
 
+            fn visit_f64<E: de::Error>(self, number: f64) -> Result<PropertyValue, E> {
+                Ok(PropertyValue::Fraction(number))
+            }
+
             fn visit_str<E: de::Error>(self, text: &str) -> Result<PropertyValue, E> {
                 Ok(PropertyValue::Text(text.to_owned()))
             }
@@ -296,18 +306,7 @@ impl<'de> Deserialize<'de> for PropertyValue {
     }
 }
 
-const AUTO_CREATE_TOPICS_ENABLE: &str = "auto.create.topics.enable";
-const NUM_PARTITIONS: &str = "num.partitions";
-const DEFAULT_REPLICATION_FACTOR: &str = "default.replication.factor";
-const MESSAGE_MAX_BYTES: &str = "message.max.bytes";
 const MIN_INSYNC_REPLICAS: &str = "min.insync.replicas";
-const GROUP_INITIAL_REBALANCE_DELAY_MS: &str = "group.initial.rebalance.delay.ms";
-const GROUP_MIN_SESSION_TIMEOUT_MS: &str = "group.min.session.timeout.ms";
-const GROUP_MAX_SESSION_TIMEOUT_MS: &str = "group.max.session.timeout.ms";
-const GROUP_CONSUMER_SESSION_TIMEOUT_MS: &str = "group.consumer.session.timeout.ms";
-const GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: &str = "group.consumer.heartbeat.interval.ms";
-const GROUP_CONSUMER_ASSIGNORS: &str = "group.consumer.assignors";
-const GROUP_CONSUMER_MIGRATION_POLICY: &str = "group.consumer.migration.policy";
 const MAX_MESSAGE_BYTES: &str = "max.message.bytes";
 const MESSAGE_TIMESTAMP_TYPE: &str = "message.timestamp.type";
 
@@ -346,71 +345,80 @@ impl Serialize for ClusterConfigs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let default = ClusterConfigs::default();
         let mut properties: Vec<(&str, Written)> = Vec::new();
-        let mut differs = |name: &'static str, differs: bool, value: Written| {
-            if differs {
-                properties.push((name, value));
+        // A property is written when the brokers set it: to another value than its default, or to the default.
+        let mut differs = |property: ClusterProperty, differs: bool, value: Written| {
+            if differs || self.set_to_default.contains(&property) {
+                properties.push((property.name(), value));
             }
         };
         differs(
-            AUTO_CREATE_TOPICS_ENABLE,
+            ClusterProperty::AutoCreateTopicsEnable,
             self.auto_create_topics_enable != default.auto_create_topics_enable,
             Written::Boolean(self.auto_create_topics_enable),
         );
         differs(
-            NUM_PARTITIONS,
+            ClusterProperty::NumPartitions,
             self.num_partitions != default.num_partitions,
             Written::Number(u64::from(self.num_partitions.value())),
         );
         differs(
-            DEFAULT_REPLICATION_FACTOR,
+            ClusterProperty::DefaultReplicationFactor,
             self.default_replication_factor != default.default_replication_factor,
             Written::Number(u64::from(self.default_replication_factor.get())),
         );
         differs(
-            MESSAGE_MAX_BYTES,
+            ClusterProperty::MessageMaxBytes,
             self.message_max_bytes != default.message_max_bytes,
             Written::Number(u64::from(self.message_max_bytes)),
         );
         differs(
-            MIN_INSYNC_REPLICAS,
+            ClusterProperty::MinInsyncReplicas,
             self.min_insync_replicas != default.min_insync_replicas,
             Written::Number(u64::from(self.min_insync_replicas.get())),
         );
         differs(
-            GROUP_INITIAL_REBALANCE_DELAY_MS,
+            ClusterProperty::OffsetMetadataMaxBytes,
+            self.offset_metadata_max_bytes != default.offset_metadata_max_bytes,
+            Written::Number(u64::from(self.offset_metadata_max_bytes)),
+        );
+        differs(
+            ClusterProperty::GroupInitialRebalanceDelayMs,
             self.group_initial_rebalance_delay != default.group_initial_rebalance_delay,
             written_millis(self.group_initial_rebalance_delay),
         );
         differs(
-            GROUP_MIN_SESSION_TIMEOUT_MS,
+            ClusterProperty::GroupMinSessionTimeoutMs,
             self.group_min_session_timeout != default.group_min_session_timeout,
             written_millis(self.group_min_session_timeout),
         );
         differs(
-            GROUP_MAX_SESSION_TIMEOUT_MS,
+            ClusterProperty::GroupMaxSessionTimeoutMs,
             self.group_max_session_timeout != default.group_max_session_timeout,
             written_millis(self.group_max_session_timeout),
         );
         differs(
-            GROUP_CONSUMER_SESSION_TIMEOUT_MS,
+            ClusterProperty::GroupConsumerSessionTimeoutMs,
             self.group_consumer_session_timeout != default.group_consumer_session_timeout,
             written_millis(self.group_consumer_session_timeout),
         );
         differs(
-            GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS,
+            ClusterProperty::GroupConsumerHeartbeatIntervalMs,
             self.group_consumer_heartbeat_interval != default.group_consumer_heartbeat_interval,
             written_millis(self.group_consumer_heartbeat_interval),
         );
         differs(
-            GROUP_CONSUMER_MIGRATION_POLICY,
+            ClusterProperty::GroupConsumerMigrationPolicy,
             self.group_consumer_migration_policy != default.group_consumer_migration_policy,
             Written::Text(self.group_consumer_migration_policy.name().to_owned()),
         );
         differs(
-            GROUP_CONSUMER_ASSIGNORS,
+            ClusterProperty::GroupConsumerAssignors,
             self.group_consumer_assignors != default.group_consumer_assignors,
             Written::Text(assignors_text(&self.group_consumer_assignors)),
         );
+        for (name, value) in self.topic_defaults.written() {
+            properties.push((name, Written::Text(value.to_owned())));
+        }
         let mut map = serializer.serialize_map(Some(properties.len()))?;
         for (name, value) in &properties {
             map.serialize_entry(name, value)?;
@@ -419,8 +427,8 @@ impl Serialize for ClusterConfigs {
     }
 }
 
-/// Reads the properties of the cluster by their names in Kafka. A property that the broker does not act on is an
-/// error.
+/// Reads the properties of the cluster by their names in Kafka. A property that the broker neither acts on nor
+/// keeps for its topics is an error.
 impl<'de> Deserialize<'de> for ClusterConfigs {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Properties;
@@ -447,21 +455,38 @@ impl<'de> Deserialize<'de> for ClusterConfigs {
 
 /// Sets the property of that name, or says what is wrong with it.
 fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyValue) -> Result<(), String> {
-    match name {
-        AUTO_CREATE_TOPICS_ENABLE => configs.auto_create_topics_enable = value.boolean(name)?,
-        NUM_PARTITIONS => {
+    let Some(property) = ClusterProperty::named(name) else {
+        return configs
+            .topic_defaults
+            .set(name, &value.text())
+            .map_err(|error| match error {
+                TopicDefaultsError::UnknownName { .. } => {
+                    format!("`{name}` is no property of the cluster that the broker acts on or keeps for its topics")
+                }
+                refused => refused.to_string(),
+            });
+    };
+    let before = configs.clone();
+    match property {
+        ClusterProperty::AutoCreateTopicsEnable => configs.auto_create_topics_enable = value.boolean(name)?,
+        ClusterProperty::NumPartitions => {
             configs.num_partitions =
                 PartitionCount::new(value.int(name)?).map_err(|error| format!("`{name}`: {error}"))?;
         }
-        DEFAULT_REPLICATION_FACTOR => configs.default_replication_factor = value.at_least_one(name)?,
-        MESSAGE_MAX_BYTES => configs.message_max_bytes = value.int(name)?,
-        MIN_INSYNC_REPLICAS => configs.min_insync_replicas = value.at_least_one(name)?,
-        GROUP_INITIAL_REBALANCE_DELAY_MS => configs.group_initial_rebalance_delay = value.millis(name)?,
-        GROUP_MIN_SESSION_TIMEOUT_MS => configs.group_min_session_timeout = value.millis(name)?,
-        GROUP_MAX_SESSION_TIMEOUT_MS => configs.group_max_session_timeout = value.millis(name)?,
-        GROUP_CONSUMER_SESSION_TIMEOUT_MS => configs.group_consumer_session_timeout = value.millis(name)?,
-        GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS => configs.group_consumer_heartbeat_interval = value.millis(name)?,
-        GROUP_CONSUMER_ASSIGNORS => {
+        ClusterProperty::DefaultReplicationFactor => configs.default_replication_factor = value.at_least_one(name)?,
+        ClusterProperty::MessageMaxBytes => configs.message_max_bytes = value.int(name)?,
+        ClusterProperty::MinInsyncReplicas => configs.min_insync_replicas = value.at_least_one(name)?,
+        ClusterProperty::OffsetMetadataMaxBytes => configs.offset_metadata_max_bytes = value.int(name)?,
+        ClusterProperty::GroupInitialRebalanceDelayMs => configs.group_initial_rebalance_delay = value.millis(name)?,
+        ClusterProperty::GroupMinSessionTimeoutMs => configs.group_min_session_timeout = value.millis(name)?,
+        ClusterProperty::GroupMaxSessionTimeoutMs => configs.group_max_session_timeout = value.millis(name)?,
+        ClusterProperty::GroupConsumerSessionTimeoutMs => {
+            configs.group_consumer_session_timeout = value.millis(name)?;
+        }
+        ClusterProperty::GroupConsumerHeartbeatIntervalMs => {
+            configs.group_consumer_heartbeat_interval = value.millis(name)?;
+        }
+        ClusterProperty::GroupConsumerAssignors => {
             let text = value.word(name)?;
             let assignors = text
                 .split(',')
@@ -473,40 +498,42 @@ fn cluster_property(configs: &mut ClusterConfigs, name: &str, value: &PropertyVa
                 .collect::<Result<Vec<_>, _>>()?;
             configs.group_consumer_assignors = assignors;
         }
-        GROUP_CONSUMER_MIGRATION_POLICY => {
+        ClusterProperty::GroupConsumerMigrationPolicy => {
             let word = value.word(name)?;
             configs.group_consumer_migration_policy = MigrationPolicy::named(&word).ok_or_else(|| {
                 format!("`{name}` is `disabled`, `upgrade`, `downgrade` or `bidirectional`, and not {word:?}")
             })?;
         }
-        _ => {
-            return Err(format!(
-                "`{name}` is no property of the cluster that the broker acts on"
-            ));
-        }
+    }
+    // The file sets the property to what it was: to its default, which Kafka tells from a property that nobody set.
+    if *configs == before {
+        configs.set_to_default.insert(property);
     }
     Ok(())
 }
 
 /// Writes the properties that the topic sets, by their names in Kafka: those that the World acts on, and then the
-/// others that it keeps, as their text.
+/// others that it keeps. A count of bytes or of replicas is a number, and every other value is its text.
 impl Serialize for TopicConfigs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let acted_on = [MAX_MESSAGE_BYTES, MIN_INSYNC_REPLICAS, MESSAGE_TIMESTAMP_TYPE];
+        let written = |value: &str| match value.parse::<u64>() {
+            Ok(number) if number.to_string() == value => Written::Number(number),
+            _ => Written::Text(value.to_owned()),
+        };
         let mut properties: Vec<(&str, Written)> = Vec::new();
-        if let Some(bytes) = self.max_message_bytes {
-            properties.push((MAX_MESSAGE_BYTES, Written::Number(u64::from(bytes))));
+        for acted_on in acted_on {
+            if let Some((name, value)) = self.written().find(|(name, _)| *name == acted_on) {
+                let value = if name == MESSAGE_TIMESTAMP_TYPE {
+                    Written::Text(value.to_owned())
+                } else {
+                    written(value)
+                };
+                properties.push((name, value));
+            }
         }
-        if let Some(replicas) = self.min_insync_replicas {
-            properties.push((MIN_INSYNC_REPLICAS, Written::Number(u64::from(replicas.get()))));
-        }
-        if self.message_timestamp_type != TimestampType::default() {
-            properties.push((
-                MESSAGE_TIMESTAMP_TYPE,
-                Written::Text(self.message_timestamp_type.name().to_owned()),
-            ));
-        }
-        for (name, value) in &self.others {
-            properties.push((name, Written::Text(value.clone())));
+        for (name, value) in self.written().filter(|(name, _)| !acted_on.contains(name)) {
+            properties.push((name, Written::Text(value.to_owned())));
         }
         let mut map = serializer.serialize_map(Some(properties.len()))?;
         for (name, value) in &properties {

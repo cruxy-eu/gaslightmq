@@ -154,9 +154,58 @@ pub(crate) fn topics_of(world: &World) -> BTreeMap<TopicName, SubscribedTopic> {
 ///
 /// # Errors
 ///
-/// What the regular expression breaks, as text.
+/// What the regular expression breaks, as text: in the words of Kafka where Kafka has words for it.
 pub(crate) fn subscription_regex(regex: &str) -> Result<Regex, String> {
+    // The text is read on its own first: one that closes a group that it never opened would read well between the
+    // brackets that make it match a whole name.
+    if let Err(error) = regex_syntax::Parser::new().parse(regex) {
+        return Err(broken_as_kafka_says(&error).map_or_else(|| error.to_string(), str::to_owned));
+    }
     Regex::new(&format!("^(?:{regex})$")).map_err(|error| error.to_string())
+}
+
+/// What a broker of Kafka says of a regular expression that is broken as `error` tells: the description of the
+/// `PatternSyntaxException` of its RE2/J, which its `SubscribedTopicRegex ... is not a valid regular expression`
+/// ends with. `None` for what RE2/J has no description of.
+fn broken_as_kafka_says(error: &regex_syntax::Error) -> Option<&'static str> {
+    use regex_syntax::ast::ErrorKind as Syntax;
+    use regex_syntax::hir::ErrorKind as Meaning;
+
+    let says = match error {
+        regex_syntax::Error::Parse(error) => match error.kind() {
+            Syntax::GroupUnclosed => "missing closing )",
+            // RE2/J finds no group to close on its stack, and has no other words for it.
+            Syntax::GroupUnopened => "regexp/syntax: internal error",
+            Syntax::ClassUnclosed => "missing closing ]",
+            Syntax::ClassRangeInvalid | Syntax::UnicodeClassInvalid => "invalid character class range",
+            Syntax::EscapeUnexpectedEof => "trailing backslash at end of expression",
+            Syntax::EscapeUnrecognized
+            | Syntax::EscapeHexEmpty
+            | Syntax::EscapeHexInvalid
+            | Syntax::EscapeHexInvalidDigit
+            | Syntax::ClassEscapeInvalid
+            | Syntax::ClassRangeLiteral
+            | Syntax::UnsupportedBackreference => "invalid escape sequence",
+            Syntax::RepetitionMissing => "missing argument to repetition operator",
+            Syntax::RepetitionCountInvalid => "invalid repeat count",
+            Syntax::GroupNameDuplicate { .. } => "duplicate capture group name",
+            Syntax::GroupNameEmpty | Syntax::GroupNameInvalid | Syntax::GroupNameUnexpectedEof => {
+                "invalid named capture"
+            }
+            Syntax::FlagDanglingNegation
+            | Syntax::FlagRepeatedNegation { .. }
+            | Syntax::FlagUnexpectedEof
+            | Syntax::FlagUnrecognized
+            | Syntax::UnsupportedLookAround => "invalid or unsupported Perl syntax",
+            _ => return None,
+        },
+        regex_syntax::Error::Translate(error) => match error.kind() {
+            Meaning::UnicodePropertyNotFound | Meaning::UnicodePropertyValueNotFound => "invalid character class range",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(says)
 }
 
 /// The topics of the World that `member` subscribes to: those it names, and those whose names its regular
@@ -204,6 +253,6 @@ pub(crate) fn remove_member(
 ) {
     group.members.remove(member);
     run.forget_member(member);
-    group.bump();
+    group.bump_after_members_left();
     group.subscribed = subscribed_of(group, topics);
 }

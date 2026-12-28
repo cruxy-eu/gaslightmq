@@ -98,6 +98,8 @@ mod broker;
 mod cluster;
 mod configs;
 mod configuration;
+mod documentation;
+mod group_documentation;
 mod groups;
 mod log;
 mod read;

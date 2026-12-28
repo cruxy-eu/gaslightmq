@@ -27,6 +27,8 @@ const PRODUCER: ConnectionNumber = ConnectionNumber::new(1);
 const CONSUMER: ConnectionNumber = ConnectionNumber::new(2);
 const PRODUCE_V11: i16 = 11;
 const FETCH_V12: i16 = 12;
+/// The last version of Fetch that only the leader of a partition answers.
+const FETCH_V10: i16 = 10;
 /// The first version of Fetch whose answer names a new leader with the endpoint of its listener.
 const FETCH_V16: i16 = 16;
 /// How long a Fetch of the consumer waits for its minimum of bytes: its `fetch.max.wait.ms`.
@@ -238,6 +240,60 @@ fn a_dropped_fetch_waits_for_nothing() -> anyhow::Result<()> {
     )));
     assert_eq!(outputs.len(), 1, "{outputs:?}");
     response_of(&outputs, produce)?;
+    Ok(())
+}
+
+#[test]
+fn a_replica_in_sync_serves_the_fetch_of_a_consumer_from_the_version_in_which_kafka_lets_it() -> anyhow::Result<()> {
+    let (mut broker, leader) = orders_on_three_nodes()?;
+    let Endpoint::Broker(leading) = leader else {
+        anyhow::bail!("the leader is a node");
+    };
+    let follower = [1, 2, 3]
+        .map(BrokerId::from)
+        .into_iter()
+        .find(|node| *node != leading)
+        .map(Endpoint::Broker)
+        .ok_or_else(|| anyhow::anyhow!("the cluster has a node that does not lead orders/0"))?;
+    let produce = CallId::FIRST;
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        produce,
+        PRODUCER,
+        leader,
+        Request::new(PRODUCE_V11, FIRST_PRODUCE, Some("producer"), &produce_order("order 1")?)?,
+    )));
+    response_of(&outputs, produce)?;
+
+    // From Fetch v11 a broker of Kafka reads its own copy of the log for a consumer, leader or not.
+    let from_v12 = produce.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        from_v12,
+        CONSUMER,
+        follower,
+        Request::new(FETCH_V12, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
+    )));
+    let served: FetchResponse = response_of(&outputs, from_v12)?.body()?;
+    // Before it, only the leader answers.
+    let before_v11 = from_v12.next();
+    let outputs = broker.handle(Input::Request(BackendRequest::new(
+        before_v11,
+        CONSUMER,
+        follower,
+        Request::new(FETCH_V10, FIRST_FETCH, Some("consumer"), &fetch_orders(0))?,
+    )));
+    let refused: FetchResponse = response_of(&outputs, before_v11)?.body()?;
+
+    assert_eq!(served.responses[0].partitions[0].error_code, 0);
+    assert_eq!(values(&served)?, [Some(Bytes::from("order 1"))]);
+    assert_eq!(served.responses[0].partitions[0].high_watermark, 1);
+    assert_eq!(
+        served.responses[0].partitions[0].preferred_read_replica.0, -1,
+        "no replica selector names another replica"
+    );
+    assert_eq!(
+        refused.responses[0].partitions[0].error_code,
+        ErrorCode::NOT_LEADER_OR_FOLLOWER.value()
+    );
     Ok(())
 }
 

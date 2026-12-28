@@ -416,7 +416,7 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
         anyhow::bail!("a classic member of a consumer group never waits");
     };
     assert_eq!(joined.error_code, ErrorCode::to_wire(None), "{joined:?}");
-    assert_eq!(joined.generation_id, 2);
+    assert_eq!(joined.generation_id, 3);
 
     // It sends heartbeats, and never a SyncGroup.
     let mut at = Instant::ZERO;
@@ -426,7 +426,7 @@ fn a_classic_member_that_never_asks_for_its_assignment_is_fenced_after_its_rebal
         let beat = coordinator.heartbeat(
             &mut world,
             &arrived(HEARTBEAT_VERSION, at)?,
-            &heartbeat_request(classic, 2),
+            &heartbeat_request(classic, 3),
         );
         assert_eq!(beat.error_code, ErrorCode::to_wire(None), "at {at:?}");
     }

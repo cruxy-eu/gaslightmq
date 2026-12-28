@@ -282,6 +282,10 @@ impl FindCoordinator {
 pub struct CreateTopics;
 
 impl CreateTopics {
+    /// The first version in which a string writes its length as a number of any size. Before it, a request holds
+    /// no string of more than 32767 bytes.
+    pub const WRITES_A_STRING_OF_ANY_LENGTH: i16 = 5;
+
     /// A topic `name` with `partitions` partitions of `replication` replicas each. -1 for either takes the default
     /// of the cluster.
     pub fn topic(name: &str, partitions: i32, replication: i16) -> CreatableTopic {
@@ -293,11 +297,21 @@ impl CreateTopics {
 
     /// A topic `name` with the defaults of the cluster, and with the property `config` set to `value`.
     pub fn topic_with_config(name: &str, config: &str, value: &str) -> CreatableTopic {
-        Self::topic(name, -1, -1).with_configs(vec![
-            CreatableTopicConfig::default()
-                .with_name(text(config))
-                .with_value(Some(text(value))),
-        ])
+        Self::topic_with_configs(name, -1, &[(config, Some(value))])
+    }
+
+    /// A topic `name` with `partitions` partitions, the default replication of the cluster, and each property of
+    /// `configs` set to its value. A property without a value is one that the request names and sets to nothing.
+    pub fn topic_with_configs(name: &str, partitions: i32, configs: &[(&str, Option<&str>)]) -> CreatableTopic {
+        let configs = configs
+            .iter()
+            .map(|(config, value)| {
+                CreatableTopicConfig::default()
+                    .with_name(text(config))
+                    .with_value(value.map(text))
+            })
+            .collect();
+        Self::topic(name, partitions, -1).with_configs(configs)
     }
 
     /// A topic `name` whose partitions have their replicas on the brokers that `replicas` names for each, the
@@ -410,8 +424,15 @@ impl DescribeConfigs {
     /// Kafka's type of the resource "topic", and of the resource "broker".
     const TOPIC: i8 = 2;
     const BROKER: i8 = 4;
+    /// Kafka's types of the resources "the loggers of a broker", "a subscription to the metrics of clients" and
+    /// "group".
+    const BROKER_LOGGER: i8 = 8;
+    const CLIENT_METRICS: i8 = 16;
+    const GROUP: i8 = 32;
     /// A type of resource that Kafka does not have.
     const NO_SUCH_RESOURCE: i8 = 99;
+    /// The name of the resource that stands for every broker of the cluster.
+    const EVERY_BROKER: &str = "";
 
     /// Of the properties `keys` of the topic `topic`.
     pub fn of_topic(topic: &str, keys: &[&str]) -> DescribeConfigsRequest {
@@ -436,9 +457,54 @@ impl DescribeConfigs {
             .with_include_documentation(version >= Self::ASKS_FOR_DOCUMENTATION)
     }
 
+    /// Of the properties `keys` of the broker whose ID `name` writes, in whatever way a text writes a number.
+    pub fn of_broker_written(name: &str, keys: &[&str]) -> DescribeConfigsRequest {
+        Self::of(Self::BROKER, name, Some(keys))
+    }
+
+    /// Of every property of the broker that `name` names: text that may be no ID of a broker at all.
+    pub fn of_broker_named(name: &str) -> DescribeConfigsRequest {
+        Self::of(Self::BROKER, name, None)
+    }
+
+    /// Of every property that the cluster sets for all of its brokers while it runs.
+    pub fn of_what_the_cluster_sets_for_every_broker() -> DescribeConfigsRequest {
+        Self::of(Self::BROKER, Self::EVERY_BROKER, None)
+    }
+
+    /// Of every logger of the broker that `name` names.
+    pub fn of_loggers_of_broker_named(name: &str) -> DescribeConfigsRequest {
+        Self::of(Self::BROKER_LOGGER, name, None)
+    }
+
+    /// Of every property of the subscription `subscription` to the metrics of clients.
+    pub fn of_client_metrics(subscription: &str) -> DescribeConfigsRequest {
+        Self::of(Self::CLIENT_METRICS, subscription, None)
+    }
+
+    /// Of every property of the group `group`.
+    pub fn of_group(group: &str) -> DescribeConfigsRequest {
+        Self::of(Self::GROUP, group, None)
+    }
+
+    /// Of every property of the group `group`, each with the properties that it falls back to, and with its
+    /// documentation from [`ASKS_FOR_DOCUMENTATION`](Self::ASKS_FOR_DOCUMENTATION) on.
+    pub fn of_group_in_detail(version: i16, group: &str) -> DescribeConfigsRequest {
+        Self::of_group(group)
+            .with_include_synonyms(true)
+            .with_include_documentation(version >= Self::ASKS_FOR_DOCUMENTATION)
+    }
+
     /// Of every property of a resource of a type that Kafka does not have.
     pub fn of_no_such_resource(name: &str) -> DescribeConfigsRequest {
         Self::of(Self::NO_SUCH_RESOURCE, name, None)
+    }
+
+    /// Of every property of the topic `topic`, and of a resource of a type that Kafka does not have, in one request.
+    pub fn of_topic_and_no_such_resource(topic: &str) -> DescribeConfigsRequest {
+        let mut request = Self::of_every_property_of_topic(topic);
+        request.resources.extend(Self::of_no_such_resource(topic).resources);
+        request
     }
 
     fn of(resource_type: i8, name: &str, keys: Option<&[&str]>) -> DescribeConfigsRequest {

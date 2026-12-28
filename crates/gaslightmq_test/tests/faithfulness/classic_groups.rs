@@ -119,7 +119,6 @@ impl Consumer {
 }
 
 #[tokio::test]
-#[ignore = "PR B: from v6 DescribeGroups says in words that a group was not found"]
 async fn a_consumer_joins_commits_and_leaves_as_in_kafka_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameOrders::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;
@@ -427,7 +426,6 @@ async fn groups_are_listed_as_kafka_lists_them_at_every_version() -> anyhow::Res
 }
 
 #[tokio::test]
-#[ignore = "PR B: Kafka refuses metadata over offset.metadata.max.bytes, and takes a commit of the group without a name"]
 async fn a_consumer_without_a_group_commits_and_fetches_offsets_as_in_kafka_at_every_version() -> anyhow::Result<()> {
     let (kafka, gaslight) = SameOrders::start().await?;
     let mut both = Both::between(kafka.brokers()[0].address(), gaslight.bootstrap()).await?;

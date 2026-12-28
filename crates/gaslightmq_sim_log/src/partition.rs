@@ -65,6 +65,34 @@ pub(crate) fn led_by<'w>(
     Ok(found)
 }
 
+/// The partition, when `node` reads it for a consumer: as its leader, or, when `followers_serve`, as a replica that is
+/// in sync with it.
+///
+/// A broker of Kafka serves the Fetch of a consumer from its own copy of the log, whether it leads the partition or
+/// follows it, from the version of Fetch in which a consumer may read from the closest replica (KIP-392): its
+/// `KafkaApis.handleFetchRequest` gives such a Fetch the metadata of its client, and a Fetch with it is not for the
+/// leader alone (`FetchParams.fetchOnlyLeader`). The epoch that the client knows is checked first, on a follower as
+/// on the leader.
+///
+/// A World holds one log for a partition, which is what the leader and every replica in sync with it hold. It cannot
+/// tell what a replica that fell behind holds, so such a replica refuses as a node that does not lead, and the
+/// consumer turns to the leader.
+pub(crate) fn read_by<'w>(
+    world: &'w World,
+    node: BrokerId,
+    partition: &TopicPartition,
+    known_epoch: i32,
+    followers_serve: bool,
+) -> Result<&'w Partition, ErrorCode> {
+    match led_by(world, node, partition, known_epoch) {
+        Err(ErrorCode::NOT_LEADER_OR_FOLLOWER) if followers_serve => world
+            .partition(partition)
+            .filter(|found| found.in_sync_replicas().contains(&node))
+            .ok_or(ErrorCode::NOT_LEADER_OR_FOLLOWER),
+        answer => answer,
+    }
+}
+
 /// The leader and its epoch, as an answer names the current leader of a partition: `-1` for each that is not there.
 pub(crate) fn current_leader(world: &World, partition: &TopicPartition) -> (i32, i32) {
     world.partition(partition).map_or((-1, -1), |found| {

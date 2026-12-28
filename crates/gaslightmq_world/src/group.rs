@@ -340,6 +340,9 @@ pub struct ConsumerMember {
     pub assigned: Assignment,
     /// The partitions that the member has to give up before it takes its next epoch.
     pub pending_revocation: Assignment,
+    /// The epoch in which the member was given each partition that it has, or still has to give up.
+    /// A commit in an epoch that the member left behind is taken for a partition that it was given by then.
+    pub assignment_epochs: BTreeMap<(TopicId, PartitionNumber), MemberEpoch>,
     /// The partitions that the target assignment of the group gives the member.
     pub target: Assignment,
     /// What a member of the classic protocol joined with, or `None` for a member of the consumer protocol.
@@ -359,6 +362,16 @@ impl ConsumerMember {
     /// Whether the member speaks the classic protocol: `JoinGroup`, `SyncGroup` and `Heartbeat`.
     pub fn uses_classic_protocol(&self) -> bool {
         self.classic.is_some()
+    }
+
+    /// The epoch in which the member was given `partition` of `topic`, or `None` for a partition that it does not
+    /// have and does not still have to give up.
+    pub fn assigned_in(&self, topic: TopicId, partition: PartitionNumber) -> Option<MemberEpoch> {
+        if self.assigned.contains(topic, partition) || self.pending_revocation.contains(topic, partition) {
+            self.assignment_epochs.get(&(topic, partition)).copied()
+        } else {
+            None
+        }
     }
 
     /// Whether the member has every partition of the target assignment of `epoch`, in that epoch.
@@ -400,19 +413,35 @@ impl ConsumerGroupState {
 }
 
 /// The members of a group of the consumer protocol, its epoch and its target assignment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerGroup {
     /// The epoch of the group. It is one higher whenever the members, their subscriptions or the partitions of the
-    /// topics that they subscribe to change.
+    /// topics that they subscribe to change. A new group is at [`ConsumerGroup::FIRST_EPOCH`].
     pub epoch: GroupEpoch,
-    /// The epoch of the group for which the target assignment was computed.
+    /// The epoch of the group for which the target assignment was computed. A group without members has nothing
+    /// to assign, so its target assignment is the one of its epoch: when it is new, and when its last member left.
     pub assignment_epoch: GroupEpoch,
     pub members: BTreeMap<MemberId, ConsumerMember>,
     /// The topics that the members subscribe to, by name, as the World had them when the group took its epoch.
     pub subscribed: BTreeMap<TopicName, SubscribedTopic>,
 }
 
+impl Default for ConsumerGroup {
+    /// A new group, without members: at the first epoch, with the target assignment of that epoch.
+    fn default() -> Self {
+        Self {
+            epoch: Self::FIRST_EPOCH,
+            assignment_epoch: Self::FIRST_EPOCH,
+            members: BTreeMap::new(),
+            subscribed: BTreeMap::new(),
+        }
+    }
+}
+
 impl ConsumerGroup {
+    /// The epoch of a new group, as Kafka starts one: the first member that joins brings it to the epoch after.
+    pub const FIRST_EPOCH: GroupEpoch = GroupEpoch(1);
+
     /// Where the group stands.
     pub fn state(&self) -> ConsumerGroupState {
         if self.members.is_empty() {
@@ -469,6 +498,17 @@ impl ConsumerGroup {
     /// The epoch after the current one.
     pub fn bump(&mut self) {
         self.epoch = GroupEpoch(self.epoch.0.saturating_add(1));
+    }
+
+    /// The epoch after the current one, once members left the group.
+    ///
+    /// As in Kafka, a group that they left empty has the target assignment of its new epoch at once: nothing is left
+    /// to assign.
+    pub fn bump_after_members_left(&mut self) {
+        self.bump();
+        if self.members.is_empty() {
+            self.assignment_epoch = self.epoch;
+        }
     }
 }
 
@@ -654,9 +694,8 @@ impl Group {
 /// Kafka takes the hash of the group ID as Java computes the hash of a string, makes it positive as its
 /// `Utils.abs` does, and takes the rest after a division by the number of partitions of `__consumer_offsets`.
 /// A World counts its nodes in place of those partitions.
-pub(crate) fn coordinator_by_hash(group: &GroupId, nodes: &[BrokerId]) -> Option<BrokerId> {
+pub(crate) fn coordinator_by_hash(group: &str, nodes: &[BrokerId]) -> Option<BrokerId> {
     let hash = group
-        .as_str()
         .encode_utf16()
         .fold(0i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)));
     let positive = if hash == i32::MIN { 0 } else { hash.unsigned_abs() };
@@ -678,16 +717,19 @@ mod tests {
         // "payments".hashCode() is 1382682413 in Java, and 1382682413 mod 3 is 2: the third node.
         let payments = GroupId::new("payments").unwrap();
         assert_eq!(
-            coordinator_by_hash(&payments, &nodes(&[1, 2, 3])),
+            coordinator_by_hash(payments.as_str(), &nodes(&[1, 2, 3])),
             Some(BrokerId::from(3))
         );
-        assert_eq!(coordinator_by_hash(&payments, &nodes(&[1])), Some(BrokerId::from(1)));
-        assert_eq!(coordinator_by_hash(&payments, &[]), None);
+        assert_eq!(
+            coordinator_by_hash(payments.as_str(), &nodes(&[1])),
+            Some(BrokerId::from(1))
+        );
+        assert_eq!(coordinator_by_hash(payments.as_str(), &[]), None);
 
         // "analytics-etl".hashCode() is -1345886506, which Kafka's Utils.abs makes 1345886506. Mod 3 is 1.
         let analytics = GroupId::new("analytics-etl").unwrap();
         assert_eq!(
-            coordinator_by_hash(&analytics, &nodes(&[1, 2, 3])),
+            coordinator_by_hash(analytics.as_str(), &nodes(&[1, 2, 3])),
             Some(BrokerId::from(2))
         );
     }
