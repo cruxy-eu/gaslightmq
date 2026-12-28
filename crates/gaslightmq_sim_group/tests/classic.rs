@@ -20,8 +20,8 @@ use gaslightmq_wire::messages::offset_fetch_request::{OffsetFetchRequestGroup, O
 use gaslightmq_wire::messages::sync_group_request::SyncGroupRequestAssignment;
 use gaslightmq_wire::messages::{
     DescribeGroupsRequest, GroupId as WireGroupId, HeartbeatRequest, JoinGroupRequest, JoinGroupResponse,
-    LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetFetchRequest, SyncGroupRequest, SyncGroupResponse,
-    TopicName as WireTopicName,
+    LeaveGroupRequest, ListGroupsRequest, OffsetCommitRequest, OffsetCommitResponse, OffsetFetchRequest,
+    SyncGroupRequest, SyncGroupResponse, TopicName as WireTopicName,
 };
 use gaslightmq_wire::protocol::StrBytes;
 use gaslightmq_wire::{Api, Response};
@@ -642,6 +642,378 @@ fn a_group_commits_and_fetches_offsets() -> anyhow::Result<()> {
     assert_eq!(response.error_code, 0);
     assert_eq!(response.topics[0].name.as_str(), "orders");
     assert_eq!(response.topics[0].partitions[0].committed_offset, 42);
+    Ok(())
+}
+
+/// The topics of a World whose commits are refused in part: their IDs and their partitions, a partition that neither
+/// has, and a topic and an ID that the World does not have.
+const ORDERS: &str = "orders";
+const ORDERS_ID: [u8; 16] = [1; 16];
+const ORDERS_PARTITIONS: u32 = 2;
+const REFUNDS: &str = "refunds";
+const REFUNDS_ID: [u8; 16] = [2; 16];
+const REFUNDS_PARTITIONS: u32 = 1;
+const FIRST_PARTITION: i32 = 0;
+const SECOND_PARTITION: i32 = 1;
+const NO_SUCH_PARTITION: i32 = 5;
+const NO_SUCH_TOPIC: &str = "returns";
+const NO_SUCH_TOPIC_ID: [u8; 16] = [9; 16];
+/// The first version of `OffsetCommit` that names a topic by its ID.
+const COMMIT_VERSION_BY_TOPIC_ID: i16 = 10;
+/// The generation and the member ID of a consumer that commits without a group.
+const NO_GENERATION: i32 = -1;
+const NO_MEMBER: &str = "";
+/// The offset that a consumer commits on every partition of a commit of several.
+const READ_UP_TO: i64 = 42;
+/// What an answer says of a partition whose offset is committed.
+const COMMITTED: i16 = 0;
+/// How long a member waits after its group is stable before it commits.
+const COMMITS_AFTER: Duration = Duration::from_secs(8);
+
+/// The orders and the refunds, as a World starts with them.
+fn orders_and_refunds() -> anyhow::Result<WorldStart> {
+    let orders = TopicStart::new(TopicName::new(ORDERS)?, TopicId::new(ORDERS_ID)?)
+        .with_partitions(PartitionCount::new(ORDERS_PARTITIONS)?);
+    let refunds = TopicStart::new(TopicName::new(REFUNDS)?, TopicId::new(REFUNDS_ID)?)
+        .with_partitions(PartitionCount::new(REFUNDS_PARTITIONS)?);
+    Ok(WorldStart::new(CLUSTER).with_topic(orders).with_topic(refunds))
+}
+
+/// An `OffsetCommit` of `member` of the group `payments` in `generation`, for `topics`.
+fn commit_request(generation: i32, member: &str, topics: Vec<OffsetCommitRequestTopic>) -> OffsetCommitRequest {
+    OffsetCommitRequest::default()
+        .with_group_id(payments_group())
+        .with_generation_id_or_member_epoch(generation)
+        .with_member_id(text(member))
+        .with_topics(topics)
+}
+
+/// `partitions` as a commit names them, each with the offset [`READ_UP_TO`].
+fn committing(partitions: &[i32]) -> Vec<OffsetCommitRequestPartition> {
+    partitions
+        .iter()
+        .map(|partition| {
+            OffsetCommitRequestPartition::default()
+                .with_partition_index(*partition)
+                .with_committed_offset(READ_UP_TO)
+        })
+        .collect()
+}
+
+/// The partitions of a topic in an answer to a commit, each with its error code, in the order of the answer.
+type AnsweredPartitions = Vec<(i32, i16)>;
+
+/// The topics of an answer to a commit by their names, each with its partitions, in the order of the answer.
+fn answered_by_name(response: &OffsetCommitResponse) -> Vec<(&str, AnsweredPartitions)> {
+    response
+        .topics
+        .iter()
+        .map(|topic| {
+            let partitions = topic
+                .partitions
+                .iter()
+                .map(|partition| (partition.partition_index, partition.error_code))
+                .collect();
+            (topic.name.as_str(), partitions)
+        })
+        .collect()
+}
+
+/// As [`answered_by_name`], with the topics by their IDs.
+fn answered_by_id(response: &OffsetCommitResponse) -> Vec<([u8; 16], AnsweredPartitions)> {
+    response
+        .topics
+        .iter()
+        .map(|topic| {
+            let partitions = topic
+                .partitions
+                .iter()
+                .map(|partition| (partition.partition_index, partition.error_code))
+                .collect();
+            (topic.topic_id.into_bytes(), partitions)
+        })
+        .collect()
+}
+
+#[test]
+fn a_commit_answers_what_the_world_lacks_before_what_the_coordinator_took() -> anyhow::Result<()> {
+    let mut world = World::new(orders_and_refunds()?)?;
+    let mut coordinator = GroupCoordinator::new();
+    let by_name_at = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let no_partition = ErrorCode::UNKNOWN_TOPIC_OR_PARTITION.value();
+
+    // Each topic is answered once, where the broker first refused one of its partitions: the refused partitions
+    // first, in the order of the request, and behind them the ones that the coordinator took.
+    let by_name = commit_request(
+        NO_GENERATION,
+        NO_MEMBER,
+        vec![
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(text(ORDERS)))
+                .with_partitions(committing(&[FIRST_PARTITION, NO_SUCH_PARTITION, SECOND_PARTITION])),
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(text(NO_SUCH_TOPIC)))
+                .with_partitions(committing(&[FIRST_PARTITION])),
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(text(REFUNDS)))
+                .with_partitions(committing(&[NO_SUCH_PARTITION, FIRST_PARTITION])),
+        ],
+    );
+    let response = coordinator.commit_offsets(&mut world, &by_name_at, &by_name);
+    assert_eq!(
+        answered_by_name(&response),
+        [
+            (
+                ORDERS,
+                vec![
+                    (NO_SUCH_PARTITION, no_partition),
+                    (FIRST_PARTITION, COMMITTED),
+                    (SECOND_PARTITION, COMMITTED)
+                ]
+            ),
+            (NO_SUCH_TOPIC, vec![(FIRST_PARTITION, no_partition)]),
+            (
+                REFUNDS,
+                vec![(NO_SUCH_PARTITION, no_partition), (FIRST_PARTITION, COMMITTED)]
+            ),
+        ]
+    );
+
+    // From version 10 the request names its topics by their IDs, and the answer has the same order.
+    let by_id_at = Arrived {
+        version: COMMIT_VERSION_BY_TOPIC_ID,
+        ..by_name_at
+    };
+    let by_id = commit_request(
+        NO_GENERATION,
+        NO_MEMBER,
+        vec![
+            OffsetCommitRequestTopic::default()
+                .with_topic_id(ORDERS_ID.to_vec().try_into()?)
+                .with_partitions(committing(&[FIRST_PARTITION, NO_SUCH_PARTITION, SECOND_PARTITION])),
+            OffsetCommitRequestTopic::default()
+                .with_topic_id(NO_SUCH_TOPIC_ID.to_vec().try_into()?)
+                .with_partitions(committing(&[FIRST_PARTITION])),
+            OffsetCommitRequestTopic::default()
+                .with_topic_id(REFUNDS_ID.to_vec().try_into()?)
+                .with_partitions(committing(&[NO_SUCH_PARTITION, FIRST_PARTITION])),
+        ],
+    );
+    let response = coordinator.commit_offsets(&mut world, &by_id_at, &by_id);
+    assert_eq!(
+        answered_by_id(&response),
+        [
+            (
+                ORDERS_ID,
+                vec![
+                    (NO_SUCH_PARTITION, no_partition),
+                    (FIRST_PARTITION, COMMITTED),
+                    (SECOND_PARTITION, COMMITTED)
+                ]
+            ),
+            (
+                NO_SUCH_TOPIC_ID,
+                vec![(FIRST_PARTITION, ErrorCode::UNKNOWN_TOPIC_ID.value())]
+            ),
+            (
+                REFUNDS_ID,
+                vec![(NO_SUCH_PARTITION, no_partition), (FIRST_PARTITION, COMMITTED)]
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_commit_that_names_a_topic_twice_is_answered_twice_while_nothing_is_refused() -> anyhow::Result<()> {
+    let mut world = World::new(orders_and_refunds()?)?;
+    let mut coordinator = GroupCoordinator::new();
+    let arrived = Arrived {
+        node: BrokerId::from(1),
+        version: COMMIT_VERSION,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let orders = |partitions: &[i32]| {
+        OffsetCommitRequestTopic::default()
+            .with_name(WireTopicName(text(ORDERS)))
+            .with_partitions(committing(partitions))
+    };
+
+    // The coordinator answers each topic of the request, and the broker has nothing to add to it.
+    let twice = commit_request(
+        NO_GENERATION,
+        NO_MEMBER,
+        vec![orders(&[FIRST_PARTITION]), orders(&[SECOND_PARTITION])],
+    );
+    let response = coordinator.commit_offsets(&mut world, &arrived, &twice);
+    assert_eq!(
+        answered_by_name(&response),
+        [
+            (ORDERS, vec![(FIRST_PARTITION, COMMITTED)]),
+            (ORDERS, vec![(SECOND_PARTITION, COMMITTED)]),
+        ]
+    );
+
+    // With a partition that the broker refuses, the topic is answered once.
+    let twice_and_refused = commit_request(
+        NO_GENERATION,
+        NO_MEMBER,
+        vec![
+            orders(&[FIRST_PARTITION]),
+            orders(&[SECOND_PARTITION, NO_SUCH_PARTITION]),
+        ],
+    );
+    let response = coordinator.commit_offsets(&mut world, &arrived, &twice_and_refused);
+    assert_eq!(
+        answered_by_name(&response),
+        [(
+            ORDERS,
+            vec![
+                (NO_SUCH_PARTITION, ErrorCode::UNKNOWN_TOPIC_OR_PARTITION.value()),
+                (FIRST_PARTITION, COMMITTED),
+                (SECOND_PARTITION, COMMITTED)
+            ]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_commit_that_the_broker_refuses_whole_never_reaches_the_coordinator() -> anyhow::Result<()> {
+    let mut world = World::new(orders_and_refunds()?)?;
+    let mut coordinator = GroupCoordinator::new();
+    let payments = GroupId::new("payments")?;
+    let join_at = Arrived {
+        node: BrokerId::from(1),
+        version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+    let nowhere = || {
+        vec![
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(text(ORDERS)))
+                .with_partitions(committing(&[NO_SUCH_PARTITION])),
+        ]
+    };
+    let refused = [(
+        ORDERS,
+        vec![(NO_SUCH_PARTITION, ErrorCode::UNKNOWN_TOPIC_OR_PARTITION.value())],
+    )];
+
+    // A consumer without a group commits on a partition that the World lacks: no group comes of it.
+    let commit_at = Arrived {
+        version: COMMIT_VERSION,
+        ..join_at.clone()
+    };
+    let response = coordinator.commit_offsets(
+        &mut world,
+        &commit_at,
+        &commit_request(NO_GENERATION, NO_MEMBER, nowhere()),
+    );
+    assert_eq!(answered_by_name(&response), refused);
+    assert!(world.group(&payments).is_none(), "the commit made a group");
+
+    // A member joins, and its group is stable: its session ends one session timeout later.
+    coordinator.join(&mut world, &join_at, &join_request(NO_MEMBER));
+    let stable_at = Instant::ZERO + INITIAL_DELAY;
+    let settled = coordinator.advance_to(&mut world, stable_at);
+    let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
+        bail!("the member joins: {settled:?}");
+    };
+    let member = response.member_id.to_string();
+    let generation = response.generation_id;
+    let sync_at = Arrived {
+        version: SYNC_VERSION,
+        at: stable_at,
+        ..join_at.clone()
+    };
+    coordinator.sync(
+        &mut world,
+        &sync_at,
+        &sync_request(generation, &member, &[(&member, ASSIGNMENT_ONE)]),
+    );
+    assert_eq!(coordinator.waits_until(), Some(stable_at + SESSION_TIMEOUT));
+
+    // The member commits on a partition that the World lacks: its session ends when it would have.
+    let commit_at = Arrived {
+        version: COMMIT_VERSION,
+        at: stable_at + COMMITS_AFTER,
+        ..join_at
+    };
+    let response = coordinator.commit_offsets(&mut world, &commit_at, &commit_request(generation, &member, nowhere()));
+    assert_eq!(answered_by_name(&response), refused);
+    assert_eq!(coordinator.waits_until(), Some(stable_at + SESSION_TIMEOUT));
+
+    // A commit that the coordinator takes keeps the session of the member, as a heartbeat does.
+    let somewhere = vec![
+        OffsetCommitRequestTopic::default()
+            .with_name(WireTopicName(text(ORDERS)))
+            .with_partitions(committing(&[FIRST_PARTITION])),
+    ];
+    let response = coordinator.commit_offsets(&mut world, &commit_at, &commit_request(generation, &member, somewhere));
+    assert_eq!(
+        answered_by_name(&response),
+        [(ORDERS, vec![(FIRST_PARTITION, COMMITTED)])]
+    );
+    assert_eq!(coordinator.waits_until(), Some(commit_at.at + SESSION_TIMEOUT));
+    Ok(())
+}
+
+#[test]
+fn a_commit_that_the_coordinator_refuses_leaves_the_session_of_its_member() -> anyhow::Result<()> {
+    let mut world = World::new(orders_and_refunds()?)?;
+    let mut coordinator = GroupCoordinator::new();
+    let join_at = Arrived {
+        node: BrokerId::from(1),
+        version: JOIN_VERSION_WITHOUT_MEMBER_ID_REQUIRED,
+        client: None,
+        host: None,
+        at: Instant::ZERO,
+    };
+
+    // A member joined, and did not ask for its assignment yet: its session runs from its join.
+    coordinator.join(&mut world, &join_at, &join_request(NO_MEMBER));
+    let joined_at = Instant::ZERO + INITIAL_DELAY;
+    let settled = coordinator.advance_to(&mut world, joined_at);
+    let [Answer::Join { response, .. }] = settled.answers.as_slice() else {
+        bail!("the member joins: {settled:?}");
+    };
+    assert_eq!(coordinator.waits_until(), Some(joined_at + SESSION_TIMEOUT));
+
+    // The coordinator refuses its commit until the rebalance is over, and the session ends when it would have.
+    let commit_at = Arrived {
+        version: COMMIT_VERSION,
+        at: joined_at + COMMITS_AFTER,
+        ..join_at
+    };
+    let commit = commit_request(
+        response.generation_id,
+        response.member_id.as_str(),
+        vec![
+            OffsetCommitRequestTopic::default()
+                .with_name(WireTopicName(text(ORDERS)))
+                .with_partitions(committing(&[FIRST_PARTITION])),
+        ],
+    );
+    let refused = coordinator.commit_offsets(&mut world, &commit_at, &commit);
+    assert_eq!(
+        answered_by_name(&refused),
+        [(
+            ORDERS,
+            vec![(FIRST_PARTITION, ErrorCode::REBALANCE_IN_PROGRESS.value())]
+        )]
+    );
+    assert_eq!(coordinator.waits_until(), Some(joined_at + SESSION_TIMEOUT));
     Ok(())
 }
 
